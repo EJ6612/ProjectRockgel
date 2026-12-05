@@ -19,12 +19,13 @@ import androidx.compose.ui.platform.LocalContext
 import dev.ej6612.projectrockgel.model.Vendor
 
 /*
- * Contact actions for vendors (call, text, email, navigate), plus opening web
- * pages for the Profile tab's About section.
+ * Helpers for handing off to other apps: the dialer, messages, email, maps,
+ * and the browser. Used by the vendor screens and the Profile tab.
  *
- * Every action hands off to another app (dialer, messages, email, maps) with
- * an Intent. None of them need extra permissions: ACTION_DIAL only opens the
- * dialer with the number filled in; the user still taps "call" themselves.
+ * Each action uses an Intent and needs no extra permissions. ACTION_DIAL only
+ * opens the dialer with the number filled in; the user still taps "call".
+ * If no installed app can handle a request, a short message is shown instead
+ * of crashing.
  */
 
 /**
@@ -102,6 +103,21 @@ fun Context.navigateToVendor(address: String) {
         intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(address))),
         missingAppMessage = "No maps app found"
     )
+}
+
+/**
+ * Opens a new email in the user's email app with the recipient, subject, and
+ * body filled in. The user can still edit everything before sending.
+ */
+fun Context.composeEmail(to: String, subject: String, body: String) {
+    // "mailto:" with no address limits the choice to email apps; the
+    // recipient and contents are passed as extras.
+    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
+        putExtra(Intent.EXTRA_EMAIL, arrayOf(to))
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, body)
+    }
+    startExternalApp(intent = intent, missingAppMessage = "No email app found")
 }
 
 /** Opens a web page in the user's browser. */

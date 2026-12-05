@@ -45,6 +45,7 @@ import androidx.navigation.navArgument
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
+import dev.ej6612.projectrockgel.ui.screens.DiagnosticsScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
@@ -70,13 +71,15 @@ private fun vendorEditRoute(vendorId: String) = "vendors/edit/$vendorId"
 // Profile sub-screens.
 private const val ROUTE_PROFILE_EDIT = "profile/edit"
 private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
+private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 
 // Full-screen forms hide the bottom bar so the user finishes (or cancels)
 // before switching tabs.
 private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(
     ROUTE_VENDOR_NEW,
     ROUTE_VENDOR_EDIT,
-    ROUTE_PROFILE_EDIT
+    ROUTE_PROFILE_EDIT,
+    ROUTE_PROFILE_DIAGNOSTICS
 )
 
 class MainActivity : ComponentActivity() {
@@ -309,7 +312,8 @@ fun AppContent() {
                 ProfileScreen(
                     viewModel = profileViewModel,
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
-                    onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) }
+                    onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
+                    onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) }
                 )
             }
 
@@ -323,6 +327,13 @@ fun AppContent() {
                 ProfileEditScreen(
                     viewModel = editViewModel,
                     onClose = { navController.popBackStack() }
+                )
+            }
+
+            // Troubleshooting email (SRS 8.2.2.1).
+            composable(ROUTE_PROFILE_DIAGNOSTICS) {
+                DiagnosticsScreen(
+                    onBack = { navController.popBackStack() }
                 )
             }
 

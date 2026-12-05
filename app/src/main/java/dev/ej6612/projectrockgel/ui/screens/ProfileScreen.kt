@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.Card
@@ -63,12 +64,14 @@ internal fun formatWeddingDate(date: LocalDate): String =
  *
  * @param onEditProfile opens the dedicated edit profile screen.
  * @param onOpenLibraries opens the list of open-source libraries.
+ * @param onOpenDiagnostics opens the "send diagnostics" screen.
  */
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel,
     onEditProfile: () -> Unit,
-    onOpenLibraries: () -> Unit
+    onOpenLibraries: () -> Unit,
+    onOpenDiagnostics: () -> Unit
 ) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -78,7 +81,8 @@ fun ProfileScreen(
         themeMode = themeMode,
         onThemeModeChange = viewModel::setThemeMode,
         onEditProfile = onEditProfile,
-        onOpenLibraries = onOpenLibraries
+        onOpenLibraries = onOpenLibraries,
+        onOpenDiagnostics = onOpenDiagnostics
     )
 }
 
@@ -94,7 +98,8 @@ private fun ProfileContent(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onEditProfile: () -> Unit,
-    onOpenLibraries: () -> Unit
+    onOpenLibraries: () -> Unit,
+    onOpenDiagnostics: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -121,6 +126,21 @@ private fun ProfileContent(
         // SRS 6.3: About.
         SectionHeader("About")
         AboutSection(onOpenLibraries = onOpenLibraries)
+
+        // SRS 8.2.2: troubleshooting email.
+        SectionHeader("Support")
+        ListItem(
+            headlineContent = { Text("Send diagnostics") },
+            supportingContent = { Text("Email the developer about a problem") },
+            leadingContent = {
+                // Decorative: the row's text already says what it does.
+                Icon(Icons.Filled.BugReport, contentDescription = null)
+            },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenDiagnostics)
+        )
     }
 }
 
@@ -281,6 +301,7 @@ private fun ProfileContentPreview() {
         themeMode = ThemeMode.System,
         onThemeModeChange = {},
         onEditProfile = {},
-        onOpenLibraries = {}
+        onOpenLibraries = {},
+        onOpenDiagnostics = {}
     )
 }
