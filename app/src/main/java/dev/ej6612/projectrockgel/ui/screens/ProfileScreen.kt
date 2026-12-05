@@ -54,7 +54,7 @@ private object AboutInfo {
 
 /**
  * Formats a wedding day in the user's language, e.g. "Saturday, April 17, 2027".
- * Shared with the edit profile screen.
+ * Shared with the profile form (onboarding and Edit profile).
  */
 internal fun formatWeddingDate(date: LocalDate): String =
     date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))

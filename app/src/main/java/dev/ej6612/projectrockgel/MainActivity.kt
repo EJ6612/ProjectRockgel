@@ -31,6 +31,7 @@ import dev.ej6612.projectrockgel.ui.screens.ChecklistsScreen
 import dev.ej6612.projectrockgel.ui.screens.DiagnosticsScreen
 import dev.ej6612.projectrockgel.ui.screens.EventDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
+import dev.ej6612.projectrockgel.ui.screens.OnboardingScreen
 import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
@@ -125,14 +126,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val preferencesRepository = UserPreferencesRepository.getInstance(applicationContext)
+
         // The saved theme (SRS 6.2.1). Changing it on the Profile tab saves it,
         // and this Flow then re-themes the whole app.
-        val themeModeFlow = UserPreferencesRepository.getInstance(applicationContext).themeMode
+        val themeModeFlow = preferencesRepository.themeMode
+
+        // The couple's profile, used to decide whether onboarding is needed.
+        val profileFlow = preferencesRepository.profile
 
         setContent {
             // null until the saved theme has been read. Drawing nothing for
             // that split second avoids a flash of the wrong theme at launch.
             val themeMode by themeModeFlow.collectAsStateWithLifecycle(initialValue = null)
+            // null until the saved profile has been read, for the same reason.
+            val profile by profileFlow.collectAsStateWithLifecycle(initialValue = null)
 
             themeMode?.let { savedThemeMode ->
                 val darkTheme = when (savedThemeMode) {
@@ -159,7 +167,22 @@ class MainActivity : ComponentActivity() {
                 }
 
                 ProjectRockgelTheme(themeMode = savedThemeMode) {
-                    AppContent()
+                    // Onboarding (SRS 5) shows on first launch and stays until
+                    // the required details are saved; then the full app takes
+                    // over (SRS testing b.a, b.f). Checking the saved profile,
+                    // rather than a separate "onboarded" flag, means existing
+                    // users who already set their profile skip it.
+                    when (profile?.isComplete) {
+                        null -> Unit // Still loading: draw nothing.
+                        false -> {
+                            val onboardingViewModel: ProfileEditViewModel = viewModel(
+                                key = "onboarding",
+                                factory = ProfileEditViewModelFactory(preferencesRepository)
+                            )
+                            OnboardingScreen(viewModel = onboardingViewModel)
+                        }
+                        true -> AppContent()
+                    }
                 }
             }
         }
@@ -170,10 +193,10 @@ class MainActivity : ComponentActivity() {
  * The whole app: the bottom navigation strip and every screen.
  *
  * SRS requirements not built yet (TODO):
- * - 1.3.1 Request notification permission, and deliver event reminders (2.2.4.5).
+ * - 2.2.4.5 Deliver event reminders as notifications (permission is asked
+ *   for during onboarding, SRS 1.3.1).
  * - 2.3.1.4 Filter button in the Schedule's top strip.
- * - 5 Onboarding form on first launch (profile can already be set on the Profile tab).
- * - 7 Backup and restore (.zip).
+ * - 7 Backup and restore (.zip), including restoring during onboarding (5.3).
  */
 @Composable
 fun AppContent() {
