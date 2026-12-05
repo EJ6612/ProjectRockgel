@@ -8,20 +8,14 @@ import androidx.room.Relation
 import androidx.room.TypeConverter
 import java.time.LocalDate
 import java.util.UUID
-import androidx.room.Dao
-import androidx.room.Delete
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
-import androidx.room.Query
-import androidx.room.Transaction
-import androidx.room.Update
-import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "checklists")
 data class Checklist(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     @ColumnInfo(name = "title") var title: String,
-    @ColumnInfo(name = "date") var date: LocalDate? = null
+    @ColumnInfo(name = "date") var date: LocalDate? = null,
+    @ColumnInfo(name = "event_id") var eventId: String? = null,
+    @ColumnInfo(name = "vendor_id") var vendorId: String? = null
 )
 
 class DateConverters {

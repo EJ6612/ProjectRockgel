@@ -22,6 +22,7 @@ import java.util.UUID
 data class ChecklistItem(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     @ColumnInfo(name = "title") var title: String,
+    @ColumnInfo(name = "order") var order: Int = 0,
     @ColumnInfo(name = "checked") var checked: Boolean = false,
     @ColumnInfo(name = "parent_id") val parentId: String
 ) {
