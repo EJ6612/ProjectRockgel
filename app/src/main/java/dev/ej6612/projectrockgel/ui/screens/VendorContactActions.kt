@@ -19,7 +19,8 @@ import androidx.compose.ui.platform.LocalContext
 import dev.ej6612.projectrockgel.model.Vendor
 
 /*
- * Contact actions for vendors: call, text, email, and navigate.
+ * Contact actions for vendors (call, text, email, navigate), plus opening web
+ * pages for the Profile tab's About section.
  *
  * Every action hands off to another app (dialer, messages, email, maps) with
  * an Intent. None of them need extra permissions: ACTION_DIAL only opens the
@@ -100,6 +101,14 @@ fun Context.navigateToVendor(address: String) {
     startExternalApp(
         intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(address))),
         missingAppMessage = "No maps app found"
+    )
+}
+
+/** Opens a web page in the user's browser. */
+fun Context.openWebPage(url: String) {
+    startExternalApp(
+        intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+        missingAppMessage = "No browser found"
     )
 }
 

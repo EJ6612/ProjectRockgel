@@ -28,7 +28,6 @@ import dev.ej6612.projectrockgel.ui.screens.ChecklistsScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
 import dev.ej6612.projectrockgel.ui.theme.ProjectRockgelTheme
-import dev.ej6612.projectrockgel.ui.theme.ThemeMode
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ej6612.projectrockgel.data.local.AppDatabase
@@ -43,6 +42,14 @@ import dev.ej6612.projectrockgel.ui.screens.VendorDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorEditorScreen
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
+import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
+import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
+import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
+import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
 
 // Destinations
 private const val ROUTE_VENDORS = "vendors"
@@ -60,32 +67,42 @@ private const val ROUTE_VENDOR_EDIT = "vendors/edit/{$ARG_VENDOR_ID}"
 private fun vendorDetailRoute(vendorId: String) = "vendors/detail/$vendorId"
 private fun vendorEditRoute(vendorId: String) = "vendors/edit/$vendorId"
 
+// Profile sub-screens.
+private const val ROUTE_PROFILE_EDIT = "profile/edit"
+private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
+
 // Full-screen forms hide the bottom bar so the user finishes (or cancels)
 // before switching tabs.
-private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(ROUTE_VENDOR_NEW, ROUTE_VENDOR_EDIT)
+private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(
+    ROUTE_VENDOR_NEW,
+    ROUTE_VENDOR_EDIT,
+    ROUTE_PROFILE_EDIT
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            var themeMode by remember { mutableStateOf(ThemeMode.System) }
+        // The saved theme (SRS 6.2.1). Changing it on the Profile tab saves it,
+        // and this Flow then re-themes the whole app.
+        val themeModeFlow = UserPreferencesRepository.getInstance(applicationContext).themeMode
 
-            ProjectRockgelTheme (themeMode = themeMode) {
-                AppContent(
-                    themeMode = themeMode,
-                    onThemeModeChange = { themeMode = it }
-                )
+        setContent {
+            // null until the saved theme has been read. Drawing nothing for
+            // that split second avoids a flash of the wrong theme at launch.
+            val themeMode by themeModeFlow.collectAsStateWithLifecycle(initialValue = null)
+
+            themeMode?.let { savedThemeMode ->
+                ProjectRockgelTheme(themeMode = savedThemeMode) {
+                    AppContent()
+                }
             }
         }
     }
 }
 
 @Composable
-fun AppContent(
-    themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit
-) {
+fun AppContent() {
     // Navigation state.
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -107,6 +124,17 @@ fun AppContent(
     val vendorsViewModel: VendorsViewModel = viewModel(
         factory = remember(database) {
             VendorsViewModelFactory(database.vendorDao())
+        }
+    )
+
+    // Profile and settings live in DataStore rather than Room.
+    val preferencesRepository = remember(context.applicationContext) {
+        UserPreferencesRepository.getInstance(context.applicationContext)
+    }
+
+    val profileViewModel: ProfileViewModel = viewModel(
+        factory = remember(preferencesRepository) {
+            ProfileViewModelFactory(preferencesRepository)
         }
     )
 
@@ -279,8 +307,29 @@ fun AppContent(
 
             composable(ROUTE_PROFILE) {
                 ProfileScreen(
-                    currentThemeMode = themeMode,
-                    onThemeModeChange = onThemeModeChange
+                    viewModel = profileViewModel,
+                    onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
+                    onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) }
+                )
+            }
+
+            // Dedicated "edit profile" screen. viewModel() here is scoped to
+            // this back stack entry, so the form reloads on every visit.
+            composable(ROUTE_PROFILE_EDIT) {
+                val editViewModel: ProfileEditViewModel = viewModel(
+                    factory = ProfileEditViewModelFactory(preferencesRepository)
+                )
+
+                ProfileEditScreen(
+                    viewModel = editViewModel,
+                    onClose = { navController.popBackStack() }
+                )
+            }
+
+            // List of open-source libraries (SRS 6.3.5).
+            composable(ROUTE_PROFILE_LIBRARIES) {
+                OpenSourceLibrariesScreen(
+                    onBack = { navController.popBackStack() }
                 )
             }
         }
