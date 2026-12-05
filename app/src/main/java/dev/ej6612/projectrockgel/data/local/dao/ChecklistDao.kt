@@ -7,31 +7,128 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
+import dev.ej6612.projectrockgel.data.local.entity.EventChecklistCrossRef
+import dev.ej6612.projectrockgel.data.local.entity.VendorChecklistCrossRef
+import dev.ej6612.projectrockgel.data.local.relation.ChecklistWithDetails
 import dev.ej6612.projectrockgel.model.checklists.Checklist
+import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
-import dev.ej6612.projectrockgel.model.checklists.ChecklistWithItems
 import kotlinx.coroutines.flow.Flow
+import java.time.LocalDate
 
 @Dao
 interface ChecklistDao {
 
-    // Flow emits a new list whenever checklists or their items change.
+    // ---- Reading ----
+
+    // Just the checklists, alphabetically. Used by the vendor and event
+    // editors to offer checklists to link.
+    @Query("SELECT * FROM checklists ORDER BY title COLLATE NOCASE ASC")
+    fun observeAllChecklists(): Flow<List<Checklist>>
+
+    // Every checklist with its items, dates, and links (Checklists tab).
+    // The Flow emits again whenever any of those tables change.
     @Transaction
-    @Query("SELECT * FROM checklists ORDER BY title ASC")
-    fun observeChecklists(): Flow<List<ChecklistWithItems>>
+    @Query("SELECT * FROM checklists ORDER BY title COLLATE NOCASE ASC")
+    fun observeChecklistsWithDetails(): Flow<List<ChecklistWithDetails>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertChecklist(checklist: Checklist)
+    // One checklist's page. Emits null if it doesn't exist (e.g. deleted).
+    @Transaction
+    @Query("SELECT * FROM checklists WHERE id = :id")
+    fun observeChecklistWithDetails(id: String): Flow<ChecklistWithDetails?>
 
+    // One-off read for the edit screen.
+    @Transaction
+    @Query("SELECT * FROM checklists WHERE id = :id")
+    suspend fun findChecklistWithDetails(id: String): ChecklistWithDetails?
+
+    // ---- Checklists ----
+
+    // Inserts or updates in place. (Not REPLACE: that deletes the row first,
+    // which would CASCADE and wipe the checklist's items, dates, and links.)
+    @Upsert
+    suspend fun saveChecklist(checklist: Checklist)
+
+    // Items, dates, and links are removed automatically by ForeignKey.CASCADE.
     @Delete
     suspend fun deleteChecklist(checklist: Checklist)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Query("DELETE FROM checklist_dates WHERE checklist_id = :checklistId")
+    suspend fun deleteAllDates(checklistId: String)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDates(dates: List<ChecklistDate>)
+
+    @Query("DELETE FROM vendor_checklist_cross_ref WHERE checklist_id = :checklistId")
+    suspend fun unlinkAllVendors(checklistId: String)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun linkVendors(links: List<VendorChecklistCrossRef>)
+
+    @Query("DELETE FROM event_checklist_cross_ref WHERE checklist_id = :checklistId")
+    suspend fun unlinkAllEvents(checklistId: String)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun linkEvents(links: List<EventChecklistCrossRef>)
+
+    /**
+     * Saves a checklist's title, dates, and links in one transaction
+     * (used by the edit screen). Items are not touched; they are edited on
+     * the checklist's own page.
+     *
+     * The sets are the complete lists the checklist should have afterwards.
+     */
+    @Transaction
+    suspend fun saveChecklistWithDetails(
+        checklist: Checklist,
+        dates: Set<LocalDate>,
+        vendorIds: Set<String>,
+        eventIds: Set<String>
+    ) {
+        saveChecklist(checklist)
+
+        deleteAllDates(checklist.id)
+        insertDates(dates.map { ChecklistDate(checklistId = checklist.id, date = it) })
+
+        unlinkAllVendors(checklist.id)
+        linkVendors(
+            vendorIds.map { VendorChecklistCrossRef(vendor_id = it, checklist_id = checklist.id) }
+        )
+
+        unlinkAllEvents(checklist.id)
+        linkEvents(
+            eventIds.map { EventChecklistCrossRef(eventId = it, checklistId = checklist.id) }
+        )
+    }
+
+    // ---- Items ----
+
+    @Insert
     suspend fun insertItem(item: ChecklistItem)
 
     @Update
     suspend fun updateItem(item: ChecklistItem)
 
+    @Update
+    suspend fun updateItems(items: List<ChecklistItem>)
+
     @Delete
     suspend fun deleteItem(item: ChecklistItem)
+
+    // One past the highest position in the checklist (0 if it has no items).
+    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM checklist_items WHERE parent_id = :checklistId")
+    suspend fun nextItemPosition(checklistId: String): Int
+
+    /** Adds a new item at the bottom of its checklist. */
+    @Transaction
+    suspend fun addItemAtEnd(checklistId: String, title: String) {
+        insertItem(
+            ChecklistItem(
+                title = title,
+                parentId = checklistId,
+                position = nextItemPosition(checklistId)
+            )
+        )
+    }
 }

@@ -1,0 +1,324 @@
+package dev.ej6612.projectrockgel.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
+import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
+import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorLoadState
+import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
+import java.time.LocalDate
+
+/**
+ * The dedicated screen for adding a new checklist or editing an existing one
+ * (SRS 4.2.1, 4.2.3, 4.2.4): title, assigned dates, and linked events and
+ * vendors. Items are added on the checklist's own page.
+ *
+ * Works like the other editors: nothing is saved until Save is tapped, and
+ * leaving with unsaved changes asks first.
+ *
+ * @param onSaved called with the checklist's ID after saving.
+ * @param onClose leaves without saving.
+ * @param onDeleted called after the checklist is deleted.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChecklistEditorScreen(
+    viewModel: ChecklistEditorViewModel,
+    onSaved: (checklistId: String) -> Unit,
+    onClose: () -> Unit,
+    onDeleted: () -> Unit
+) {
+    val form = viewModel.form
+    val events by viewModel.events.collectAsStateWithLifecycle()
+    val vendors by viewModel.vendors.collectAsStateWithLifecycle()
+    val timeFormatter = rememberCalendarTimeFormatter()
+
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+
+    // The title error only appears after the user tries to save.
+    var showTitleError by rememberSaveable { mutableStateOf(false) }
+
+    val requestClose: () -> Unit = {
+        if (viewModel.hasUnsavedChanges) {
+            showDiscardDialog = true
+        } else {
+            onClose()
+        }
+    }
+
+    BackHandler(enabled = viewModel.hasUnsavedChanges) {
+        showDiscardDialog = true
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (viewModel.isNewChecklist) "New checklist" else "Edit checklist") },
+                navigationIcon = {
+                    IconButton(onClick = requestClose) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close without saving")
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = {
+                            if (form.isValid) {
+                                viewModel.save(onSaved = onSaved)
+                            } else {
+                                showTitleError = true
+                            }
+                        },
+                        enabled = viewModel.loadState == ChecklistEditorLoadState.Ready &&
+                                !viewModel.isBusy
+                    ) {
+                        Text("Save")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        val contentModifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+
+        when (viewModel.loadState) {
+            ChecklistEditorLoadState.Loading -> {
+                Box(contentModifier, contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            ChecklistEditorLoadState.NotFound -> {
+                Box(contentModifier.padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text("This checklist no longer exists.", textAlign = TextAlign.Center)
+                }
+            }
+
+            ChecklistEditorLoadState.Ready -> {
+                Column(
+                    modifier = contentModifier
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // SRS 4.2.4.1: Title (required).
+                    val titleError = showTitleError && form.title.isBlank()
+                    OutlinedTextField(
+                        value = form.title,
+                        onValueChange = viewModel::updateTitle,
+                        label = { Text("Title *") },
+                        isError = titleError,
+                        supportingText = if (titleError) {
+                            { Text("Title is required") }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    // SRS 4.2.4.3: Assigned dates.
+                    ChecklistEditorSectionHeader("Dates")
+                    if (form.dates.isEmpty()) {
+                        HintText("No dates assigned.")
+                    } else {
+                        form.dates.forEach { date ->
+                            val label = formatDayButtonLabel(date)
+                            ListItem(
+                                headlineContent = { Text(label) },
+                                trailingContent = {
+                                    IconButton(onClick = { viewModel.removeDate(date) }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove $label")
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text("Add date", modifier = Modifier.padding(start = 8.dp))
+                    }
+
+                    // SRS 4.2.4.4: Linked events.
+                    ChecklistEditorSectionHeader("Linked events")
+                    if (events.isEmpty()) {
+                        HintText("No events yet. Add them in the Schedule tab to link them here.")
+                    } else {
+                        Column {
+                            events.forEach { event ->
+                                val day = formatDayButtonLabel(event.start.toLocalDate())
+                                val time = timeFormatter.formatTime(event.start.toLocalTime())
+                                LinkCheckboxRow(
+                                    title = "${event.title} ($day, $time)",
+                                    linked = event.id in form.linkedEventIds,
+                                    onToggle = { viewModel.toggleEventLink(event.id) }
+                                )
+                            }
+                        }
+                    }
+
+                    // SRS 4.2.4.5: Linked vendors.
+                    ChecklistEditorSectionHeader("Linked vendors")
+                    if (vendors.isEmpty()) {
+                        HintText("No vendors yet. Add them in the Vendors tab to link them here.")
+                    } else {
+                        Column {
+                            vendors.forEach { vendor ->
+                                LinkCheckboxRow(
+                                    title = "${vendor.emoji} ${vendor.name}",
+                                    linked = vendor.id in form.linkedVendorIds,
+                                    onToggle = { viewModel.toggleVendorLink(vendor.id) }
+                                )
+                            }
+                        }
+                    }
+
+                    // SRS 4.2.2: Delete (edit mode only).
+                    if (!viewModel.isNewChecklist) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        OutlinedButton(
+                            onClick = { showDeleteDialog = true },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null)
+                            Text("Delete checklist", modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        EventDatePickerDialog(
+            // Start the calendar on the last assigned date, or today.
+            initialDate = form.dates.lastOrNull() ?: LocalDate.now(),
+            onDateSelected = viewModel::addDate,
+            onDismiss = { showDatePicker = false }
+        )
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("Discard changes?") },
+            text = { Text("Your changes to this checklist will not be saved.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onClose()
+                    }
+                ) {
+                    Text("Discard")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("Keep editing")
+                }
+            }
+        )
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete checklist?") },
+            text = {
+                Text(
+                    "\"${form.title.ifBlank { "This checklist" }}\" and all of its items " +
+                            "will be removed, along with its links. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        viewModel.delete(onDeleted = onDeleted)
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+/** Grey helper text, e.g. when there is nothing to link yet. */
+@Composable
+private fun HintText(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+/** A small heading that separates groups of fields. */
+@Composable
+private fun ChecklistEditorSectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+}

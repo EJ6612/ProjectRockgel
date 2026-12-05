@@ -29,6 +29,10 @@ import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModel
 import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModelFactory
 import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
 import java.time.LocalDate
+import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
+import dev.ej6612.projectrockgel.ui.screens.ChecklistEditorScreen
+import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModelFactory
 import dev.ej6612.projectrockgel.ui.screens.ChecklistsScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
@@ -90,6 +94,15 @@ private fun newEventRoute(date: LocalDate?) =
 
 private fun editEventRoute(eventId: String) = "calendar/event/edit/$eventId"
 
+// Checklist sub-screens.
+private const val ARG_CHECKLIST_ID = "checklistId"
+private const val ROUTE_CHECKLIST_NEW = "checklists/new"
+private const val ROUTE_CHECKLIST_DETAIL = "checklists/detail/{$ARG_CHECKLIST_ID}"
+private const val ROUTE_CHECKLIST_EDIT = "checklists/edit/{$ARG_CHECKLIST_ID}"
+
+private fun checklistDetailRoute(checklistId: String) = "checklists/detail/$checklistId"
+private fun checklistEditRoute(checklistId: String) = "checklists/edit/$checklistId"
+
 // Full-screen forms hide the bottom bar so the user finishes (or cancels)
 // before switching tabs.
 private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(
@@ -98,7 +111,9 @@ private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(
     ROUTE_PROFILE_EDIT,
     ROUTE_PROFILE_DIAGNOSTICS,
     ROUTE_EVENT_NEW,
-    ROUTE_EVENT_EDIT
+    ROUTE_EVENT_EDIT,
+    ROUTE_CHECKLIST_NEW,
+    ROUTE_CHECKLIST_EDIT
 )
 
 class MainActivity : ComponentActivity() {
@@ -398,7 +413,80 @@ fun AppContent() {
 
             composable(ROUTE_CHECKLISTS) {
                 ChecklistsScreen(
-                    viewModel = checklistsViewModel
+                    viewModel = checklistsViewModel,
+                    onAddChecklist = { navController.navigate(ROUTE_CHECKLIST_NEW) },
+                    onOpenChecklist = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId))
+                    }
+                )
+            }
+
+            // A checklist's page: items, dates, and links.
+            composable(
+                route = ROUTE_CHECKLIST_DETAIL,
+                arguments = listOf(navArgument(ARG_CHECKLIST_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val checklistId = backStackEntry.arguments?.getString(ARG_CHECKLIST_ID).orEmpty()
+
+                ChecklistDetailScreen(
+                    viewModel = checklistsViewModel,
+                    checklistId = checklistId,
+                    onBack = { navController.popBackStack() },
+                    onEdit = { navController.navigate(checklistEditRoute(checklistId)) }
+                )
+            }
+
+            // Dedicated "add checklist" screen.
+            composable(ROUTE_CHECKLIST_NEW) {
+                val editorViewModel: ChecklistEditorViewModel = viewModel(
+                    factory = ChecklistEditorViewModelFactory(
+                        checklistDao = database.checklistDao(),
+                        eventDao = database.eventDao(),
+                        vendorDao = database.vendorDao(),
+                        checklistId = null
+                    )
+                )
+
+                ChecklistEditorScreen(
+                    viewModel = editorViewModel,
+                    // A new checklist has no items yet, so open its page
+                    // (replacing this screen) where items can be added.
+                    onSaved = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId)) {
+                            popUpTo(ROUTE_CHECKLIST_NEW) { inclusive = true }
+                        }
+                    },
+                    onClose = { navController.popBackStack() },
+                    // Not reachable when adding, but required by the screen.
+                    onDeleted = { navController.popBackStack() }
+                )
+            }
+
+            // Dedicated "edit checklist" screen, opened from the checklist's page.
+            composable(
+                route = ROUTE_CHECKLIST_EDIT,
+                arguments = listOf(navArgument(ARG_CHECKLIST_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val checklistId = backStackEntry.arguments?.getString(ARG_CHECKLIST_ID).orEmpty()
+
+                val editorViewModel: ChecklistEditorViewModel = viewModel(
+                    factory = ChecklistEditorViewModelFactory(
+                        checklistDao = database.checklistDao(),
+                        eventDao = database.eventDao(),
+                        vendorDao = database.vendorDao(),
+                        checklistId = checklistId
+                    )
+                )
+
+                ChecklistEditorScreen(
+                    viewModel = editorViewModel,
+                    // Back to the checklist's page.
+                    onSaved = { navController.popBackStack() },
+                    onClose = { navController.popBackStack() },
+                    // The checklist's page is gone, so go straight back to the list.
+                    onDeleted = {
+                        navController.popBackStack(ROUTE_CHECKLISTS, inclusive = false)
+                    }
                 )
             }
 

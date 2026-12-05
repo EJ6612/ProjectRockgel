@@ -104,8 +104,7 @@ class EventEditorViewModel(
     val vendors: StateFlow<List<Vendor>> = vendorDao.observeVendors()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val checklists: StateFlow<List<Checklist>> = checklistDao.observeChecklists()
-        .map { list -> list.map { it.checklist } }
+    val checklists: StateFlow<List<Checklist>> = checklistDao.observeAllChecklists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // Used to warn when an event starts on a day the calendar doesn't show.

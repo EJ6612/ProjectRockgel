@@ -3,10 +3,17 @@ package dev.ej6612.projectrockgel.model.checklists
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
-import androidx.room.PrimaryKey
 import androidx.room.Index
+import androidx.room.PrimaryKey
 import java.util.UUID
 
+/**
+ * One line in a checklist (SRS 4.3), e.g. "Book the photographer".
+ * Deleting the checklist deletes its items (ForeignKey.CASCADE).
+ *
+ * @property position order within the checklist, lowest first (SRS 4.3.3.3).
+ *   Positions only need to be in the right order; gaps are fine.
+ */
 @Entity(
     tableName = "checklist_items",
     foreignKeys = [
@@ -21,14 +28,10 @@ import java.util.UUID
 )
 data class ChecklistItem(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
-    @ColumnInfo(name = "title") var title: String,
-    @ColumnInfo(name = "checked") var checked: Boolean = false,
-    @ColumnInfo(name = "parent_id") val parentId: String
-) {
-
-    fun toggleItemMark() {
-        checked = !checked
-    }
-
-    fun isItemChecked(): Boolean = checked
-}
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "checked") val checked: Boolean = false,
+    @ColumnInfo(name = "parent_id") val parentId: String,
+    // defaultValue must match the "DEFAULT 0" in the version 4 migration,
+    // or Room will reject the migrated database.
+    @ColumnInfo(name = "position", defaultValue = "0") val position: Int = 0
+)

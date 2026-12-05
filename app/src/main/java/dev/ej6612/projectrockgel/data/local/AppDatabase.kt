@@ -17,6 +17,7 @@ import dev.ej6612.projectrockgel.data.local.entity.EventChecklistCrossRef
 import dev.ej6612.projectrockgel.data.local.entity.EventVendorCrossRef
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
+import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 
 @Database(
     entities = [
@@ -28,9 +29,11 @@ import dev.ej6612.projectrockgel.model.Event
         Category::class,
         Event::class,
         EventVendorCrossRef::class,
-        EventChecklistCrossRef::class
+        EventChecklistCrossRef::class,
+        // Added in version 4 (several dates per checklist).
+        ChecklistDate::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(DateConverters::class)
@@ -54,7 +57,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "checklists_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     // Fresh installs skip the migrations, so the built-in
                     // "Other" category is also added when the database is
                     // first created.
@@ -206,6 +209,53 @@ abstract class AppDatabase : RoomDatabase() {
                 )
 
                 insertOtherCategory(db)
+            }
+        }
+
+        // Version 4 updates Checklists to match the SRS: items get an order
+        // (SRS 4.3.3.3) and checklists can have several dates (SRS 4.2.4.3).
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Item order. "DEFAULT 0" must match ChecklistItem.position's
+                // defaultValue, or Room will reject the migrated database.
+                db.execSQL(
+                    "ALTER TABLE checklist_items ADD COLUMN position INTEGER NOT NULL DEFAULT 0"
+                )
+
+                // Number existing items 0, 1, 2... within each checklist,
+                // in the order they were added (SQLite's rowid).
+                db.execSQL(
+                    """
+                    UPDATE checklist_items SET position = (
+                        SELECT COUNT(*) FROM checklist_items AS earlier
+                        WHERE earlier.parent_id = checklist_items.parent_id
+                        AND earlier.rowid < checklist_items.rowid
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS checklist_dates (
+                        checklist_id TEXT NOT NULL,
+                        date TEXT NOT NULL,
+                        PRIMARY KEY(checklist_id, date),
+                        FOREIGN KEY(checklist_id)
+                            REFERENCES checklists(id)
+                            ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+
+                // Move each checklist's old single date into the new table,
+                // then clear the old column (see Checklist.legacyDate).
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO checklist_dates (checklist_id, date)
+                    SELECT id, date FROM checklists WHERE date IS NOT NULL
+                    """.trimIndent()
+                )
+                db.execSQL("UPDATE checklists SET date = NULL")
             }
         }
     }

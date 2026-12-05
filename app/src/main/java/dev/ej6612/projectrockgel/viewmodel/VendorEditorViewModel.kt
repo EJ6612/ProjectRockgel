@@ -12,7 +12,6 @@ import dev.ej6612.projectrockgel.model.Vendor
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -91,8 +90,7 @@ class VendorEditorViewModel(
 
     // Every checklist the user can link this vendor to.
     val availableChecklists: StateFlow<List<Checklist>> =
-        checklistDao.observeChecklists()
-            .map { checklistsWithItems -> checklistsWithItems.map { it.checklist } }
+        checklistDao.observeAllChecklists()
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000),
