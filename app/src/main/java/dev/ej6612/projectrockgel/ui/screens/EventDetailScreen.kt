@@ -43,11 +43,12 @@ import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import dev.ej6612.projectrockgel.viewmodel.EventDetailState
 
 /**
- * One event's page, opened by tapping an event in the day view or a linked
- * event on a vendor or checklist page.
+ * One event's page, opened by tapping an event in the day view (SRS 2.3.2.1)
+ * or a linked event on a vendor or checklist page.
  *
  * Read-only, like the vendor page: shows the event's category, date and time,
- * reminder, location, and notes, plus every linked vendor and checklist.
+ * reminder, location, and notes (SRS 2.2.4), plus every linked vendor and
+ * checklist.
  * Tapping a linked item opens its page. Editing happens on the event editor,
  * reached with the Edit button.
  *

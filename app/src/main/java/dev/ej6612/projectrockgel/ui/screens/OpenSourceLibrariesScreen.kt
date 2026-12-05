@@ -7,7 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -119,7 +119,7 @@ fun OpenSourceLibrariesScreen(onBack: () -> Unit) {
                     headlineContent = { Text(library.name) },
                     supportingContent = { Text(library.license) },
                     // Decorative: the row's text already says what it is.
-                    trailingContent = { Icon(Icons.Filled.OpenInNew, contentDescription = null) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
                     modifier = Modifier.clickable { context.openWebPage(library.url) }
                 )
             }

@@ -110,7 +110,8 @@ fun CalendarScreen(
 
     Scaffold(
         floatingActionButton = {
-            // SRS 2.3.1.2: floating "create new event" button.
+            // SRS 2.3.1.2 and 2.3.2.4: floating "create new event" button
+            // (SRS 2.2.1: add a new event).
             if (uiState.selectedDate != null) {
                 ExtendedFloatingActionButton(
                     onClick = { onAddEvent(uiState.selectedDate) },
@@ -127,6 +128,8 @@ fun CalendarScreen(
         ) {
             // Top strip: title on the left, category button on the right
             // (SRS 2.3.1.4, 2.4.5.1).
+            // TODO: SRS 2.3.1.4 also asks for a filter button here; what it
+            //  filters still needs to be decided.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp)
@@ -136,6 +139,7 @@ fun CalendarScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.weight(1f)
                 )
+                // SRS 2.4.5.2: opens the floating categories window.
                 IconButton(onClick = { showCategories = true }) {
                     Icon(Icons.Filled.Category, contentDescription = "Categories")
                 }
@@ -227,8 +231,9 @@ private fun CalendarDayContent(
 }
 
 /**
- * The scrollable 24-hour day view (SRS 2.3.1.1, test d.c): hour labels
- * down the left, events as blocks positioned by their times.
+ * The scrollable 24-hour "day view" (SRS 2.3.1, 2.3.1.1, test d.c): hour
+ * labels down the left, events as tappable blocks positioned by their start
+ * and end times (SRS 2.3.2.1).
  */
 @Composable
 private fun DayTimeline(
@@ -251,6 +256,9 @@ private fun DayTimeline(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
+            // Extra space at the bottom so late-evening events can be
+            // scrolled above the floating "Add event" button.
+            .padding(bottom = 88.dp)
     ) {
         Box(
             modifier = Modifier
@@ -341,7 +349,7 @@ private fun ScrollToFirstEvent(
  * One event in the day view (SRS 2.3.2.3): the whole block in the
  * category's colour, showing the emoji, title, and "[Start] – [End]".
  *
- * Tap to edit. Press and hold until the block lifts, then drag up or down to
+ * Tap to open the event's page. Press and hold until the block lifts, then drag up or down to
  * change its time (SRS 2.3.2.2, test d.a.e). Screen reader users get
  * "move earlier/later" actions instead of dragging.
  */
@@ -382,6 +390,7 @@ private fun EventBlock(
         return (newStart - startMinute).toLong()
     }
 
+    // SRS 2.3.2.3.3: the entire block is the category's colour.
     Surface(
         color = blockColor,
         contentColor = textColor,
@@ -423,7 +432,7 @@ private fun EventBlock(
                 )
             }
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClickLabel = "Edit event", onClick = onClick)
+            .clickable(onClickLabel = "Open event", onClick = onClick)
             // TalkBack reads the block as one item (its emoji, title, and
             // time), plus the category name, with move actions in place of
             // dragging.
@@ -477,7 +486,7 @@ private fun FullDayEventBar(
             .fillMaxWidth()
             .padding(start = TIME_LABEL_WIDTH, end = 8.dp, top = 4.dp)
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClickLabel = "Edit event", onClick = onClick)
+            .clickable(onClickLabel = "Open event", onClick = onClick)
             // Read as the bar's text plus "all day".
             .semantics { stateDescription = "All day" }
     ) {

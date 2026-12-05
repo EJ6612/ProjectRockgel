@@ -142,7 +142,8 @@ fun ProfileEditScreen(
                     showError = showErrors && form.partnerTwoName.isBlank()
                 )
 
-                // SRS 6.1.3: wedding date(s). A wedding can span several days.
+                // SRS 2.1.1 and 6.1.3: wedding date(s). A wedding can span
+                // several days; the Schedule shows only these (SRS 2.1.2).
                 Text(
                     text = "Wedding date(s)",
                     style = MaterialTheme.typography.titleSmall,

@@ -13,6 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.ej6612.projectrockgel"
+        // SRS 1.2.1: runs on Android 9 Pie (API 28) and later.
         minSdk = 28
         targetSdk = 37
         versionCode = 1

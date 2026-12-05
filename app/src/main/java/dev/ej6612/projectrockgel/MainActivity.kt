@@ -1,65 +1,61 @@
 package dev.ej6612.projectrockgel
 
 import android.os.Bundle
-import android.view.Window
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
-import dev.ej6612.projectrockgel.viewmodel.CalendarViewModelFactory
-import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModel
-import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModelFactory
-import dev.ej6612.projectrockgel.ui.screens.EventDetailScreen
-import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
-import java.time.LocalDate
+import androidx.navigation.navArgument
+import dev.ej6612.projectrockgel.data.local.AppDatabase
+import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistEditorScreen
-import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
-import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModelFactory
 import dev.ej6612.projectrockgel.ui.screens.ChecklistsScreen
+import dev.ej6612.projectrockgel.ui.screens.DiagnosticsScreen
+import dev.ej6612.projectrockgel.ui.screens.EventDetailScreen
+import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
+import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
+import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
-import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
-import dev.ej6612.projectrockgel.ui.theme.ProjectRockgelTheme
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.ej6612.projectrockgel.data.local.AppDatabase
-import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
-import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
-import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
-import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModelFactory
-import dev.ej6612.projectrockgel.viewmodel.VendorsViewModelFactory
-import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
-import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModelFactory
 import dev.ej6612.projectrockgel.ui.screens.VendorDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorEditorScreen
-import androidx.navigation.NavType
-import androidx.navigation.navArgument
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
-import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
-import dev.ej6612.projectrockgel.ui.screens.DiagnosticsScreen
-import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
+import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
+import dev.ej6612.projectrockgel.ui.theme.ProjectRockgelTheme
+import dev.ej6612.projectrockgel.ui.theme.ThemeMode
+import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
+import dev.ej6612.projectrockgel.viewmodel.CalendarViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
+import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
+import dev.ej6612.projectrockgel.viewmodel.VendorsViewModelFactory
+import java.time.LocalDate
 
 // Destinations
 private const val ROUTE_VENDORS = "vendors"
@@ -120,6 +116,11 @@ private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(
     ROUTE_CHECKLIST_EDIT
 )
 
+// The navigation bar scrims enableEdgeToEdge() uses by default, for phones
+// that use 3-button navigation.
+private val LIGHT_NAVIGATION_BAR_SCRIM = android.graphics.Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+private val DARK_NAVIGATION_BAR_SCRIM = android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,6 +135,29 @@ class MainActivity : ComponentActivity() {
             val themeMode by themeModeFlow.collectAsStateWithLifecycle(initialValue = null)
 
             themeMode?.let { savedThemeMode ->
+                val darkTheme = when (savedThemeMode) {
+                    ThemeMode.Light -> false
+                    ThemeMode.Dark -> true
+                    ThemeMode.System -> isSystemInDarkTheme()
+                }
+
+                // Match the status and navigation bar icons to the app's theme,
+                // not the phone's. Without this, choosing Dark on a phone set
+                // to light mode leaves dark icons on a dark background.
+                DisposableEffect(darkTheme) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.auto(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        ) { darkTheme },
+                        navigationBarStyle = SystemBarStyle.auto(
+                            LIGHT_NAVIGATION_BAR_SCRIM,
+                            DARK_NAVIGATION_BAR_SCRIM
+                        ) { darkTheme }
+                    )
+                    onDispose {}
+                }
+
                 ProjectRockgelTheme(themeMode = savedThemeMode) {
                     AppContent()
                 }
@@ -142,6 +166,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * The whole app: the bottom navigation strip and every screen.
+ *
+ * SRS requirements not built yet (TODO):
+ * - 1.3.1 Request notification permission, and deliver event reminders (2.2.4.5).
+ * - 2.3.1.4 Filter button in the Schedule's top strip.
+ * - 5 Onboarding form on first launch (profile can already be set on the Profile tab).
+ * - 7 Backup and restore (.zip).
+ */
 @Composable
 fun AppContent() {
     // Navigation state.
@@ -204,6 +237,9 @@ fun AppContent() {
                     currentDestination?.route !in ROUTES_WITHOUT_BOTTOM_BAR
 
             if (showBottomBar) {
+                // SRS 1.1.2: navigation strip of 4 items at the bottom. Each
+                // opens its part of the app (SRS 1.1.2.1). The SRS names the
+                // first item "Calendar"; it is labelled "Schedule" here.
                 NavigationBar {
                     val items = listOf(
                         Triple(
@@ -242,6 +278,7 @@ fun AppContent() {
                                     } else {
                                         unselectedIcon
                                     },
+                                    // Decorative: TalkBack reads the label (SRS 8.4.1).
                                     contentDescription = null
                                 )
                             },

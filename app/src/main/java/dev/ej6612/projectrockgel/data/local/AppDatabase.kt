@@ -8,7 +8,6 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import dev.ej6612.projectrockgel.model.Vendor
-import dev.ej6612.projectrockgel.model.VendorConverters
 import dev.ej6612.projectrockgel.data.local.dao.*
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem

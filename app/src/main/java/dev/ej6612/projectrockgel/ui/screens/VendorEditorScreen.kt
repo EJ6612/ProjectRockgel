@@ -93,7 +93,7 @@ private val VendorTypePresets = listOf(
  *
  * @param onClose leaves the screen (after saving, or when discarding).
  * @param onDeleted called after the vendor is deleted; the vendor's own page
- *   no longer exists at that point, so the caller should go back to the list.
+ *   no longer exists at that point, so the caller should leave it too.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -227,7 +227,7 @@ fun VendorEditorScreen(
             text = {
                 Text(
                     "\"${form.name.ifBlank { "This vendor" }}\" will be removed, " +
-                            "along with its links to checklists. This cannot be undone."
+                            "along with its links to events and checklists. This cannot be undone."
                 )
             },
             confirmButton = {

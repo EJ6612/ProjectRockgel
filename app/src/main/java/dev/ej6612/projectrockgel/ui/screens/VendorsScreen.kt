@@ -99,7 +99,8 @@ fun VendorsScreen(
 }
 
 /**
- * A single vendor card (SRS 3.1.3).
+ * A single vendor card (SRS 3.1.3, test e.f). Tapping it opens the full
+ * vendor page (test e.g).
  *
  * Shows the vendor's type emoji and name, its contact buttons, and a button
  * to open the full vendor page. Tapping anywhere else on the card also opens
@@ -118,8 +119,10 @@ private fun VendorCard(
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // SRS 3.1.3.1.2: vendor type emoji.
             VendorEmojiBadge(emoji = vendor.emoji)
 
+            // SRS 3.1.3.1.1: vendor name.
             // Name takes the remaining width and is cut off with "…" if too long.
             Text(
                 text = vendor.name,
@@ -131,7 +134,8 @@ private fun VendorCard(
                     .padding(horizontal = 12.dp)
             )
 
-            // Call, text, and navigate buttons (only those that apply).
+            // Call, text, and navigate buttons, only those that apply
+            // (SRS 3.1.3.1.3 to 3.1.3.1.5).
             VendorQuickActions(vendor = vendor)
 
             // SRS 3.1.3.1.6: open the full vendor page.

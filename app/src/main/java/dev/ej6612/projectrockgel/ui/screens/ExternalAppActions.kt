@@ -46,12 +46,14 @@ fun VendorQuickActions(
     val context = LocalContext.current
 
     Row(modifier = modifier) {
+        // SRS 3.1.3.1.3: Call vendor.
         if (vendor.phone.isNotBlank()) {
             FilledTonalIconButton(onClick = { context.dialVendor(vendor.phone) }) {
                 Icon(Icons.Filled.Call, contentDescription = "Call ${vendor.name}")
             }
         }
 
+        // SRS 3.1.3.1.4: Text vendor, only if the vendor accepts texts.
         if (vendor.textable && vendor.phone.isNotBlank()) {
             FilledTonalIconButton(onClick = { context.textVendor(vendor.phone) }) {
                 Icon(Icons.Filled.Sms, contentDescription = "Text ${vendor.name}")
@@ -64,6 +66,7 @@ fun VendorQuickActions(
             }
         }
 
+        // SRS 3.1.3.1.5: Navigate to vendor.
         if (vendor.address.isNotBlank()) {
             FilledTonalIconButton(onClick = { context.navigateToVendor(vendor.address) }) {
                 Icon(Icons.Filled.Directions, contentDescription = "Navigate to ${vendor.name}")

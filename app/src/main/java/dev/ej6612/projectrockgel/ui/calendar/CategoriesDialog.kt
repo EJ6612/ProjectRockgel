@@ -96,6 +96,7 @@ fun CategoriesDialog(
                                 Icon(Icons.Filled.Edit, contentDescription = "Edit ${category.name}")
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            // SRS 2.4.4: tap a category to modify it.
                             modifier = Modifier.clickable {
                                 editing = category
                                 isNewCategory = false
@@ -104,6 +105,7 @@ fun CategoriesDialog(
                     }
                 }
 
+                // SRS 2.4.2: add a new category.
                 OutlinedButton(
                     onClick = {
                         editing = Category(
@@ -156,7 +158,8 @@ fun CategoryBadge(category: Category, modifier: Modifier = Modifier) {
 
 /**
  * Pop-up for adding or editing one category: name, emoji, and colour
- * (SRS 2.4.1). Existing categories other than "Other" can also be deleted.
+ * (SRS 2.4.1). Existing categories other than "Other" can also be deleted
+ * (SRS 2.4.3).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -177,6 +180,7 @@ private fun CategoryEditorDialog(
         title = { Text(if (isNew) "New category" else "Edit category") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // SRS 2.4.1.1: Name.
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -188,6 +192,7 @@ private fun CategoryEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // SRS 2.4.1.3: Emoji.
                 // Keeps only the last emoji typed, like the vendor type field.
                 OutlinedTextField(
                     value = emoji,
@@ -197,6 +202,7 @@ private fun CategoryEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // SRS 2.4.1.2: Colour.
                 Text("Colour", style = MaterialTheme.typography.labelLarge)
 
                 // Colour swatches. They wrap onto as many rows as needed.

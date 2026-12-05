@@ -50,7 +50,8 @@ interface ChecklistDao {
     @Upsert
     suspend fun saveChecklist(checklist: Checklist)
 
-    // Items, dates, and links are removed automatically by ForeignKey.CASCADE.
+    // SRS 4.2.2. Items, dates, and links are removed automatically by
+    // ForeignKey.CASCADE (SRS 1.4.1).
     @Delete
     suspend fun deleteChecklist(checklist: Checklist)
 
@@ -71,6 +72,16 @@ interface ChecklistDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun linkEvents(links: List<EventChecklistCrossRef>)
+
+    // SAFETY: links are only saved to items that still exist. A link to a
+    // deleted item would break its foreign key, which "INSERT OR IGNORE" does
+    // not ignore, and the app would crash. (This could happen if an item is
+    // deleted while an editor that offered it is still open.)
+    @Query("SELECT id FROM vendors WHERE id IN (:ids)")
+    suspend fun findExistingVendorIds(ids: Collection<String>): List<String>
+
+    @Query("SELECT id FROM events WHERE id IN (:ids)")
+    suspend fun findExistingEventIds(ids: Collection<String>): List<String>
 
     /**
      * Saves a checklist's title, dates, and links in one transaction
@@ -93,12 +104,16 @@ interface ChecklistDao {
 
         unlinkAllVendors(checklist.id)
         linkVendors(
-            vendorIds.map { VendorChecklistCrossRef(vendor_id = it, checklist_id = checklist.id) }
+            findExistingVendorIds(vendorIds).map {
+                VendorChecklistCrossRef(vendor_id = it, checklist_id = checklist.id)
+            }
         )
 
         unlinkAllEvents(checklist.id)
         linkEvents(
-            eventIds.map { EventChecklistCrossRef(eventId = it, checklistId = checklist.id) }
+            findExistingEventIds(eventIds).map {
+                EventChecklistCrossRef(eventId = it, checklistId = checklist.id)
+            }
         )
     }
 

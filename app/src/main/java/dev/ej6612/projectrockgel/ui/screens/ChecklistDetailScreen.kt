@@ -210,6 +210,7 @@ private fun ChecklistDetailContent(
                 item = item,
                 canMoveUp = index > 0,
                 canMoveDown = index < items.lastIndex,
+                // SRS 4.3.3.1, 4.3.3.2: mark complete or incomplete.
                 onToggle = { viewModel.toggleItem(item) },
                 onRename = { onRenameItem(item) },
                 onMoveUp = { viewModel.moveItem(items, index, index - 1) },
@@ -324,6 +325,7 @@ private fun ChecklistItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(checked = item.checked, onCheckedChange = null)
+            // SRS 4.3.4: the item is shown as normal text.
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -337,7 +339,7 @@ private fun ChecklistItemRow(
             )
         }
 
-        // ⋮ menu: rename, reorder (SRS 4.3.3.3), delete (SRS 4.3.2).
+        // ⋮ menu: rename (SRS 4.3.3), reorder (SRS 4.3.3.3), delete (SRS 4.3.2).
         Box {
             IconButton(onClick = { menuOpen = true }) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Options for ${item.title}")

@@ -13,7 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -127,7 +127,7 @@ private fun ProfileContent(
         SectionHeader("About")
         AboutSection(onOpenLibraries = onOpenLibraries)
 
-        // SRS 8.2.2: troubleshooting email.
+        // SRS 8.2.2.1: troubleshooting email.
         SectionHeader("Support")
         ListItem(
             headlineContent = { Text("Send diagnostics") },
@@ -239,14 +239,17 @@ private fun AboutSection(onOpenLibraries: () -> Unit) {
     }
 
     Column {
+        // SRS 6.3.2: App name.
         ListItem(
             headlineContent = { Text("App name") },
             supportingContent = { Text(stringResource(R.string.app_name)) }
         )
+        // SRS 6.3.3: App version.
         ListItem(
             headlineContent = { Text("Version") },
             supportingContent = { Text(appVersion) }
         )
+        // SRS 6.3.1: Developer name.
         ListItem(
             headlineContent = { Text("Developer") },
             supportingContent = { Text(AboutInfo.DEVELOPER_NAME) }
@@ -254,19 +257,20 @@ private fun AboutSection(onOpenLibraries: () -> Unit) {
 
         // Links open in the browser. The icon is decorative: the row's
         // text already tells screen reader users what it does.
+        // SRS 6.3.4: Link to repository.
         ListItem(
             headlineContent = { Text("Source code") },
             supportingContent = { Text("View the project on GitHub") },
-            trailingContent = { Icon(Icons.Filled.OpenInNew, contentDescription = null) },
+            trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
             modifier = Modifier.clickable { context.openWebPage(AboutInfo.REPOSITORY_URL) }
         )
         ListItem(
             headlineContent = { Text("Privacy policy") },
-            trailingContent = { Icon(Icons.Filled.OpenInNew, contentDescription = null) },
+            trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
             modifier = Modifier.clickable { context.openWebPage(AboutInfo.PRIVACY_POLICY_URL) }
         )
 
-        // Opens a screen inside the app.
+        // SRS 6.3.5: Link to the list of libraries (a screen inside the app).
         ListItem(
             headlineContent = { Text("Open-source libraries") },
             supportingContent = { Text("Libraries used to build this app") },

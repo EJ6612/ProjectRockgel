@@ -176,7 +176,8 @@ fun EventEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // SRS 2.2.4.4, 2.2.5: Category.
+                    // SRS 2.2.4.4, 2.2.5, 2.2.6: Category. New events start in
+                    // "Other" (test d.b.b); editing can re-categorize.
                     EditorSectionHeader("Category")
                     CategoryPicker(
                         categories = categories,

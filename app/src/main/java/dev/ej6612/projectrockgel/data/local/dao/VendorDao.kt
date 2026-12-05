@@ -39,7 +39,8 @@ interface VendorDao {
     @Upsert
     suspend fun save(vendor: Vendor)
 
-    // Checklist links are removed automatically by ForeignKey.CASCADE.
+    // SRS 3.2.2. Checklist and event links are removed automatically by
+    // ForeignKey.CASCADE (SRS 1.4.1).
     @Delete
     suspend fun delete(vendor: Vendor)
 
@@ -76,6 +77,16 @@ interface VendorDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun linkVendorToEvents(links: List<EventVendorCrossRef>)
 
+    // SAFETY: links are only saved to items that still exist. A link to a
+    // deleted item would break its foreign key, which "INSERT OR IGNORE" does
+    // not ignore, and the app would crash. (This could happen if an item is
+    // deleted while an editor that offered it is still open.)
+    @Query("SELECT id FROM checklists WHERE id IN (:ids)")
+    suspend fun findExistingChecklistIds(ids: Collection<String>): List<String>
+
+    @Query("SELECT id FROM events WHERE id IN (:ids)")
+    suspend fun findExistingEventIds(ids: Collection<String>): List<String>
+
     // Saves a vendor and replaces all of its links in a single transaction,
     // so the database is never left with a half-saved vendor.
     //
@@ -91,7 +102,7 @@ interface VendorDao {
 
         unlinkAllChecklistsFromVendor(vendor.id)
         linkVendorToChecklists(
-            checklistIds.map { checklistId ->
+            findExistingChecklistIds(checklistIds).map { checklistId ->
                 VendorChecklistCrossRef(
                     vendor_id = vendor.id,
                     checklist_id = checklistId
@@ -101,7 +112,9 @@ interface VendorDao {
 
         unlinkAllEventsFromVendor(vendor.id)
         linkVendorToEvents(
-            eventIds.map { eventId -> EventVendorCrossRef(eventId = eventId, vendorId = vendor.id) }
+            findExistingEventIds(eventIds).map { eventId ->
+                EventVendorCrossRef(eventId = eventId, vendorId = vendor.id)
+            }
         )
     }
 }

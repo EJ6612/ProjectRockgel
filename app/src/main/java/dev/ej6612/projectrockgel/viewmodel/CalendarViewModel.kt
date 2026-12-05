@@ -83,6 +83,7 @@ class CalendarViewModel(
     ) { events, categories, profile, chosen ->
         val weddingDates = profile.weddingDates
 
+        // SRS 2.1.2: only the wedding day(s) are ever shown.
         // Show the chosen day if it's still a wedding day. Otherwise show
         // today if the wedding is today, or else the first wedding day.
         val selectedDate = chosen?.takeIf { it in weddingDates }
