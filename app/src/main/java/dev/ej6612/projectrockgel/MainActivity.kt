@@ -37,12 +37,32 @@ import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
 import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModelFactory
+import dev.ej6612.projectrockgel.ui.screens.VendorDetailScreen
+import dev.ej6612.projectrockgel.ui.screens.VendorEditorScreen
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 
 // Destinations
 private const val ROUTE_VENDORS = "vendors"
 private const val ROUTE_CALENDAR = "calendar"
 private const val ROUTE_CHECKLISTS = "checklists"
 private const val ROUTE_PROFILE = "profile"
+
+// Vendor sub-screens. They all start with "vendors/" so the Vendors tab stays
+// highlighted in the bottom bar while any of them is open.
+private const val ARG_VENDOR_ID = "vendorId"
+private const val ROUTE_VENDOR_NEW = "vendors/new"
+private const val ROUTE_VENDOR_DETAIL = "vendors/detail/{$ARG_VENDOR_ID}"
+private const val ROUTE_VENDOR_EDIT = "vendors/edit/{$ARG_VENDOR_ID}"
+
+private fun vendorDetailRoute(vendorId: String) = "vendors/detail/$vendorId"
+private fun vendorEditRoute(vendorId: String) = "vendors/edit/$vendorId"
+
+// Full-screen forms hide the bottom bar so the user finishes (or cancels)
+// before switching tabs.
+private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(ROUTE_VENDOR_NEW, ROUTE_VENDOR_EDIT)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,7 +113,10 @@ fun AppContent(
     Scaffold(
         bottomBar = {
             @OptIn(ExperimentalLayoutApi::class)
-            if (!WindowInsets.isImeVisible) {
+            val showBottomBar = !WindowInsets.isImeVisible &&
+                    currentDestination?.route !in ROUTES_WITHOUT_BOTTOM_BAR
+
+            if (showBottomBar) {
                 NavigationBar {
                     val items = listOf(
                         Triple(
@@ -119,9 +142,12 @@ fun AppContent(
                     )
 
                     items.forEach { (itemRoute, label, icons) ->
+                        // A tab is selected on its own screen and on any of its
+                        // sub-screens (e.g. "vendors/detail/..." for Vendors).
                         val isSelected =
                             currentDestination?.hierarchy?.any {
-                                it.route == itemRoute
+                                it.route == itemRoute ||
+                                        it.route?.startsWith("$itemRoute/") == true
                             } == true
 
                         val (unselectedIcon, selectedIcon) = icons
@@ -140,13 +166,20 @@ fun AppContent(
                             label = { Text(label) },
                             selected = isSelected,
                             onClick = {
-                                navController.navigate(itemRoute) {
-                                    popUpTo(navController.graph.startDestinationId) {
-                                        saveState = true
-                                    }
+                                if (isSelected) {
+                                    // Tapping the current tab again returns to
+                                    // that tab's main screen (e.g. from a vendor's
+                                    // page back to the vendor list).
+                                    navController.popBackStack(itemRoute, inclusive = false)
+                                } else {
+                                    navController.navigate(itemRoute) {
+                                        popUpTo(navController.graph.startDestinationId) {
+                                            saveState = true
+                                        }
 
-                                    launchSingleTop = true
-                                    restoreState = true
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 }
                             }
                         )
@@ -168,7 +201,73 @@ fun AppContent(
 
             composable(ROUTE_VENDORS) {
                 VendorsScreen(
-                    viewModel = vendorsViewModel
+                    viewModel = vendorsViewModel,
+                    onAddVendor = { navController.navigate(ROUTE_VENDOR_NEW) },
+                    onOpenVendor = { vendorId ->
+                        navController.navigate(vendorDetailRoute(vendorId))
+                    }
+                )
+            }
+
+            // Full vendor page.
+            composable(
+                route = ROUTE_VENDOR_DETAIL,
+                arguments = listOf(navArgument(ARG_VENDOR_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val vendorId = backStackEntry.arguments?.getString(ARG_VENDOR_ID).orEmpty()
+
+                VendorDetailScreen(
+                    viewModel = vendorsViewModel,
+                    vendorId = vendorId,
+                    onBack = { navController.popBackStack() },
+                    onEdit = { navController.navigate(vendorEditRoute(vendorId)) }
+                )
+            }
+
+            // Dedicated "add vendor" screen. viewModel() here is scoped to this
+            // back stack entry, so every visit starts with an empty form.
+            composable(ROUTE_VENDOR_NEW) {
+                val editorViewModel: VendorEditorViewModel = viewModel(
+                    factory = VendorEditorViewModelFactory(
+                        vendorDao = database.vendorDao(),
+                        checklistDao = database.checklistDao(),
+                        vendorId = null
+                    )
+                )
+
+                VendorEditorScreen(
+                    viewModel = editorViewModel,
+                    // After saving (or discarding), return to the vendor list.
+                    onClose = { navController.popBackStack() },
+                    // Not reachable when adding, but required by the screen.
+                    onDeleted = { navController.popBackStack() }
+                )
+            }
+
+            // Dedicated "edit vendor" screen, opened from the vendor's page.
+            composable(
+                route = ROUTE_VENDOR_EDIT,
+                arguments = listOf(navArgument(ARG_VENDOR_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val vendorId = backStackEntry.arguments?.getString(ARG_VENDOR_ID).orEmpty()
+
+                val editorViewModel: VendorEditorViewModel = viewModel(
+                    factory = VendorEditorViewModelFactory(
+                        vendorDao = database.vendorDao(),
+                        checklistDao = database.checklistDao(),
+                        vendorId = vendorId
+                    )
+                )
+
+                VendorEditorScreen(
+                    viewModel = editorViewModel,
+                    // After saving (or discarding), return to the vendor's page.
+                    onClose = { navController.popBackStack() },
+                    // The vendor's page is gone after a delete, so skip past it
+                    // straight back to the vendor list.
+                    onDeleted = {
+                        navController.popBackStack(ROUTE_VENDORS, inclusive = false)
+                    }
                 )
             }
 
