@@ -13,10 +13,11 @@ android {
 
     defaultConfig {
         applicationId = "dev.ej6612.projectrockgel"
+        // SRS 1.2.1: runs on Android 9 Pie (API 28) and later.
         minSdk = 28
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -49,6 +50,8 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.navigation.compose)
+    // Stores the profile (names, wedding dates) and app settings (theme).
+    implementation(libs.androidx.datastore.preferences)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
@@ -57,12 +60,12 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
+    // Not used yet: kept for writing and reading backup files (SRS 7).
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
     // Room
     val room_version = "2.8.5"
     implementation("androidx.room:room-runtime:$room_version")
-    annotationProcessor("androidx.room:room-compiler:$room_version")
     ksp("androidx.room:room-compiler:$room_version")
 
     // optional - Test helpers

@@ -1,39 +1,28 @@
 package dev.ej6612.projectrockgel.model.checklists
 
 import androidx.room.ColumnInfo
-import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.PrimaryKey
-import androidx.room.Relation
-import androidx.room.TypeConverter
 import java.time.LocalDate
 import java.util.UUID
 
+/**
+ * A checklist, e.g. "Pack for the honeymoon" (SRS 4.2).
+ *
+ * Its items, assigned dates, and links are stored in their own tables:
+ * ChecklistItem, ChecklistDate, VendorChecklistCrossRef and
+ * EventChecklistCrossRef. ChecklistWithDetails loads them all together.
+ */
 @Entity(tableName = "checklists")
 data class Checklist(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
-    @ColumnInfo(name = "title") var title: String,
-    @ColumnInfo(name = "date") var date: LocalDate? = null,
-    @ColumnInfo(name = "event_id") var eventId: String? = null,
-    @ColumnInfo(name = "vendor_id") var vendorId: String? = null
-)
+    @ColumnInfo(name = "title") val title: String,
 
-class DateConverters {
-    @TypeConverter
-    fun fromLocalDate(date: LocalDate?): String? = date?.toString()
-
-    @TypeConverter
-    fun toLocalDate(value: String?): LocalDate? =
-        value?.let(LocalDate::parse)
-}
-
-data class ChecklistWithItems(
-    @Embedded
-    val checklist: Checklist,
-
-    @Relation(
-        parentColumn = "id",
-        entityColumn = "parent_id"
-    )
-    val items: List<ChecklistItem>
+    // LEGACY, no longer used: replaced by the checklist_dates table in
+    // database version 4, which allows several dates per checklist.
+    // The column stays because SQLite on older Android versions can't drop a
+    // column without rebuilding the table, and rebuilding it would trigger
+    // ON DELETE CASCADE and wipe every checklist's items and links.
+    // Always leave this null.
+    @ColumnInfo(name = "date") val legacyDate: LocalDate? = null
 )

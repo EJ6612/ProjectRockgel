@@ -1,210 +1,171 @@
 package dev.ej6612.projectrockgel.ui.screens
 
-
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-//import dev.ej6612.projectrockgel.model.checklists.*
+import dev.ej6612.projectrockgel.data.local.relation.ChecklistWithDetails
+import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
-//import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModelFactory
+import java.time.LocalDate
 
+/**
+ * The Checklists tab: every checklist as a card (SRS 4.1, test f.d).
+ * Tapping a card opens that checklist's page.
+ *
+ * @param onAddChecklist opens the dedicated "add checklist" screen.
+ * @param onOpenChecklist opens the page for the checklist with the given ID.
+ */
 @Composable
 fun ChecklistsScreen(
     viewModel: ChecklistsViewModel,
-    modifier: Modifier = Modifier
+    onAddChecklist: () -> Unit,
+    onOpenChecklist: (checklistId: String) -> Unit
 ) {
-    // Step 1:
-    // Collect Room data. When Room changes, Compose automatically redraws this screen.
     val checklists by viewModel.checklists.collectAsStateWithLifecycle()
 
-    // Step 2:
-    // Store only temporary text-field input in Compose state.
-    // Checklist data itself belongs in Room, not mutable Compose lists.
-    val newItemTitles = remember {
-        mutableStateMapOf<String, String>()
-    }
-
-    var newChecklistTitle by remember {
-        mutableStateOf("")
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .imePadding()
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "Checklists",
-            style = MaterialTheme.typography.headlineSmall
-        )
-
-        // Step 3:
-        // This is the scrollable checklist area.
+    Scaffold(
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onAddChecklist,
+                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                text = { Text("Add checklist") }
+            )
+        }
+    ) { innerPadding ->
         Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 10.dp)
         ) {
+            Text(
+                text = "Checklists",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(vertical = 10.dp)
+            )
+
             if (checklists.isEmpty()) {
-                Text("No checklists yet. Create one below.")
-            }
-
-            // Each value contains:
-            // - checklistWithItems.checklist: the Checklist entity
-            // - checklistWithItems.items: its related ChecklistItem entities
-            checklists.forEach { checklistWithItems ->
-                val checklist = checklistWithItems.checklist
-                val checklistItems = checklistWithItems.items
-
-                Card(
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = checklist.title,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-
-                            // Step 4:
-                            // Room deletes child items too because of ForeignKey.CASCADE.
-                            TextButton(
-                                onClick = {
-                                    viewModel.deleteChecklist(checklist)
-
-                                    // Remove temporary text input for this checklist.
-                                    newItemTitles.remove(checklist.id)
-                                }
-                            ) {
-                                Text("Delete")
-                            }
-                        }
-
-                        checklist.date?.let { date ->
-                            Text("Due date: $date")
-                        }
-
-                        if (checklistItems.isEmpty()) {
-                            Text("No items in this checklist yet.")
-                        }
-
-                        // Step 5:
-                        // Item checked state comes directly from Room.
-                        checklistItems.forEach { item ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = item.checked,
-                                    onCheckedChange = {
-                                        // The ViewModel updates Room.
-                                        // Room emits updated data back to this screen.
-                                        viewModel.toggleItem(item)
-                                    }
-                                )
-
-                                Text(item.title)
-                            }
-                        }
-
-                        // Step 6:
-                        // Each checklist has its own "new item" text field.
-                        OutlinedTextField(
-                            value = newItemTitles[checklist.id].orEmpty(),
-                            onValueChange = { title ->
-                                newItemTitles[checklist.id] = title
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("New item") },
-                            singleLine = true
+                    Text(
+                        text = "No checklists yet.\nTap \"Add checklist\" to create your first one.",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    // Room for the last card to scroll above the floating button.
+                    contentPadding = PaddingValues(bottom = 88.dp)
+                ) {
+                    items(checklists, key = { it.checklist.id }) { details ->
+                        ChecklistCard(
+                            details = details,
+                            onOpen = { onOpenChecklist(details.checklist.id) }
                         )
-
-                        Button(
-                            onClick = {
-                                val title = newItemTitles[checklist.id]
-                                    .orEmpty()
-                                    .trim()
-
-                                if (title.isNotEmpty()) {
-                                    // The ViewModel supplies checklist.id as parentId.
-                                    viewModel.addItem(
-                                        checklistId = checklist.id,
-                                        title = title
-                                    )
-
-                                    // Clear only this checklist's input field.
-                                    newItemTitles[checklist.id] = ""
-                                }
-                            },
-                            enabled = !newItemTitles[checklist.id].isNullOrBlank()
-                        ) {
-                            Text("Add item")
-                        }
                     }
                 }
             }
         }
+    }
+}
 
-        // Step 7:
-        // These controls remain outside the scrollable content.
-        OutlinedTextField(
-            value = newChecklistTitle,
-            onValueChange = { newChecklistTitle = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("New checklist name") },
-            singleLine = true
-        )
+/** One checklist: title, assigned dates, and how many items are done. */
+@Composable
+private fun ChecklistCard(
+    details: ChecklistWithDetails,
+    onOpen: () -> Unit
+) {
+    val total = details.items.size
+    val done = details.completedCount
 
-        Button(
-            onClick = {
-                val title = newChecklistTitle.trim()
-
-                if (title.isNotEmpty()) {
-                    // Room inserts the checklist asynchronously through the ViewModel.
-                    viewModel.addChecklist(title)
-
-                    // Clear the input immediately after requesting insertion.
-                    newChecklistTitle = ""
-                }
-            },
-            enabled = newChecklistTitle.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
+    Card(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Create checklist")
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = details.checklist.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (details.dates.isNotEmpty()) {
+                    Text(
+                        text = formatDateList(details.sortedDates),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (total == 0) {
+                    Text(
+                        text = "No items yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "$done of $total done",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    LinearProgressIndicator(
+                        progress = { done.toFloat() / total },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Decorative: the whole card opens the checklist.
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                modifier = Modifier.padding(start = 8.dp)
+            )
         }
     }
 }
+
+/** Dates as a short list, e.g. "Sat, Apr 17 · Sun, Apr 18". Shared with the checklist page. */
+internal fun formatDateList(dates: List<LocalDate>): String =
+    dates.joinToString(" · ") { formatDayButtonLabel(it) }

@@ -1,42 +1,61 @@
 package dev.ej6612.projectrockgel
 
 import android.os.Bundle
-import android.view.Window
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
+import androidx.navigation.navArgument
+import dev.ej6612.projectrockgel.data.local.AppDatabase
+import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
+import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
+import dev.ej6612.projectrockgel.ui.screens.ChecklistEditorScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistsScreen
+import dev.ej6612.projectrockgel.ui.screens.DiagnosticsScreen
+import dev.ej6612.projectrockgel.ui.screens.EventDetailScreen
+import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
+import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
+import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
+import dev.ej6612.projectrockgel.ui.screens.VendorDetailScreen
+import dev.ej6612.projectrockgel.ui.screens.VendorEditorScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
 import dev.ej6612.projectrockgel.ui.theme.ProjectRockgelTheme
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.ej6612.projectrockgel.data.local.AppDatabase
+import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
+import dev.ej6612.projectrockgel.viewmodel.CalendarViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
-import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
-import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
+import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
+import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModelFactory
+import java.time.LocalDate
 
 // Destinations
 private const val ROUTE_VENDORS = "vendors"
@@ -44,32 +63,132 @@ private const val ROUTE_CALENDAR = "calendar"
 private const val ROUTE_CHECKLISTS = "checklists"
 private const val ROUTE_PROFILE = "profile"
 
+// The four bottom bar tabs' main screens.
+private val TAB_ROUTES = setOf(ROUTE_CALENDAR, ROUTE_VENDORS, ROUTE_CHECKLISTS, ROUTE_PROFILE)
+
+// Vendor sub-screens.
+private const val ARG_VENDOR_ID = "vendorId"
+private const val ROUTE_VENDOR_NEW = "vendors/new"
+private const val ROUTE_VENDOR_DETAIL = "vendors/detail/{$ARG_VENDOR_ID}"
+private const val ROUTE_VENDOR_EDIT = "vendors/edit/{$ARG_VENDOR_ID}"
+
+private fun vendorDetailRoute(vendorId: String) = "vendors/detail/$vendorId"
+private fun vendorEditRoute(vendorId: String) = "vendors/edit/$vendorId"
+
+// Profile sub-screens.
+private const val ROUTE_PROFILE_EDIT = "profile/edit"
+private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
+private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
+
+// Calendar sub-screens. "date" is optional: the day a new event starts on,
+// as an ISO date such as 2027-04-17.
+private const val ARG_EVENT_ID = "eventId"
+private const val ARG_EVENT_DATE = "date"
+private const val ROUTE_EVENT_NEW = "calendar/event/new?$ARG_EVENT_DATE={$ARG_EVENT_DATE}"
+private const val ROUTE_EVENT_DETAIL = "calendar/event/detail/{$ARG_EVENT_ID}"
+private const val ROUTE_EVENT_EDIT = "calendar/event/edit/{$ARG_EVENT_ID}"
+
+private fun newEventRoute(date: LocalDate?) =
+    if (date == null) "calendar/event/new" else "calendar/event/new?$ARG_EVENT_DATE=$date"
+
+private fun eventDetailRoute(eventId: String) = "calendar/event/detail/$eventId"
+private fun editEventRoute(eventId: String) = "calendar/event/edit/$eventId"
+
+// Checklist sub-screens.
+private const val ARG_CHECKLIST_ID = "checklistId"
+private const val ROUTE_CHECKLIST_NEW = "checklists/new"
+private const val ROUTE_CHECKLIST_DETAIL = "checklists/detail/{$ARG_CHECKLIST_ID}"
+private const val ROUTE_CHECKLIST_EDIT = "checklists/edit/{$ARG_CHECKLIST_ID}"
+
+private fun checklistDetailRoute(checklistId: String) = "checklists/detail/$checklistId"
+private fun checklistEditRoute(checklistId: String) = "checklists/edit/$checklistId"
+
+// Full-screen forms hide the bottom bar so the user finishes (or cancels)
+// before switching tabs.
+private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(
+    ROUTE_VENDOR_NEW,
+    ROUTE_VENDOR_EDIT,
+    ROUTE_PROFILE_EDIT,
+    ROUTE_PROFILE_DIAGNOSTICS,
+    ROUTE_EVENT_NEW,
+    ROUTE_EVENT_EDIT,
+    ROUTE_CHECKLIST_NEW,
+    ROUTE_CHECKLIST_EDIT
+)
+
+// The navigation bar scrims enableEdgeToEdge() uses by default, for phones
+// that use 3-button navigation.
+private val LIGHT_NAVIGATION_BAR_SCRIM = android.graphics.Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+private val DARK_NAVIGATION_BAR_SCRIM = android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            var themeMode by remember { mutableStateOf(ThemeMode.System) }
+        // The saved theme (SRS 6.2.1). Changing it on the Profile tab saves it,
+        // and this Flow then re-themes the whole app.
+        val themeModeFlow = UserPreferencesRepository.getInstance(applicationContext).themeMode
 
-            ProjectRockgelTheme (themeMode = themeMode) {
-                AppContent(
-                    themeMode = themeMode,
-                    onThemeModeChange = { themeMode = it }
-                )
+        setContent {
+            // null until the saved theme has been read. Drawing nothing for
+            // that split second avoids a flash of the wrong theme at launch.
+            val themeMode by themeModeFlow.collectAsStateWithLifecycle(initialValue = null)
+
+            themeMode?.let { savedThemeMode ->
+                val darkTheme = when (savedThemeMode) {
+                    ThemeMode.Light -> false
+                    ThemeMode.Dark -> true
+                    ThemeMode.System -> isSystemInDarkTheme()
+                }
+
+                // Match the status and navigation bar icons to the app's theme,
+                // not the phone's. Without this, choosing Dark on a phone set
+                // to light mode leaves dark icons on a dark background.
+                DisposableEffect(darkTheme) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.auto(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        ) { darkTheme },
+                        navigationBarStyle = SystemBarStyle.auto(
+                            LIGHT_NAVIGATION_BAR_SCRIM,
+                            DARK_NAVIGATION_BAR_SCRIM
+                        ) { darkTheme }
+                    )
+                    onDispose {}
+                }
+
+                ProjectRockgelTheme(themeMode = savedThemeMode) {
+                    AppContent()
+                }
             }
         }
     }
 }
 
+/**
+ * The whole app: the bottom navigation strip and every screen.
+ *
+ * SRS requirements not built yet (TODO):
+ * - 1.3.1 Request notification permission, and deliver event reminders (2.2.4.5).
+ * - 2.3.1.4 Filter button in the Schedule's top strip.
+ * - 5 Onboarding form on first launch (profile can already be set on the Profile tab).
+ * - 7 Backup and restore (.zip).
+ */
 @Composable
-fun AppContent(
-    themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit
-) {
+fun AppContent() {
     // Navigation state.
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+
+    // The highlighted tab is the tab whose main screen was opened most recently
+    // in the back stack. Linked items open on top of the current tab, so e.g.
+    // opening a vendor from a checklist's page keeps Checklists highlighted,
+    // and Back returns to the checklist.
+    val backStack by navController.currentBackStack.collectAsState()
+    val currentTab = backStack.lastOrNull { it.destination.route in TAB_ROUTES }
+        ?.destination?.route
 
     // Get the app's one Room database instance.
     val context = LocalContext.current
@@ -90,10 +209,37 @@ fun AppContent(
         }
     )
 
+    // Profile and settings live in DataStore rather than Room.
+    val preferencesRepository = remember(context.applicationContext) {
+        UserPreferencesRepository.getInstance(context.applicationContext)
+    }
+
+    val calendarViewModel: CalendarViewModel = viewModel(
+        factory = remember(database, preferencesRepository) {
+            CalendarViewModelFactory(
+                eventDao = database.eventDao(),
+                categoryDao = database.categoryDao(),
+                preferencesRepository = preferencesRepository
+            )
+        }
+    )
+
+    val profileViewModel: ProfileViewModel = viewModel(
+        factory = remember(preferencesRepository) {
+            ProfileViewModelFactory(preferencesRepository)
+        }
+    )
+
     Scaffold(
         bottomBar = {
             @OptIn(ExperimentalLayoutApi::class)
-            if (!WindowInsets.isImeVisible) {
+            val showBottomBar = !WindowInsets.isImeVisible &&
+                    currentDestination?.route !in ROUTES_WITHOUT_BOTTOM_BAR
+
+            if (showBottomBar) {
+                // SRS 1.1.2: navigation strip of 4 items at the bottom. Each
+                // opens its part of the app (SRS 1.1.2.1). The SRS names the
+                // first item "Calendar"; it is labelled "Schedule" here.
                 NavigationBar {
                     val items = listOf(
                         Triple(
@@ -119,10 +265,8 @@ fun AppContent(
                     )
 
                     items.forEach { (itemRoute, label, icons) ->
-                        val isSelected =
-                            currentDestination?.hierarchy?.any {
-                                it.route == itemRoute
-                            } == true
+                        // A tab stays selected on every screen opened from it.
+                        val isSelected = itemRoute == currentTab
 
                         val (unselectedIcon, selectedIcon) = icons
 
@@ -134,19 +278,27 @@ fun AppContent(
                                     } else {
                                         unselectedIcon
                                     },
+                                    // Decorative: TalkBack reads the label (SRS 8.4.1).
                                     contentDescription = null
                                 )
                             },
                             label = { Text(label) },
                             selected = isSelected,
                             onClick = {
-                                navController.navigate(itemRoute) {
-                                    popUpTo(navController.graph.startDestinationId) {
-                                        saveState = true
-                                    }
+                                if (isSelected) {
+                                    // Tapping the current tab again returns to
+                                    // that tab's main screen (e.g. from a vendor's
+                                    // page back to the vendor list).
+                                    navController.popBackStack(itemRoute, inclusive = false)
+                                } else {
+                                    navController.navigate(itemRoute) {
+                                        popUpTo(navController.graph.startDestinationId) {
+                                            saveState = true
+                                        }
 
-                                    launchSingleTop = true
-                                    restoreState = true
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 }
                             }
                         )
@@ -163,25 +315,292 @@ fun AppContent(
                 .consumeWindowInsets(innerPadding)
         ) {
             composable(ROUTE_CALENDAR) {
-                CalendarScreen()
+                CalendarScreen(
+                    viewModel = calendarViewModel,
+                    onAddEvent = { day -> navController.navigate(newEventRoute(day)) },
+                    onOpenEvent = { eventId -> navController.navigate(eventDetailRoute(eventId)) },
+                    onSetWeddingDates = { navController.navigate(ROUTE_PROFILE_EDIT) }
+                )
+            }
+
+            // Dedicated "add event" screen. viewModel() here is scoped to this
+            // back stack entry, so every visit starts with a fresh form.
+            composable(
+                route = ROUTE_EVENT_NEW,
+                arguments = listOf(
+                    navArgument(ARG_EVENT_DATE) {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
+            ) { backStackEntry ->
+                // Skip a malformed date rather than crash; the editor then uses today.
+                val initialDate = backStackEntry.arguments?.getString(ARG_EVENT_DATE)
+                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+                val editorViewModel: EventEditorViewModel = viewModel(
+                    factory = EventEditorViewModelFactory(
+                        eventDao = database.eventDao(),
+                        categoryDao = database.categoryDao(),
+                        vendorDao = database.vendorDao(),
+                        checklistDao = database.checklistDao(),
+                        preferencesRepository = preferencesRepository,
+                        eventId = null,
+                        initialDate = initialDate
+                    )
+                )
+
+                EventEditorScreen(
+                    viewModel = editorViewModel,
+                    onClose = { navController.popBackStack() },
+                    // Not reachable when adding, but required by the screen.
+                    onDeleted = { navController.popBackStack() }
+                )
+            }
+
+            // An event's page, opened by tapping an event block or a linked event.
+            composable(
+                route = ROUTE_EVENT_DETAIL,
+                arguments = listOf(navArgument(ARG_EVENT_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val eventId = backStackEntry.arguments?.getString(ARG_EVENT_ID).orEmpty()
+
+                EventDetailScreen(
+                    viewModel = calendarViewModel,
+                    eventId = eventId,
+                    onBack = { navController.popBackStack() },
+                    onEdit = { navController.navigate(editEventRoute(eventId)) },
+                    onOpenVendor = { vendorId -> navController.navigate(vendorDetailRoute(vendorId)) },
+                    onOpenChecklist = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId))
+                    }
+                )
+            }
+
+            // Dedicated "edit event" screen, opened from the event's page.
+            composable(
+                route = ROUTE_EVENT_EDIT,
+                arguments = listOf(navArgument(ARG_EVENT_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val eventId = backStackEntry.arguments?.getString(ARG_EVENT_ID).orEmpty()
+
+                val editorViewModel: EventEditorViewModel = viewModel(
+                    factory = EventEditorViewModelFactory(
+                        eventDao = database.eventDao(),
+                        categoryDao = database.categoryDao(),
+                        vendorDao = database.vendorDao(),
+                        checklistDao = database.checklistDao(),
+                        preferencesRepository = preferencesRepository,
+                        eventId = eventId,
+                        initialDate = null
+                    )
+                )
+
+                EventEditorScreen(
+                    viewModel = editorViewModel,
+                    // After saving (or discarding), return to the event's page.
+                    onClose = { navController.popBackStack() },
+                    // The event's page is gone after a delete, so leave it too.
+                    onDeleted = {
+                        navController.popBackStack(ROUTE_EVENT_DETAIL, inclusive = true)
+                    }
+                )
             }
 
             composable(ROUTE_VENDORS) {
                 VendorsScreen(
-                    viewModel = vendorsViewModel
+                    viewModel = vendorsViewModel,
+                    onAddVendor = { navController.navigate(ROUTE_VENDOR_NEW) },
+                    onOpenVendor = { vendorId ->
+                        navController.navigate(vendorDetailRoute(vendorId))
+                    }
+                )
+            }
+
+            // Full vendor page.
+            composable(
+                route = ROUTE_VENDOR_DETAIL,
+                arguments = listOf(navArgument(ARG_VENDOR_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val vendorId = backStackEntry.arguments?.getString(ARG_VENDOR_ID).orEmpty()
+
+                VendorDetailScreen(
+                    viewModel = vendorsViewModel,
+                    vendorId = vendorId,
+                    onBack = { navController.popBackStack() },
+                    onEdit = { navController.navigate(vendorEditRoute(vendorId)) },
+                    onOpenEvent = { eventId -> navController.navigate(eventDetailRoute(eventId)) },
+                    onOpenChecklist = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId))
+                    }
+                )
+            }
+
+            // Dedicated "add vendor" screen. viewModel() here is scoped to this
+            // back stack entry, so every visit starts with an empty form.
+            composable(ROUTE_VENDOR_NEW) {
+                val editorViewModel: VendorEditorViewModel = viewModel(
+                    factory = VendorEditorViewModelFactory(
+                        vendorDao = database.vendorDao(),
+                        checklistDao = database.checklistDao(),
+                        eventDao = database.eventDao(),
+                        vendorId = null
+                    )
+                )
+
+                VendorEditorScreen(
+                    viewModel = editorViewModel,
+                    // After saving (or discarding), return to the vendor list.
+                    onClose = { navController.popBackStack() },
+                    // Not reachable when adding, but required by the screen.
+                    onDeleted = { navController.popBackStack() }
+                )
+            }
+
+            // Dedicated "edit vendor" screen, opened from the vendor's page.
+            composable(
+                route = ROUTE_VENDOR_EDIT,
+                arguments = listOf(navArgument(ARG_VENDOR_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val vendorId = backStackEntry.arguments?.getString(ARG_VENDOR_ID).orEmpty()
+
+                val editorViewModel: VendorEditorViewModel = viewModel(
+                    factory = VendorEditorViewModelFactory(
+                        vendorDao = database.vendorDao(),
+                        checklistDao = database.checklistDao(),
+                        eventDao = database.eventDao(),
+                        vendorId = vendorId
+                    )
+                )
+
+                VendorEditorScreen(
+                    viewModel = editorViewModel,
+                    // After saving (or discarding), return to the vendor's page.
+                    onClose = { navController.popBackStack() },
+                    // The vendor's page is gone after a delete, so leave it too.
+                    // (It may have been opened from another tab's page, so
+                    // don't assume the vendor list is underneath.)
+                    onDeleted = {
+                        navController.popBackStack(ROUTE_VENDOR_DETAIL, inclusive = true)
+                    }
                 )
             }
 
             composable(ROUTE_CHECKLISTS) {
                 ChecklistsScreen(
-                    viewModel = checklistsViewModel
+                    viewModel = checklistsViewModel,
+                    onAddChecklist = { navController.navigate(ROUTE_CHECKLIST_NEW) },
+                    onOpenChecklist = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId))
+                    }
+                )
+            }
+
+            // A checklist's page: items, dates, and links.
+            composable(
+                route = ROUTE_CHECKLIST_DETAIL,
+                arguments = listOf(navArgument(ARG_CHECKLIST_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val checklistId = backStackEntry.arguments?.getString(ARG_CHECKLIST_ID).orEmpty()
+
+                ChecklistDetailScreen(
+                    viewModel = checklistsViewModel,
+                    checklistId = checklistId,
+                    onBack = { navController.popBackStack() },
+                    onEdit = { navController.navigate(checklistEditRoute(checklistId)) },
+                    onOpenEvent = { eventId -> navController.navigate(eventDetailRoute(eventId)) },
+                    onOpenVendor = { vendorId -> navController.navigate(vendorDetailRoute(vendorId)) }
+                )
+            }
+
+            // Dedicated "add checklist" screen.
+            composable(ROUTE_CHECKLIST_NEW) {
+                val editorViewModel: ChecklistEditorViewModel = viewModel(
+                    factory = ChecklistEditorViewModelFactory(
+                        checklistDao = database.checklistDao(),
+                        eventDao = database.eventDao(),
+                        vendorDao = database.vendorDao(),
+                        checklistId = null
+                    )
+                )
+
+                ChecklistEditorScreen(
+                    viewModel = editorViewModel,
+                    // A new checklist has no items yet, so open its page
+                    // (replacing this screen) where items can be added.
+                    onSaved = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId)) {
+                            popUpTo(ROUTE_CHECKLIST_NEW) { inclusive = true }
+                        }
+                    },
+                    onClose = { navController.popBackStack() },
+                    // Not reachable when adding, but required by the screen.
+                    onDeleted = { navController.popBackStack() }
+                )
+            }
+
+            // Dedicated "edit checklist" screen, opened from the checklist's page.
+            composable(
+                route = ROUTE_CHECKLIST_EDIT,
+                arguments = listOf(navArgument(ARG_CHECKLIST_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val checklistId = backStackEntry.arguments?.getString(ARG_CHECKLIST_ID).orEmpty()
+
+                val editorViewModel: ChecklistEditorViewModel = viewModel(
+                    factory = ChecklistEditorViewModelFactory(
+                        checklistDao = database.checklistDao(),
+                        eventDao = database.eventDao(),
+                        vendorDao = database.vendorDao(),
+                        checklistId = checklistId
+                    )
+                )
+
+                ChecklistEditorScreen(
+                    viewModel = editorViewModel,
+                    // Back to the checklist's page.
+                    onSaved = { navController.popBackStack() },
+                    onClose = { navController.popBackStack() },
+                    // The checklist's page is gone, so leave it too.
+                    onDeleted = {
+                        navController.popBackStack(ROUTE_CHECKLIST_DETAIL, inclusive = true)
+                    }
                 )
             }
 
             composable(ROUTE_PROFILE) {
                 ProfileScreen(
-                    currentThemeMode = themeMode,
-                    onThemeModeChange = onThemeModeChange
+                    viewModel = profileViewModel,
+                    onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
+                    onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
+                    onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) }
+                )
+            }
+
+            // Dedicated "edit profile" screen. viewModel() here is scoped to
+            // this back stack entry, so the form reloads on every visit.
+            composable(ROUTE_PROFILE_EDIT) {
+                val editViewModel: ProfileEditViewModel = viewModel(
+                    factory = ProfileEditViewModelFactory(preferencesRepository)
+                )
+
+                ProfileEditScreen(
+                    viewModel = editViewModel,
+                    onClose = { navController.popBackStack() }
+                )
+            }
+
+            // Troubleshooting email (SRS 8.2.2.1).
+            composable(ROUTE_PROFILE_DIAGNOSTICS) {
+                DiagnosticsScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // List of open-source libraries (SRS 6.3.5).
+            composable(ROUTE_PROFILE_LIBRARIES) {
+                OpenSourceLibrariesScreen(
+                    onBack = { navController.popBackStack() }
                 )
             }
         }

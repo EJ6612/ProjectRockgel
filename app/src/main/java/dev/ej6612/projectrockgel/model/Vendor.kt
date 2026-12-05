@@ -1,69 +1,29 @@
 package dev.ej6612.projectrockgel.model
-import android.content.Context
-import androidx.room.ColumnInfo
-import androidx.room.Dao
-import androidx.room.Delete
-import androidx.room.Entity
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
-import androidx.room.PrimaryKey
-import androidx.room.Query
-import androidx.room.Room
-import androidx.room.TypeConverter
-import dev.ej6612.projectrockgel.data.local.AppDatabase
-import dev.ej6612.projectrockgel.model.checklists.Checklist
-import kotlinx.coroutines.flow.Flow
-import kotlinx.serialization.json.Json
 
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.PrimaryKey
 import java.util.UUID
 
-
+/**
+ * A wedding vendor, e.g. the florist or photographer (SRS 3.2).
+ *
+ * Holds the vendor properties from SRS 3.2.4: name (3.2.4.1), type emoji
+ * (3.2.4.2), phone (3.2.4.3), email (3.2.4.4), address (3.2.4.5), and notes
+ * (3.2.4.8). Links to events and checklists (3.2.4.6, 3.2.4.7) live in their
+ * own tables (EventVendorCrossRef, VendorChecklistCrossRef).
+ *
+ * @property textable whether the vendor accepts text messages; controls the
+ *   "Text vendor" button on the vendor card (SRS 3.1.3.1.4).
+ */
 @Entity(tableName = "vendors")
 data class Vendor(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
-    @ColumnInfo(name = "name") var name: String,
-    @ColumnInfo(name = "emoji") var emoji: String = "🏢",
-    @ColumnInfo(name = "phone") var phone: String = "",
-    @ColumnInfo(name = "is_textable") var textable: Boolean = false,
-    @ColumnInfo(name = "email") var email: String = "",
-    @ColumnInfo(name = "address") var address: String = "",
-    @ColumnInfo(name = "notes") var notes: String = ""
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "emoji") val emoji: String = "🏢",
+    @ColumnInfo(name = "phone") val phone: String = "",
+    @ColumnInfo(name = "is_textable") val textable: Boolean = false,
+    @ColumnInfo(name = "email") val email: String = "",
+    @ColumnInfo(name = "address") val address: String = "",
+    @ColumnInfo(name = "notes") val notes: String = ""
 )
-
-class VendorConverters {
-    private val json = Json {
-        ignoreUnknownKeys = true
-    }
-
-    @TypeConverter
-    fun eventsToJson(value: List<Event>): String =
-        json.encodeToString(value)
-
-    @TypeConverter
-    fun jsonToEvents(value: String): List<Event> =
-        json.decodeFromString(value)
-
-    @TypeConverter
-    fun checklistsToJson(value: List<Checklist>): String =
-        json.encodeToString(value)
-
-    @TypeConverter
-    fun jsonToChecklists(value: String): List<Checklist> =
-        json.decodeFromString(value)
-}
-
-
-object DatabaseProvider {
-    @Volatile
-    private var instance: AppDatabase? = null
-
-    fun get(context: Context): AppDatabase =
-        instance?: synchronized(this) {
-            instance ?: Room.databaseBuilder(
-                context.applicationContext,
-                AppDatabase::class.java,
-                "vendors.db"
-            ).build().also { instance = it }
-        }
-}
-
