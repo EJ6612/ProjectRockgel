@@ -6,8 +6,12 @@
         SRS 8.1.1 and 8.2.1: the app requests no INTERNET permission, so it
         works fully offline and cannot send user data anywhere itself.
     -->
+    <!--
+        Android cloud backup is off (SRS 8.2.1): allowBackup="false" covers
+        Android 11 and earlier, and data_extraction_rules covers Android 12+.
+    -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

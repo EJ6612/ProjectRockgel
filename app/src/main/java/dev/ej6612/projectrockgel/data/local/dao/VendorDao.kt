@@ -44,26 +44,9 @@ interface VendorDao {
     @Delete
     suspend fun delete(vendor: Vendor)
 
-    // Adds a Vendor ↔ Checklist link.
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun linkVendorToChecklist(link: VendorChecklistCrossRef)
-
     // Adds several Vendor ↔ Checklist links at once. Existing links are ignored.
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun linkVendorToChecklists(links: List<VendorChecklistCrossRef>)
-
-    // Removes only the link. It does not delete the Vendor or Checklist.
-    @Query(
-        """
-        DELETE FROM vendor_checklist_cross_ref
-        WHERE vendor_id = :vendorId
-        AND checklist_id = :checklistId
-        """
-    )
-    suspend fun unlinkVendorFromChecklist(
-        vendorId: String,
-        checklistId: String
-    )
 
     // Removes every checklist link for one vendor. Used before re-saving links.
     @Query("DELETE FROM vendor_checklist_cross_ref WHERE vendor_id = :vendorId")

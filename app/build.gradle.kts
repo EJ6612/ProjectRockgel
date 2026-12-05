@@ -60,12 +60,12 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
+    // Not used yet: kept for writing and reading backup files (SRS 7).
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
     // Room
     val room_version = "2.8.5"
     implementation("androidx.room:room-runtime:$room_version")
-    annotationProcessor("androidx.room:room-compiler:$room_version")
     ksp("androidx.room:room-compiler:$room_version")
 
     // optional - Test helpers
