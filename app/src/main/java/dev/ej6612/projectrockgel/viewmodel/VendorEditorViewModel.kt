@@ -7,7 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.ej6612.projectrockgel.data.local.dao.ChecklistDao
+import dev.ej6612.projectrockgel.data.local.dao.EventDao
 import dev.ej6612.projectrockgel.data.local.dao.VendorDao
+import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.Vendor
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,7 +35,9 @@ data class VendorForm(
     val address: String = "",
     val notes: String = "",
     // IDs of the checklists this vendor should be linked to (SRS 3.2.4.7).
-    val linkedChecklistIds: Set<String> = emptySet()
+    val linkedChecklistIds: Set<String> = emptySet(),
+    // IDs of the events this vendor should be linked to (SRS 3.2.4.6).
+    val linkedEventIds: Set<String> = emptySet()
 ) {
     // A vendor only needs a name to be saved; every other field is optional.
     val isValid: Boolean
@@ -63,6 +67,7 @@ enum class VendorEditorLoadState {
 class VendorEditorViewModel(
     private val vendorDao: VendorDao,
     checklistDao: ChecklistDao,
+    eventDao: EventDao,
     private val vendorId: String?
 ) : ViewModel() {
 
@@ -97,16 +102,25 @@ class VendorEditorViewModel(
                 initialValue = emptyList()
             )
 
+    // Every event the user can link this vendor to, earliest first.
+    val availableEvents: StateFlow<List<Event>> =
+        eventDao.observeEvents()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = emptyList()
+            )
+
     val hasUnsavedChanges: Boolean
         get() = loadState == VendorEditorLoadState.Ready && form != initialForm
 
     init {
-        // When editing, load the vendor (and its checklist links) once and copy
+        // When editing, load the vendor (and its links) once and copy
         // it into the form. Later database changes are not pushed into the
         // form, so they cannot overwrite what the user is typing.
         if (vendorId != null) {
             viewModelScope.launch {
-                val details = vendorDao.findVendorWithChecklists(vendorId)
+                val details = vendorDao.findVendorWithLinks(vendorId)
 
                 if (details == null) {
                     loadState = VendorEditorLoadState.NotFound
@@ -122,7 +136,8 @@ class VendorEditorViewModel(
                         email = vendor.email,
                         address = vendor.address,
                         notes = vendor.notes,
-                        linkedChecklistIds = details.checklists.map { it.id }.toSet()
+                        linkedChecklistIds = details.checklists.map { it.id }.toSet(),
+                        linkedEventIds = details.events.map { it.id }.toSet()
                     )
 
                     form = loadedForm
@@ -147,6 +162,14 @@ class VendorEditorViewModel(
             current.copy(
                 linkedChecklistIds = if (checklistId in ids) ids - checklistId else ids + checklistId
             )
+        }
+    }
+
+    /** Links the vendor to the event if unlinked, or unlinks it if linked. */
+    fun toggleEventLink(eventId: String) {
+        updateForm { current ->
+            val ids = current.linkedEventIds
+            current.copy(linkedEventIds = if (eventId in ids) ids - eventId else ids + eventId)
         }
     }
 
@@ -175,9 +198,10 @@ class VendorEditorViewModel(
 
         isBusy = true
         viewModelScope.launch {
-            vendorDao.saveVendorWithChecklists(
+            vendorDao.saveVendorWithLinks(
                 vendor = vendorToSave,
-                checklistIds = current.linkedChecklistIds
+                checklistIds = current.linkedChecklistIds,
+                eventIds = current.linkedEventIds
             )
             onSaved()
         }
@@ -185,7 +209,7 @@ class VendorEditorViewModel(
 
     /**
      * Deletes the vendor being edited, then calls [onDeleted].
-     * Its checklist links are removed automatically by ForeignKey.CASCADE
+     * Its checklist and event links are removed automatically by ForeignKey.CASCADE
      * (SRS 1.4.1).
      */
     fun delete(onDeleted: () -> Unit) {
@@ -206,13 +230,14 @@ class VendorEditorViewModel(
 class VendorEditorViewModelFactory(
     private val vendorDao: VendorDao,
     private val checklistDao: ChecklistDao,
+    private val eventDao: EventDao,
     private val vendorId: String?
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(VendorEditorViewModel::class.java)) {
-            return VendorEditorViewModel(vendorDao, checklistDao, vendorId) as T
+            return VendorEditorViewModel(vendorDao, checklistDao, eventDao, vendorId) as T
         }
 
         throw IllegalArgumentException("Unknown ViewModel class")

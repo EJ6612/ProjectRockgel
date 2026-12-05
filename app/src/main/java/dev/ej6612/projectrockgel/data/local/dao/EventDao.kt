@@ -9,6 +9,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import dev.ej6612.projectrockgel.data.local.entity.EventChecklistCrossRef
 import dev.ej6612.projectrockgel.data.local.entity.EventVendorCrossRef
+import dev.ej6612.projectrockgel.data.local.relation.EventWithLinks
 import dev.ej6612.projectrockgel.model.Event
 import kotlinx.coroutines.flow.Flow
 
@@ -22,6 +23,12 @@ interface EventDao {
 
     @Query("SELECT * FROM events WHERE id = :id")
     suspend fun findEvent(id: String): Event?
+
+    // One event's page, with its linked vendors and checklists.
+    // Emits null if the event doesn't exist (e.g. after it is deleted).
+    @Transaction
+    @Query("SELECT * FROM events WHERE id = :id")
+    fun observeEventWithLinks(id: String): Flow<EventWithLinks?>
 
     // IDs of the vendors / checklists linked to one event (for the editor).
     @Query("SELECT vendor_id FROM event_vendor_cross_ref WHERE event_id = :eventId")

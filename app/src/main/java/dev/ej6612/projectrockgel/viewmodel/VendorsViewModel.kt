@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.ViewModelProvider
 import dev.ej6612.projectrockgel.data.local.dao.*
 import dev.ej6612.projectrockgel.data.local.entity.VendorChecklistCrossRef
-import dev.ej6612.projectrockgel.data.local.relation.VendorWithChecklists
+import dev.ej6612.projectrockgel.data.local.relation.VendorWithLinks
 import dev.ej6612.projectrockgel.model.Vendor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 sealed interface VendorDetailState {
     data object Loading : VendorDetailState
     data object NotFound : VendorDetailState
-    data class Loaded(val details: VendorWithChecklists) : VendorDetailState
+    data class Loaded(val details: VendorWithLinks) : VendorDetailState
 }
 
 /**
@@ -43,10 +43,10 @@ class VendorsViewModel(
                 initialValue = emptyList()
             )
 
-    // Live data for one vendor's full page, including linked checklists.
+    // Live data for one vendor's full page, including linked checklists and events.
     // The screen collects this with an initial value of VendorDetailState.Loading.
     fun observeVendorDetail(vendorId: String): Flow<VendorDetailState> =
-        vendorDao.observeVendorWithChecklists(vendorId).map { details ->
+        vendorDao.observeVendorWithLinks(vendorId).map { details ->
             if (details == null) {
                 VendorDetailState.NotFound
             } else {

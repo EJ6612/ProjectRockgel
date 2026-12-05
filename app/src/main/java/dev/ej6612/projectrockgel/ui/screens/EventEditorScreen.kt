@@ -68,13 +68,16 @@ private enum class EventPicker { StartDate, StartTime, EndDate, EndTime }
  * (SRS 2.2.1, 2.2.3, 2.2.4). Works like the vendor editor: nothing is saved
  * until Save is tapped, and leaving with unsaved changes asks first.
  *
- * @param onClose leaves the screen (after saving, deleting, or discarding).
+ * @param onClose leaves the screen (after saving or discarding).
+ * @param onDeleted called after the event is deleted. Separate from [onClose]
+ *  because the event's own page must be left too.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EventEditorScreen(
     viewModel: EventEditorViewModel,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onDeleted: () -> Unit
 ) {
     val form = viewModel.form
     val categories by viewModel.categories.collectAsStateWithLifecycle()
@@ -366,7 +369,7 @@ fun EventEditorScreen(
                 TextButton(
                     onClick = {
                         showDeleteDialog = false
-                        viewModel.delete(onDeleted = onClose)
+                        viewModel.delete(onDeleted = onDeleted)
                     }
                 ) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)

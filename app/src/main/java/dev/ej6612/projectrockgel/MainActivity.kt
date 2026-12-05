@@ -18,7 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -27,6 +26,7 @@ import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModel
 import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModelFactory
+import dev.ej6612.projectrockgel.ui.screens.EventDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
 import java.time.LocalDate
 import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
@@ -67,8 +67,10 @@ private const val ROUTE_CALENDAR = "calendar"
 private const val ROUTE_CHECKLISTS = "checklists"
 private const val ROUTE_PROFILE = "profile"
 
-// Vendor sub-screens. They all start with "vendors/" so the Vendors tab stays
-// highlighted in the bottom bar while any of them is open.
+// The four bottom bar tabs' main screens.
+private val TAB_ROUTES = setOf(ROUTE_CALENDAR, ROUTE_VENDORS, ROUTE_CHECKLISTS, ROUTE_PROFILE)
+
+// Vendor sub-screens.
 private const val ARG_VENDOR_ID = "vendorId"
 private const val ROUTE_VENDOR_NEW = "vendors/new"
 private const val ROUTE_VENDOR_DETAIL = "vendors/detail/{$ARG_VENDOR_ID}"
@@ -87,11 +89,13 @@ private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 private const val ARG_EVENT_ID = "eventId"
 private const val ARG_EVENT_DATE = "date"
 private const val ROUTE_EVENT_NEW = "calendar/event/new?$ARG_EVENT_DATE={$ARG_EVENT_DATE}"
+private const val ROUTE_EVENT_DETAIL = "calendar/event/detail/{$ARG_EVENT_ID}"
 private const val ROUTE_EVENT_EDIT = "calendar/event/edit/{$ARG_EVENT_ID}"
 
 private fun newEventRoute(date: LocalDate?) =
     if (date == null) "calendar/event/new" else "calendar/event/new?$ARG_EVENT_DATE=$date"
 
+private fun eventDetailRoute(eventId: String) = "calendar/event/detail/$eventId"
 private fun editEventRoute(eventId: String) = "calendar/event/edit/$eventId"
 
 // Checklist sub-screens.
@@ -144,6 +148,14 @@ fun AppContent() {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+
+    // The highlighted tab is the tab whose main screen was opened most recently
+    // in the back stack. Linked items open on top of the current tab, so e.g.
+    // opening a vendor from a checklist's page keeps Checklists highlighted,
+    // and Back returns to the checklist.
+    val backStack by navController.currentBackStack.collectAsState()
+    val currentTab = backStack.lastOrNull { it.destination.route in TAB_ROUTES }
+        ?.destination?.route
 
     // Get the app's one Room database instance.
     val context = LocalContext.current
@@ -217,13 +229,8 @@ fun AppContent() {
                     )
 
                     items.forEach { (itemRoute, label, icons) ->
-                        // A tab is selected on its own screen and on any of its
-                        // sub-screens (e.g. "vendors/detail/..." for Vendors).
-                        val isSelected =
-                            currentDestination?.hierarchy?.any {
-                                it.route == itemRoute ||
-                                        it.route?.startsWith("$itemRoute/") == true
-                            } == true
+                        // A tab stays selected on every screen opened from it.
+                        val isSelected = itemRoute == currentTab
 
                         val (unselectedIcon, selectedIcon) = icons
 
@@ -274,7 +281,7 @@ fun AppContent() {
                 CalendarScreen(
                     viewModel = calendarViewModel,
                     onAddEvent = { day -> navController.navigate(newEventRoute(day)) },
-                    onOpenEvent = { eventId -> navController.navigate(editEventRoute(eventId)) },
+                    onOpenEvent = { eventId -> navController.navigate(eventDetailRoute(eventId)) },
                     onSetWeddingDates = { navController.navigate(ROUTE_PROFILE_EDIT) }
                 )
             }
@@ -309,11 +316,32 @@ fun AppContent() {
 
                 EventEditorScreen(
                     viewModel = editorViewModel,
-                    onClose = { navController.popBackStack() }
+                    onClose = { navController.popBackStack() },
+                    // Not reachable when adding, but required by the screen.
+                    onDeleted = { navController.popBackStack() }
                 )
             }
 
-            // Dedicated "edit event" screen, opened by tapping an event block.
+            // An event's page, opened by tapping an event block or a linked event.
+            composable(
+                route = ROUTE_EVENT_DETAIL,
+                arguments = listOf(navArgument(ARG_EVENT_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val eventId = backStackEntry.arguments?.getString(ARG_EVENT_ID).orEmpty()
+
+                EventDetailScreen(
+                    viewModel = calendarViewModel,
+                    eventId = eventId,
+                    onBack = { navController.popBackStack() },
+                    onEdit = { navController.navigate(editEventRoute(eventId)) },
+                    onOpenVendor = { vendorId -> navController.navigate(vendorDetailRoute(vendorId)) },
+                    onOpenChecklist = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId))
+                    }
+                )
+            }
+
+            // Dedicated "edit event" screen, opened from the event's page.
             composable(
                 route = ROUTE_EVENT_EDIT,
                 arguments = listOf(navArgument(ARG_EVENT_ID) { type = NavType.StringType })
@@ -334,8 +362,12 @@ fun AppContent() {
 
                 EventEditorScreen(
                     viewModel = editorViewModel,
-                    // After saving or deleting, return to the calendar.
-                    onClose = { navController.popBackStack() }
+                    // After saving (or discarding), return to the event's page.
+                    onClose = { navController.popBackStack() },
+                    // The event's page is gone after a delete, so leave it too.
+                    onDeleted = {
+                        navController.popBackStack(ROUTE_EVENT_DETAIL, inclusive = true)
+                    }
                 )
             }
 
@@ -360,7 +392,11 @@ fun AppContent() {
                     viewModel = vendorsViewModel,
                     vendorId = vendorId,
                     onBack = { navController.popBackStack() },
-                    onEdit = { navController.navigate(vendorEditRoute(vendorId)) }
+                    onEdit = { navController.navigate(vendorEditRoute(vendorId)) },
+                    onOpenEvent = { eventId -> navController.navigate(eventDetailRoute(eventId)) },
+                    onOpenChecklist = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId))
+                    }
                 )
             }
 
@@ -371,6 +407,7 @@ fun AppContent() {
                     factory = VendorEditorViewModelFactory(
                         vendorDao = database.vendorDao(),
                         checklistDao = database.checklistDao(),
+                        eventDao = database.eventDao(),
                         vendorId = null
                     )
                 )
@@ -395,6 +432,7 @@ fun AppContent() {
                     factory = VendorEditorViewModelFactory(
                         vendorDao = database.vendorDao(),
                         checklistDao = database.checklistDao(),
+                        eventDao = database.eventDao(),
                         vendorId = vendorId
                     )
                 )
@@ -403,10 +441,11 @@ fun AppContent() {
                     viewModel = editorViewModel,
                     // After saving (or discarding), return to the vendor's page.
                     onClose = { navController.popBackStack() },
-                    // The vendor's page is gone after a delete, so skip past it
-                    // straight back to the vendor list.
+                    // The vendor's page is gone after a delete, so leave it too.
+                    // (It may have been opened from another tab's page, so
+                    // don't assume the vendor list is underneath.)
                     onDeleted = {
-                        navController.popBackStack(ROUTE_VENDORS, inclusive = false)
+                        navController.popBackStack(ROUTE_VENDOR_DETAIL, inclusive = true)
                     }
                 )
             }
@@ -432,7 +471,9 @@ fun AppContent() {
                     viewModel = checklistsViewModel,
                     checklistId = checklistId,
                     onBack = { navController.popBackStack() },
-                    onEdit = { navController.navigate(checklistEditRoute(checklistId)) }
+                    onEdit = { navController.navigate(checklistEditRoute(checklistId)) },
+                    onOpenEvent = { eventId -> navController.navigate(eventDetailRoute(eventId)) },
+                    onOpenVendor = { vendorId -> navController.navigate(vendorDetailRoute(vendorId)) }
                 )
             }
 
@@ -483,9 +524,9 @@ fun AppContent() {
                     // Back to the checklist's page.
                     onSaved = { navController.popBackStack() },
                     onClose = { navController.popBackStack() },
-                    // The checklist's page is gone, so go straight back to the list.
+                    // The checklist's page is gone, so leave it too.
                     onDeleted = {
-                        navController.popBackStack(ROUTE_CHECKLISTS, inclusive = false)
+                        navController.popBackStack(ROUTE_CHECKLIST_DETAIL, inclusive = true)
                     }
                 )
             }

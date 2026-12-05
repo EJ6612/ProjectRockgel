@@ -7,7 +7,8 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import dev.ej6612.projectrockgel.data.local.entity.VendorChecklistCrossRef
-import dev.ej6612.projectrockgel.data.local.relation.VendorWithChecklists
+import dev.ej6612.projectrockgel.data.local.entity.EventVendorCrossRef
+import dev.ej6612.projectrockgel.data.local.relation.VendorWithLinks
 import kotlinx.coroutines.flow.Flow
 import dev.ej6612.projectrockgel.model.Vendor
 
@@ -18,20 +19,16 @@ interface VendorDao {
     @Query("SELECT * FROM vendors ORDER BY name ASC")
     fun observeVendors(): Flow<List<Vendor>>
 
-    // Use this when a screen needs each vendor and its linked checklists.
-    @Transaction
-    @Query("SELECT * FROM vendors ORDER BY name ASC")
-    fun observeVendorsWithChecklists(): Flow<List<VendorWithChecklists>>
-
+    // One vendor with its linked checklists and events (for the edit screen).
     @Transaction
     @Query("SELECT * FROM vendors WHERE id = :id")
-    suspend fun findVendorWithChecklists(id: String): VendorWithChecklists?
+    suspend fun findVendorWithLinks(id: String): VendorWithLinks?
 
-    // Live version of findVendorWithChecklists, used by the vendor detail page.
+    // Live version of findVendorWithLinks, used by the vendor's page.
     // Emits null if the vendor does not exist (for example, after it is deleted).
     @Transaction
     @Query("SELECT * FROM vendors WHERE id = :id")
-    fun observeVendorWithChecklists(id: String): Flow<VendorWithChecklists?>
+    fun observeVendorWithLinks(id: String): Flow<VendorWithLinks?>
 
     // Inserts a new vendor, or updates the existing row in place.
     //
@@ -71,17 +68,27 @@ interface VendorDao {
     @Query("DELETE FROM vendor_checklist_cross_ref WHERE vendor_id = :vendorId")
     suspend fun unlinkAllChecklistsFromVendor(vendorId: String)
 
-    // Saves a vendor and replaces its checklist links in a single transaction,
+    // Removes every event link for one vendor. Used before re-saving links.
+    @Query("DELETE FROM event_vendor_cross_ref WHERE vendor_id = :vendorId")
+    suspend fun unlinkAllEventsFromVendor(vendorId: String)
+
+    // Adds several Vendor ↔ Event links at once. Existing links are ignored.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun linkVendorToEvents(links: List<EventVendorCrossRef>)
+
+    // Saves a vendor and replaces all of its links in a single transaction,
     // so the database is never left with a half-saved vendor.
     //
-    // checklistIds is the complete set of checklists the vendor should be
-    // linked to after saving; anything not in the set is unlinked.
+    // checklistIds and eventIds are the complete sets the vendor should be
+    // linked to after saving; anything not in a set is unlinked.
     @Transaction
-    suspend fun saveVendorWithChecklists(
+    suspend fun saveVendorWithLinks(
         vendor: Vendor,
-        checklistIds: Set<String>
+        checklistIds: Set<String>,
+        eventIds: Set<String>
     ) {
         save(vendor)
+
         unlinkAllChecklistsFromVendor(vendor.id)
         linkVendorToChecklists(
             checklistIds.map { checklistId ->
@@ -90,6 +97,11 @@ interface VendorDao {
                     checklist_id = checklistId
                 )
             }
+        )
+
+        unlinkAllEventsFromVendor(vendor.id)
+        linkVendorToEvents(
+            eventIds.map { eventId -> EventVendorCrossRef(eventId = eventId, vendorId = vendor.id) }
         )
     }
 }

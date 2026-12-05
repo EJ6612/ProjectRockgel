@@ -48,7 +48,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.checklists.Checklist
+import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorLoadState
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
 import dev.ej6612.projectrockgel.viewmodel.VendorForm
@@ -101,6 +104,7 @@ fun VendorEditorScreen(
 ) {
     val form = viewModel.form
     val availableChecklists by viewModel.availableChecklists.collectAsStateWithLifecycle()
+    val availableEvents by viewModel.availableEvents.collectAsStateWithLifecycle()
 
     // Dialog visibility is saveable so dialogs survive screen rotation.
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
@@ -176,9 +180,11 @@ fun VendorEditorScreen(
                 VendorFormFields(
                     form = form,
                     availableChecklists = availableChecklists,
+                    availableEvents = availableEvents,
                     showNameError = showNameError && !form.isValid,
                     onFormChange = viewModel::updateForm,
                     onToggleChecklist = viewModel::toggleChecklistLink,
+                    onToggleEvent = viewModel::toggleEventLink,
                     // Only existing vendors can be deleted.
                     onDeleteClick = if (viewModel.isNewVendor) null else {
                         { showDeleteDialog = true }
@@ -253,9 +259,11 @@ fun VendorEditorScreen(
 private fun VendorFormFields(
     form: VendorForm,
     availableChecklists: List<Checklist>,
+    availableEvents: List<Event>,
     showNameError: Boolean,
     onFormChange: ((VendorForm) -> VendorForm) -> Unit,
     onToggleChecklist: (checklistId: String) -> Unit,
+    onToggleEvent: (eventId: String) -> Unit,
     onDeleteClick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
@@ -337,9 +345,32 @@ private fun VendorFormFields(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // SRS 3.2.4.7: Link checklists.
-        // TODO: Add a "Linked events" section here once events are stored in
-        //  Room (SRS 3.2.4.6).
+        // SRS 3.2.4.6: Link events. Any number can be linked.
+        SectionHeader("Linked events")
+
+        if (availableEvents.isEmpty()) {
+            Text(
+                text = "No events yet. Add them in the Schedule tab to link them here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            val timeFormatter = rememberCalendarTimeFormatter()
+            Column {
+                availableEvents.forEach { event ->
+                    // Day and start time tell apart events with the same name.
+                    val day = formatDayButtonLabel(event.start.toLocalDate())
+                    val time = timeFormatter.formatTime(event.start.toLocalTime())
+                    LinkCheckboxRow(
+                        title = "${event.title} ($day, $time)",
+                        linked = event.id in form.linkedEventIds,
+                        onToggle = { onToggleEvent(event.id) }
+                    )
+                }
+            }
+        }
+
+        // SRS 3.2.4.7: Link checklists. Any number can be linked.
         SectionHeader("Linked checklists")
 
         if (availableChecklists.isEmpty()) {

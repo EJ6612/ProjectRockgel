@@ -30,7 +30,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -55,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.data.local.relation.ChecklistWithDetails
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
-import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.ChecklistDetailState
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
@@ -68,8 +66,12 @@ import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
  * rename, move up or down, or delete it. The title, dates, and links are
  * changed on the edit screen.
  *
- * @param onBack returns to the checklist list.
+ * Linked events and vendors are listed at the bottom; tap one to open its page.
+ *
+ * @param onBack returns to the previous screen.
  * @param onEdit opens the edit screen for this checklist.
+ * @param onOpenEvent opens a linked event's page.
+ * @param onOpenVendor opens a linked vendor's page.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,7 +79,9 @@ fun ChecklistDetailScreen(
     viewModel: ChecklistsViewModel,
     checklistId: String,
     onBack: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    onOpenEvent: (eventId: String) -> Unit,
+    onOpenVendor: (vendorId: String) -> Unit
 ) {
     val detailFlow = remember(checklistId) { viewModel.observeChecklistDetail(checklistId) }
     val state by detailFlow.collectAsStateWithLifecycle(initialValue = ChecklistDetailState.Loading)
@@ -133,6 +137,8 @@ fun ChecklistDetailScreen(
                     details = current.details,
                     viewModel = viewModel,
                     onRenameItem = { renamingItem = it },
+                    onOpenEvent = onOpenEvent,
+                    onOpenVendor = onOpenVendor,
                     modifier = contentModifier
                 )
             }
@@ -154,6 +160,8 @@ private fun ChecklistDetailContent(
     details: ChecklistWithDetails,
     viewModel: ChecklistsViewModel,
     onRenameItem: (ChecklistItem) -> Unit,
+    onOpenEvent: (String) -> Unit,
+    onOpenVendor: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val items = details.sortedItems
@@ -215,61 +223,70 @@ private fun ChecklistDetailContent(
             AddItemField(onAdd = { title -> viewModel.addItem(details.checklist.id, title) })
         }
 
-        // Linked events and vendors (SRS 4.2.4.4, 4.2.4.5). Changed on the edit screen.
+        // Linked events and vendors (SRS 4.2.4.4, 4.2.4.5). Tap one to open
+        // its page; links are changed on the edit screen.
         linkedSection(
             title = "Linked events",
             emptyText = "No linked events.",
             entries = details.sortedEvents.map { event ->
-                val timing = timeFormatter.formatEventTiming(event)
-                event.title to "${formatDayButtonLabel(event.start.toLocalDate())} · $timing"
+                LinkedEntry(
+                    id = event.id,
+                    headline = event.title,
+                    supporting = linkedEventSupportingText(event, timeFormatter),
+                    onClick = { onOpenEvent(event.id) }
+                )
             }
         )
         linkedSection(
             title = "Linked vendors",
             emptyText = "No linked vendors.",
-            entries = details.sortedVendors.map { vendor -> "${vendor.emoji} ${vendor.name}" to null }
+            entries = details.sortedVendors.map { vendor ->
+                LinkedEntry(
+                    id = vendor.id,
+                    headline = "${vendor.emoji} ${vendor.name}",
+                    onClick = { onOpenVendor(vendor.id) }
+                )
+            }
         )
     }
 }
 
+/** One tappable row in a "Linked ..." section. */
+private class LinkedEntry(
+    val id: String,
+    val headline: String,
+    val supporting: String? = null,
+    val onClick: () -> Unit
+)
+
 /**
- * Adds a "Linked ..." heading and one row per entry to the list.
- *
- * @param entries pairs of (headline, optional second line).
+ * Adds a "Linked ..." heading and one tappable row per entry to the list.
+ * Uses the same row style as the vendor and event pages (LinkedItems.kt).
  */
 private fun LazyListScope.linkedSection(
     title: String,
     emptyText: String,
-    entries: List<Pair<String, String?>>
+    entries: List<LinkedEntry>
 ) {
     item(key = "$title-header") {
         Column {
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium
-            )
+            LinkedSectionHeader(title)
         }
     }
 
     if (entries.isEmpty()) {
         item(key = "$title-empty") {
-            Text(
-                text = emptyText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            LinkedEmptyText(emptyText)
         }
     } else {
-        entries.forEachIndexed { index, (headline, supporting) ->
-            item(key = "$title-$index") {
-                ListItem(
-                    headlineContent = { Text(headline) },
-                    supportingContent = if (supporting != null) {
-                        { Text(supporting) }
-                    } else {
-                        null
-                    }
+        // Keyed by the linked item's ID so rows keep their identity as links change.
+        entries.forEach { entry ->
+            item(key = "$title-${entry.id}") {
+                LinkedItemRow(
+                    headline = entry.headline,
+                    supporting = entry.supporting,
+                    onClick = entry.onClick
                 )
             }
         }

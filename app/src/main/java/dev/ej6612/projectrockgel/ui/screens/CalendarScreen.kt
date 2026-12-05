@@ -94,7 +94,7 @@ private const val MIN_BLOCK_MINUTES = 30
  * scrollable day view from 00:00 to 23:59 with the day's events.
  *
  * @param onAddEvent opens the "add event" screen, starting on the given day.
- * @param onOpenEvent opens the edit screen for the event with the given ID.
+ * @param onOpenEvent opens the page for the event with the given ID.
  * @param onSetWeddingDates opens the profile editor, for when no wedding
  *   dates are set yet.
  */

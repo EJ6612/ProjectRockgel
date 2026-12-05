@@ -5,11 +5,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.ej6612.projectrockgel.data.local.dao.CategoryDao
 import dev.ej6612.projectrockgel.data.local.dao.EventDao
+import dev.ej6612.projectrockgel.data.local.relation.EventWithLinks
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.ui.calendar.DaySchedule
 import dev.ej6612.projectrockgel.ui.calendar.buildDaySchedule
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +46,18 @@ data class CalendarUiState(
         categoriesById[event.categoryId]
             ?: categoriesById[Category.OTHER_ID]
             ?: Category.OTHER_DEFAULT
+}
+
+/**
+ * What an event's page should show. Separate from a plain nullable value so
+ * the screen can tell "still loading" apart from "deleted".
+ */
+sealed interface EventDetailState {
+    data object Loading : EventDetailState
+    data object NotFound : EventDetailState
+
+    /** @property category the event's category, or "Other" if it can't be found. */
+    data class Loaded(val details: EventWithLinks, val category: Category) : EventDetailState
 }
 
 /**
@@ -87,6 +101,24 @@ class CalendarViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = CalendarUiState()
     )
+
+    /**
+     * Live data for one event's page: the event, its links, and its category.
+     * Collect with an initial value of [EventDetailState.Loading].
+     */
+    fun observeEventDetail(eventId: String): Flow<EventDetailState> = combine(
+        eventDao.observeEventWithLinks(eventId),
+        categoryDao.observeCategories()
+    ) { details, categories ->
+        if (details == null) {
+            EventDetailState.NotFound
+        } else {
+            val category = categories.firstOrNull { it.id == details.event.categoryId }
+                ?: categories.firstOrNull { it.id == Category.OTHER_ID }
+                ?: Category.OTHER_DEFAULT
+            EventDetailState.Loaded(details, category)
+        }
+    }
 
     /** Shows the given wedding day (SRS 2.3.1.3). */
     fun selectDate(date: LocalDate) {
