@@ -24,6 +24,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
+import dev.ej6612.projectrockgel.viewmodel.CalendarViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModel
+import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModelFactory
+import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
+import java.time.LocalDate
 import dev.ej6612.projectrockgel.ui.screens.ChecklistsScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
@@ -73,13 +78,27 @@ private const val ROUTE_PROFILE_EDIT = "profile/edit"
 private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
 private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 
+// Calendar sub-screens. "date" is optional: the day a new event starts on,
+// as an ISO date such as 2027-04-17.
+private const val ARG_EVENT_ID = "eventId"
+private const val ARG_EVENT_DATE = "date"
+private const val ROUTE_EVENT_NEW = "calendar/event/new?$ARG_EVENT_DATE={$ARG_EVENT_DATE}"
+private const val ROUTE_EVENT_EDIT = "calendar/event/edit/{$ARG_EVENT_ID}"
+
+private fun newEventRoute(date: LocalDate?) =
+    if (date == null) "calendar/event/new" else "calendar/event/new?$ARG_EVENT_DATE=$date"
+
+private fun editEventRoute(eventId: String) = "calendar/event/edit/$eventId"
+
 // Full-screen forms hide the bottom bar so the user finishes (or cancels)
 // before switching tabs.
 private val ROUTES_WITHOUT_BOTTOM_BAR = setOf(
     ROUTE_VENDOR_NEW,
     ROUTE_VENDOR_EDIT,
     ROUTE_PROFILE_EDIT,
-    ROUTE_PROFILE_DIAGNOSTICS
+    ROUTE_PROFILE_DIAGNOSTICS,
+    ROUTE_EVENT_NEW,
+    ROUTE_EVENT_EDIT
 )
 
 class MainActivity : ComponentActivity() {
@@ -134,6 +153,16 @@ fun AppContent() {
     val preferencesRepository = remember(context.applicationContext) {
         UserPreferencesRepository.getInstance(context.applicationContext)
     }
+
+    val calendarViewModel: CalendarViewModel = viewModel(
+        factory = remember(database, preferencesRepository) {
+            CalendarViewModelFactory(
+                eventDao = database.eventDao(),
+                categoryDao = database.categoryDao(),
+                preferencesRepository = preferencesRepository
+            )
+        }
+    )
 
     val profileViewModel: ProfileViewModel = viewModel(
         factory = remember(preferencesRepository) {
@@ -227,7 +256,72 @@ fun AppContent() {
                 .consumeWindowInsets(innerPadding)
         ) {
             composable(ROUTE_CALENDAR) {
-                CalendarScreen()
+                CalendarScreen(
+                    viewModel = calendarViewModel,
+                    onAddEvent = { day -> navController.navigate(newEventRoute(day)) },
+                    onOpenEvent = { eventId -> navController.navigate(editEventRoute(eventId)) },
+                    onSetWeddingDates = { navController.navigate(ROUTE_PROFILE_EDIT) }
+                )
+            }
+
+            // Dedicated "add event" screen. viewModel() here is scoped to this
+            // back stack entry, so every visit starts with a fresh form.
+            composable(
+                route = ROUTE_EVENT_NEW,
+                arguments = listOf(
+                    navArgument(ARG_EVENT_DATE) {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
+            ) { backStackEntry ->
+                // Skip a malformed date rather than crash; the editor then uses today.
+                val initialDate = backStackEntry.arguments?.getString(ARG_EVENT_DATE)
+                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+                val editorViewModel: EventEditorViewModel = viewModel(
+                    factory = EventEditorViewModelFactory(
+                        eventDao = database.eventDao(),
+                        categoryDao = database.categoryDao(),
+                        vendorDao = database.vendorDao(),
+                        checklistDao = database.checklistDao(),
+                        preferencesRepository = preferencesRepository,
+                        eventId = null,
+                        initialDate = initialDate
+                    )
+                )
+
+                EventEditorScreen(
+                    viewModel = editorViewModel,
+                    onClose = { navController.popBackStack() }
+                )
+            }
+
+            // Dedicated "edit event" screen, opened by tapping an event block.
+            composable(
+                route = ROUTE_EVENT_EDIT,
+                arguments = listOf(navArgument(ARG_EVENT_ID) { type = NavType.StringType })
+            ) { backStackEntry ->
+                val eventId = backStackEntry.arguments?.getString(ARG_EVENT_ID).orEmpty()
+
+                val editorViewModel: EventEditorViewModel = viewModel(
+                    factory = EventEditorViewModelFactory(
+                        eventDao = database.eventDao(),
+                        categoryDao = database.categoryDao(),
+                        vendorDao = database.vendorDao(),
+                        checklistDao = database.checklistDao(),
+                        preferencesRepository = preferencesRepository,
+                        eventId = eventId,
+                        initialDate = null
+                    )
+                )
+
+                EventEditorScreen(
+                    viewModel = editorViewModel,
+                    // After saving or deleting, return to the calendar.
+                    onClose = { navController.popBackStack() }
+                )
             }
 
             composable(ROUTE_VENDORS) {

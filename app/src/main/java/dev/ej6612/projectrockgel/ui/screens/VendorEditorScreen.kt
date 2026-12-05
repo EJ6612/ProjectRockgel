@@ -351,7 +351,7 @@ private fun VendorFormFields(
         } else {
             Column {
                 availableChecklists.forEach { checklist ->
-                    ChecklistLinkRow(
+                    LinkCheckboxRow(
                         title = checklist.title,
                         linked = checklist.id in form.linkedChecklistIds,
                         onToggle = { onToggleChecklist(checklist.id) }
@@ -433,7 +433,7 @@ private fun VendorTypePicker(
  * Many emoji are made of several code points (skin tones, flags, families),
  * so this uses ICU's character BreakIterator rather than taking the last Char.
  */
-private fun lastGrapheme(text: String): String {
+internal fun lastGrapheme(text: String): String {
     if (text.isEmpty()) return ""
 
     val iterator = android.icu.text.BreakIterator.getCharacterInstance()
@@ -444,9 +444,12 @@ private fun lastGrapheme(text: String): String {
     return text.substring(start, end)
 }
 
-/** A checkbox row for linking or unlinking one checklist. The whole row is tappable. */
+/**
+ * A checkbox row for linking or unlinking one item (a checklist, vendor, etc.).
+ * The whole row is tappable. Shared with the event editor.
+ */
 @Composable
-private fun ChecklistLinkRow(
+internal fun LinkCheckboxRow(
     title: String,
     linked: Boolean,
     onToggle: () -> Unit
