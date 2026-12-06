@@ -1,0 +1,95 @@
+package dev.ej6612.projectrockgel.notifications
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import dev.ej6612.projectrockgel.data.local.AppDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/*
+ * The two places Android wakes the app for reminders: an alarm going off,
+ * and events that clear or shift alarms. Both are declared in the manifest.
+ */
+
+/**
+ * Runs [work] off the main thread, keeping the receiver alive until it ends.
+ * A receiver normally has to finish as soon as onReceive returns; goAsync
+ * gives it up to about 10 seconds, plenty for a database read.
+ */
+private fun BroadcastReceiver.doInBackground(work: suspend () -> Unit) {
+    val pendingResult = goAsync()
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        try {
+            work()
+        } finally {
+            pendingResult.finish()
+        }
+    }
+}
+
+/**
+ * Receives a reminder alarm set by ReminderScheduler and shows the
+ * notification.
+ */
+class ReminderReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val eventId = intent.getStringExtra(EXTRA_EVENT_ID) ?: return
+        val scheduledFor = intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, 0L)
+
+        doInBackground {
+            // Read the event now, so the notification shows its latest title
+            // and location. If it was deleted, there's nothing to remind about.
+            val event = AppDatabase.getInstance(context).eventDao().findEvent(eventId)
+                ?: return@doInBackground
+
+            // Skip an out-of-date alarm, e.g. one set before the event or its
+            // reminder was moved. ReminderScheduler has already set the new one.
+            val currentTime = ReminderScheduler.reminderTime(event)?.toEpochMilli()
+                ?: return@doInBackground
+            if (abs(currentTime - scheduledFor) > STALE_TOLERANCE_MILLIS) return@doInBackground
+
+            ReminderNotifications.show(context, event)
+        }
+    }
+
+    companion object {
+        const val EXTRA_EVENT_ID = "dev.ej6612.projectrockgel.extra.EVENT_ID"
+        const val EXTRA_TRIGGER_AT_MILLIS = "dev.ej6612.projectrockgel.extra.TRIGGER_AT_MILLIS"
+
+        // How far an alarm's time may differ from the event's current
+        // reminder time and still count as the same reminder.
+        private const val STALE_TOLERANCE_MILLIS = 60 * 1000L
+    }
+}
+
+/**
+ * Sets the reminder alarms again after something clears or shifts them:
+ * - the phone restarting (alarms don't survive a restart),
+ * - the app being updated,
+ * - the phone's time or time zone changing (event times follow the phone's
+ *   time zone, see ReminderScheduler.reminderTime),
+ * - the user allowing exact alarms (so existing alarms become exact).
+ */
+class RescheduleReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action !in HANDLED_ACTIONS) return
+        doInBackground { ReminderScheduler.syncFromDatabase(context) }
+    }
+
+    private companion object {
+        // Must match the actions listed for this receiver in the manifest.
+        val HANDLED_ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
+        )
+    }
+}

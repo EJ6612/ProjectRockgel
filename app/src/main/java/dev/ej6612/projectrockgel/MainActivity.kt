@@ -1,5 +1,6 @@
 package dev.ej6612.projectrockgel
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -123,9 +124,24 @@ private val LIGHT_NAVIGATION_BAR_SCRIM = android.graphics.Color.argb(0xe6, 0xFF,
 private val DARK_NAVIGATION_BAR_SCRIM = android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)
 
 class MainActivity : ComponentActivity() {
+
+    // The event to open, from a tapped reminder notification. Cleared once
+    // its page has been opened.
+    private var eventToOpen by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Only on a fresh start: after a rotation the event's page is already
+        // open. Opening the app from Recents re-sends the original Intent, so
+        // that is skipped too.
+        val launchedFromRecents =
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !launchedFromRecents) {
+            eventToOpen = intent.getStringExtra(EXTRA_OPEN_EVENT_ID)
+        }
+
         val preferencesRepository = UserPreferencesRepository.getInstance(applicationContext)
 
         // The saved theme (SRS 6.2.1). Changing it on the Profile tab saves it,
@@ -181,11 +197,27 @@ class MainActivity : ComponentActivity() {
                             )
                             OnboardingScreen(viewModel = onboardingViewModel)
                         }
-                        true -> AppContent()
+                        true -> AppContent(
+                            eventToOpen = eventToOpen,
+                            onEventOpened = { eventToOpen = null }
+                        )
                     }
                 }
             }
         }
+    }
+
+    // A reminder was tapped while the app was already open (the activity is
+    // "singleTop" in the manifest, so it is reused rather than opened again).
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(EXTRA_OPEN_EVENT_ID)?.let { eventToOpen = it }
+    }
+
+    companion object {
+        /** Intent extra: the ID of an event whose page should open (see ReminderNotifications). */
+        const val EXTRA_OPEN_EVENT_ID = "dev.ej6612.projectrockgel.extra.OPEN_EVENT_ID"
     }
 }
 
@@ -193,13 +225,15 @@ class MainActivity : ComponentActivity() {
  * The whole app: the bottom navigation strip and every screen.
  *
  * SRS requirements not built yet (TODO):
- * - 2.2.4.5 Deliver event reminders as notifications (permission is asked
- *   for during onboarding, SRS 1.3.1).
  * - 2.3.1.4 Filter button in the Schedule's top strip.
  * - 7 Backup and restore (.zip), including restoring during onboarding (5.3).
+ *
+ * @param eventToOpen an event whose page should open, from a tapped reminder
+ *   notification; null for none.
+ * @param onEventOpened called once that page has been opened.
  */
 @Composable
-fun AppContent() {
+fun AppContent(eventToOpen: String?, onEventOpened: () -> Unit) {
     // Navigation state.
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -252,6 +286,22 @@ fun AppContent() {
             ProfileViewModelFactory(preferencesRepository)
         }
     )
+
+    // Open the event from a tapped reminder: switch to the Schedule tab, then
+    // open the event's page on top of it, so Back returns to the schedule.
+    // Effects run after the screen is drawn, so the NavHost below is ready.
+    LaunchedEffect(eventToOpen) {
+        val eventId = eventToOpen ?: return@LaunchedEffect
+        navController.navigate(ROUTE_CALENDAR) {
+            popUpTo(navController.graph.startDestinationId) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+        navController.navigate(eventDetailRoute(eventId))
+        onEventOpened()
+    }
 
     Scaffold(
         bottomBar = {

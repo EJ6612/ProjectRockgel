@@ -14,10 +14,22 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!--
+        SRS 2.2.4.5: event reminders.
+        - SCHEDULE_EXACT_ALARM lets a reminder go off at the exact minute.
+          Android 13+ asks the user first (the event editor offers a button);
+          without it, reminders may arrive up to 10 minutes late.
+        - RECEIVE_BOOT_COMPLETED lets the app set its reminders again after
+          the phone restarts, which clears them.
+    -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!--
         Android cloud backup is off (SRS 8.2.1): allowBackup="false" covers
         Android 11 and earlier, and data_extraction_rules covers Android 12+.
     -->
     <application
+        android:name=".RockgelApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -30,6 +42,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.ProjectRockgel"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -38,6 +51,32 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+            Shows a reminder when its alarm goes off. Not exported: only the
+            app's own alarms can reach it.
+        -->
+        <receiver
+            android:name=".notifications.ReminderReceiver"
+            android:exported="false" />
+
+        <!--
+            Sets the reminder alarms again after a restart, an app update, or
+            a change to the phone's time, time zone, or exact alarm setting.
+            Exported because these messages come from Android itself; the
+            receiver ignores anything else.
+        -->
+        <receiver
+            android:name=".notifications.RescheduleReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
