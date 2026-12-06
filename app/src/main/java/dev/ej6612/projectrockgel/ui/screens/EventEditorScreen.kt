@@ -87,7 +87,6 @@ fun EventEditorScreen(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val vendors by viewModel.vendors.collectAsStateWithLifecycle()
     val checklists by viewModel.checklists.collectAsStateWithLifecycle()
-    val weddingDates by viewModel.weddingDates.collectAsStateWithLifecycle()
 
     // Dialog visibility is saveable so dialogs survive screen rotation.
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
@@ -212,15 +211,6 @@ fun EventEditorScreen(
                     // usually caused by the last change the user made.
                     if (!form.endsAfterStart) {
                         WarningText("The event must end after it starts.", isError = true)
-                    }
-
-                    // The calendar only shows wedding days (SRS 2.1.2), so
-                    // warn if this event wouldn't appear.
-                    if (weddingDates.isNotEmpty() && form.start.toLocalDate() !in weddingDates) {
-                        WarningText(
-                            "This day isn't one of your wedding days, so the event " +
-                                    "won't appear on the schedule."
-                        )
                     }
 
                     // SRS 2.2.4.5: Notification setting. The reminder itself

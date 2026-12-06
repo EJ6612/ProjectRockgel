@@ -34,18 +34,18 @@ private val Context.userPreferencesDataStore: DataStore<Preferences> by preferen
 /**
  * The couple's basic information (SRS 5.2 and 6.1).
  *
- * @property weddingDates every day of the wedding, sorted earliest first.
+ * @property weddingDate the wedding day, or null if not set yet.
  */
 data class UserProfile(
     val partnerOneName: String = "",
     val partnerTwoName: String = "",
-    val weddingDates: List<LocalDate> = emptyList()
+    val weddingDate: LocalDate? = null
 ) {
     // True once all the required information has been filled in.
     val isComplete: Boolean
         get() = partnerOneName.isNotBlank() &&
                 partnerTwoName.isNotBlank() &&
-                weddingDates.isNotEmpty()
+                weddingDate != null
 }
 
 /**
@@ -64,8 +64,13 @@ class UserPreferencesRepository private constructor(
         val PARTNER_ONE_NAME = stringPreferencesKey("partner_one_name")
         val PARTNER_TWO_NAME = stringPreferencesKey("partner_two_name")
 
-        // Saved as ISO-8601 strings, e.g. "2027-04-17".
-        val WEDDING_DATES = stringSetPreferencesKey("wedding_dates")
+        // Saved as an ISO-8601 string, e.g. "2027-04-17".
+        val WEDDING_DATE = stringPreferencesKey("wedding_date")
+
+        // OLD: the wedding could once span several days, saved as a set of
+        // ISO strings. Only read, to carry the earliest day over to
+        // WEDDING_DATE; removed the next time the profile is saved.
+        val LEGACY_WEDDING_DATES = stringSetPreferencesKey("wedding_dates")
 
         // Saved as the ThemeMode name, e.g. "Dark".
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -83,10 +88,11 @@ class UserPreferencesRepository private constructor(
             UserProfile(
                 partnerOneName = prefs[Keys.PARTNER_ONE_NAME].orEmpty(),
                 partnerTwoName = prefs[Keys.PARTNER_TWO_NAME].orEmpty(),
-                weddingDates = prefs[Keys.WEDDING_DATES].orEmpty()
-                    // Skip anything that isn't a valid date rather than crash.
-                    .mapNotNull { text -> runCatching { LocalDate.parse(text) }.getOrNull() }
-                    .sorted()
+                weddingDate = prefs[Keys.WEDDING_DATE]?.let(::parseDateOrNull)
+                    // Older versions: the earliest of the saved wedding days.
+                    ?: prefs[Keys.LEGACY_WEDDING_DATES].orEmpty()
+                        .mapNotNull(::parseDateOrNull)
+                        .minOrNull()
             )
         }
         // Only emit when the profile changes, not when the theme changes.
@@ -105,9 +111,13 @@ class UserPreferencesRepository private constructor(
         dataStore.edit { prefs ->
             prefs[Keys.PARTNER_ONE_NAME] = profile.partnerOneName.trim()
             prefs[Keys.PARTNER_TWO_NAME] = profile.partnerTwoName.trim()
-            prefs[Keys.WEDDING_DATES] = profile.weddingDates
-                .map(LocalDate::toString)
-                .toSet()
+            val weddingDate = profile.weddingDate
+            if (weddingDate != null) {
+                prefs[Keys.WEDDING_DATE] = weddingDate.toString()
+            } else {
+                prefs.remove(Keys.WEDDING_DATE)
+            }
+            prefs.remove(Keys.LEGACY_WEDDING_DATES)
         }
     }
 
@@ -117,6 +127,10 @@ class UserPreferencesRepository private constructor(
             prefs[Keys.THEME_MODE] = mode.name
         }
     }
+
+    // Skips anything that isn't a valid date rather than crash.
+    private fun parseDateOrNull(text: String): LocalDate? =
+        runCatching { LocalDate.parse(text) }.getOrNull()
 
     companion object {
         @Volatile

@@ -135,7 +135,7 @@ private fun ProfileContent(
     }
 }
 
-/** Shows the partners' names and wedding date(s), or a prompt to add them. */
+/** Shows the partners' names and wedding date, or a prompt to add them. */
 @Composable
 private fun WeddingInfoCard(
     profile: UserProfile?,
@@ -166,23 +166,21 @@ private fun WeddingInfoCard(
                     .filter { it.isNotBlank() }
                     .joinToString(" & ")
 
-                if (names.isEmpty() && profile.weddingDates.isEmpty()) {
-                    Text("Tap to add your names and wedding date(s).")
+                if (names.isEmpty() && profile.weddingDate == null) {
+                    Text("Tap to add your names and wedding date.")
                 } else {
                     if (names.isNotEmpty()) {
                         Text(text = names, style = MaterialTheme.typography.titleLarge)
                     }
 
-                    if (profile.weddingDates.isEmpty()) {
+                    val weddingDate = profile.weddingDate
+                    if (weddingDate == null) {
                         Text("No wedding date set")
                     } else {
-                        // One line per run of back-to-back days, e.g. "Dec 14 – 16, 2026".
-                        groupConsecutiveDays(profile.weddingDates).forEach { days ->
-                            Text(
-                                text = formatWeddingDays(days),
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
+                        Text(
+                            text = formatWeddingDate(weddingDate),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
                     }
                 }
             }
@@ -291,7 +289,7 @@ private fun ProfileContentPreview() {
         profile = UserProfile(
             partnerOneName = "Alex",
             partnerTwoName = "Sam",
-            weddingDates = listOf(LocalDate.of(2027, 4, 17))
+            weddingDate = LocalDate.of(2027, 4, 17)
         ),
         themeMode = ThemeMode.System,
         onThemeModeChange = {},

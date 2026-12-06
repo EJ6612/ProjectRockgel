@@ -50,8 +50,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.checklists.Checklist
-import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
+import dev.ej6612.projectrockgel.ui.components.EmojiPickerButton
+import dev.ej6612.projectrockgel.ui.components.EmojiPickerSheet
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorLoadState
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
 import dev.ej6612.projectrockgel.viewmodel.VendorForm
@@ -60,7 +62,7 @@ import dev.ej6612.projectrockgel.viewmodel.VendorForm
 private data class VendorTypePreset(val emoji: String, val label: String)
 
 // Common wedding vendor types offered as one-tap choices. The user can still
-// type any other emoji in the "Custom emoji" field.
+// choose any other emoji from the emoji picker.
 private val VendorTypePresets = listOf(
     VendorTypePreset("🏢", "General"),
     VendorTypePreset("🏛️", "Venue"),
@@ -359,7 +361,7 @@ private fun VendorFormFields(
             Column {
                 availableEvents.forEach { event ->
                     // Day and start time tell apart events with the same name.
-                    val day = formatDayButtonLabel(event.start.toLocalDate())
+                    val day = formatShortDate(event.start.toLocalDate())
                     val time = timeFormatter.formatTime(event.start.toLocalTime())
                     LinkCheckboxRow(
                         title = "${event.title} ($day, $time)",
@@ -423,13 +425,15 @@ private fun VendorFormFields(
 
 /**
  * Lets the user choose the vendor type emoji: a scrolling row of common types,
- * plus a text field for any other emoji.
+ * plus the emoji picker for any other emoji.
  */
 @Composable
 private fun VendorTypePicker(
     selectedEmoji: String,
     onEmojiSelected: (String) -> Unit
 ) {
+    var showEmojiPicker by rememberSaveable { mutableStateOf(false) }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "Vendor type",
@@ -446,33 +450,26 @@ private fun VendorTypePicker(
             }
         }
 
-        OutlinedTextField(
-            value = selectedEmoji,
-            // Keep only the last character typed, so typing a new emoji after
-            // the current one replaces it instead of adding to it.
-            onValueChange = { typed -> onEmojiSelected(lastGrapheme(typed)) },
-            label = { Text("Custom emoji") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+        // Any other emoji, from the emoji picker. Shows the current one.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Or any emoji",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            EmojiPickerButton(
+                emoji = selectedEmoji.ifBlank { "?" },
+                onClick = { showEmojiPicker = true }
+            )
+        }
+    }
+
+    if (showEmojiPicker) {
+        EmojiPickerSheet(
+            onEmojiPicked = onEmojiSelected,
+            onDismiss = { showEmojiPicker = false }
         )
     }
-}
-
-/**
- * Returns the last user-visible character of [text].
- *
- * Many emoji are made of several code points (skin tones, flags, families),
- * so this uses ICU's character BreakIterator rather than taking the last Char.
- */
-internal fun lastGrapheme(text: String): String {
-    if (text.isEmpty()) return ""
-
-    val iterator = android.icu.text.BreakIterator.getCharacterInstance()
-    iterator.setText(text)
-
-    val end = iterator.last()
-    val start = iterator.previous()
-    return text.substring(start, end)
 }
 
 /**

@@ -33,7 +33,8 @@ import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
         // a time and a reminder to each date; version 7 keeps one per checklist.
         ChecklistDate::class
     ],
-    version = 7,
+    // Version 8 adds the starter categories (no table changes).
+    version = 8,
     exportSchema = false
 )
 @TypeConverters(DateConverters::class)
@@ -57,13 +58,17 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "checklists_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(
+                        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
+                    )
                     // Fresh installs skip the migrations, so the built-in
-                    // "Other" category is also added when the database is
-                    // first created.
+                    // "Other" category and the starter categories are also
+                    // added when the database is first created.
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             insertOtherCategory(db)
+                            insertStarterCategories(db)
                         }
                     })
                     .build()
@@ -78,6 +83,28 @@ abstract class AppDatabase : RoomDatabase() {
                 "INSERT OR IGNORE INTO categories (id, name, color, emoji) VALUES (?, ?, ?, ?)",
                 arrayOf<Any>(other.id, other.name, other.color, other.emoji)
             )
+        }
+
+        /**
+         * Adds the starter categories (Category.STARTERS), skipping any whose
+         * name the user already uses (ignoring case), e.g. their own "Meal".
+         */
+        private fun insertStarterCategories(db: SupportSQLiteDatabase) {
+            Category.STARTERS.forEach { category ->
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO categories (id, name, color, emoji)
+                    SELECT ?, ?, ?, ?
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM categories WHERE name = ? COLLATE NOCASE
+                    )
+                    """.trimIndent(),
+                    arrayOf<Any>(
+                        category.id, category.name, category.color, category.emoji,
+                        category.name
+                    )
+                )
+            }
         }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -293,6 +320,13 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent()
                 )
+            }
+        }
+
+        // Version 8 gives existing users the starter categories.
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                insertStarterCategories(db)
             }
         }
     }

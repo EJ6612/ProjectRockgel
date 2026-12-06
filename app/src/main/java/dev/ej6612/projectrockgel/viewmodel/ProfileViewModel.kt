@@ -110,17 +110,9 @@ class ProfileEditViewModel(
         form = form.copy(partnerTwoName = name)
     }
 
-    /**
-     * Adds wedding days, e.g. every day of a range picked in the calendar.
-     * Days already in the list are ignored and the list stays sorted.
-     */
-    fun addWeddingDates(dates: List<LocalDate>) {
-        form = form.copy(weddingDates = (form.weddingDates + dates).distinct().sorted())
-    }
-
-    /** Removes every wedding day in [days], e.g. a whole run like Dec 14–16. */
-    fun removeWeddingDays(days: ClosedRange<LocalDate>) {
-        form = form.copy(weddingDates = form.weddingDates.filterNot { it in days })
+    /** Sets the wedding day (SRS 5.2.3, 6.1.3). */
+    fun setWeddingDate(date: LocalDate) {
+        form = form.copy(weddingDate = date)
     }
 
     /**

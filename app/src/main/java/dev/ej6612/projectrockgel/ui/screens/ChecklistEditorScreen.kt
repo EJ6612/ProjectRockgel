@@ -51,7 +51,7 @@ import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
 import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
 import dev.ej6612.projectrockgel.ui.calendar.EventTimePickerDialog
-import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorLoadState
 import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
@@ -219,7 +219,7 @@ fun ChecklistEditorScreen(
                     } else {
                         Column {
                             events.forEach { event ->
-                                val day = formatDayButtonLabel(event.start.toLocalDate())
+                                val day = formatShortDate(event.start.toLocalDate())
                                 val time = timeFormatter.formatTime(event.start.toLocalTime())
                                 LinkCheckboxRow(
                                     title = "${event.title} ($day, $time)",
@@ -377,7 +377,7 @@ private fun ChecklistDateRow(
     onReminderChange: (Boolean) -> Unit,
     onRemove: () -> Unit
 ) {
-    val label = formatDayButtonLabel(checklistDate.date)
+    val label = formatShortDate(checklistDate.date)
     val timeText = checklistDate.time?.let(timeFormatter::formatTime)
 
     // e.g. "3:00 PM · Reminder on", or "No time · Reminder at 00:00".

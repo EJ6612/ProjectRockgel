@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
-import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 
 /*
  * Shared pieces for showing linked items (events, vendors, checklists) on the
@@ -71,4 +71,4 @@ internal fun LinkedItemRow(
 
 /** Second line for a linked event, e.g. "Sat, Apr 17 · 15:00 – 16:00". */
 internal fun linkedEventSupportingText(event: Event, timeFormatter: CalendarTimeFormatter): String =
-    "${formatDayButtonLabel(event.start.toLocalDate())} · ${timeFormatter.formatEventTiming(event)}"
+    "${formatShortDate(event.start.toLocalDate())} · ${timeFormatter.formatEventTiming(event)}"

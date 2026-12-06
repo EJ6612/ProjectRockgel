@@ -58,8 +58,8 @@ fun rememberCalendarTimeFormatter(): CalendarTimeFormatter {
     return remember(is24Hour) { CalendarTimeFormatter(is24Hour) }
 }
 
-/** Short day label for the day buttons, e.g. "Sat, Apr 17". */
-fun formatDayButtonLabel(date: LocalDate): String =
+/** Short date without the year, e.g. "Sat, Apr 17". */
+fun formatShortDate(date: LocalDate): String =
     date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
 
 /** Medium date for the event editor, e.g. "Sat, Apr 17, 2027". */

@@ -16,7 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Card
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,11 +55,9 @@ fun VendorsScreen(
         modifier = modifier,
         floatingActionButton = {
             // SRS 3.1.1: button to add a new vendor.
-            ExtendedFloatingActionButton(
-                onClick = onAddVendor,
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("Add vendor") }
-            )
+            FloatingActionButton(onClick = onAddVendor) {
+                Icon(Icons.Filled.Add, contentDescription = "Add vendor")
+            }
         }
     ) { innerPadding ->
         Column(
@@ -82,7 +80,7 @@ fun VendorsScreen(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     // Extra bottom space so the last card can scroll above the
-                    // floating "Add vendor" button.
+                    // floating "+" button.
                     contentPadding = PaddingValues(bottom = 88.dp)
                 ) {
                     // Keying by ID keeps each card's state stable when the list changes.
@@ -188,7 +186,7 @@ private fun EmptyVendorsMessage(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = "No vendors yet.\nTap \"Add vendor\" to add your first one.",
+            text = "No vendors yet.\nTap + to add your first one.",
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
