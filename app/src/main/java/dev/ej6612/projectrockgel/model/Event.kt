@@ -8,7 +8,7 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 /**
- * A scheduled event on the wedding day(s) (SRS 2.2).
+ * A scheduled event on the calendar (SRS 2.2).
  *
  * Times are stored without a time zone: an event at 15:00 stays at 15:00
  * wherever the phone is, which is what a wedding schedule should do.

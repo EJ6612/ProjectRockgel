@@ -293,6 +293,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             CalendarViewModelFactory(
                 eventDao = database.eventDao(),
                 categoryDao = database.categoryDao(),
+                checklistDao = database.checklistDao(),
                 preferencesRepository = preferencesRepository
             )
         }
@@ -414,7 +415,10 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                     viewModel = calendarViewModel,
                     onAddEvent = { day -> navController.navigate(newEventRoute(day)) },
                     onOpenEvent = { eventId -> navController.navigate(eventDetailRoute(eventId)) },
-                    onSetWeddingDates = { navController.navigate(ROUTE_PROFILE_EDIT) }
+                    onOpenChecklist = { checklistId ->
+                        navController.navigate(checklistDetailRoute(checklistId))
+                    },
+                    onSetWeddingDate = { navController.navigate(ROUTE_PROFILE_EDIT) }
                 )
             }
 
@@ -440,7 +444,6 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                         categoryDao = database.categoryDao(),
                         vendorDao = database.vendorDao(),
                         checklistDao = database.checklistDao(),
-                        preferencesRepository = preferencesRepository,
                         eventId = null,
                         initialDate = initialDate
                     )
@@ -486,7 +489,6 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                         categoryDao = database.categoryDao(),
                         vendorDao = database.vendorDao(),
                         checklistDao = database.checklistDao(),
-                        preferencesRepository = preferencesRepository,
                         eventId = eventId,
                         initialDate = null
                     )

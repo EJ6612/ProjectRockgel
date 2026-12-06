@@ -3,31 +3,32 @@ package dev.ej6612.projectrockgel.ui.screens
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,12 +41,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -64,19 +67,26 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ej6612.projectrockgel.data.local.relation.ChecklistReminder
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
 import dev.ej6612.projectrockgel.ui.calendar.CategoriesDialog
+import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
 import dev.ej6612.projectrockgel.ui.calendar.MINUTES_PER_DAY
 import dev.ej6612.projectrockgel.ui.calendar.PlacedEvent
-import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.buildDaySchedule
+import dev.ej6612.projectrockgel.ui.calendar.formatEditorDate
 import dev.ej6612.projectrockgel.ui.calendar.readableTextColorOn
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.CalendarUiState
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // Day view sizing. One hour is HOUR_HEIGHT tall; time labels sit in a
@@ -91,36 +101,78 @@ private const val DRAG_SNAP_MINUTES = 15
 // Must match the default minVisibleMinutes in buildDaySchedule.
 private const val MIN_BLOCK_MINUTES = 30
 
+// The day pager has one page per day. The calendar opens on the middle page
+// (the day it was first shown) and can be swiped about 27 years either way.
+private const val PAGE_COUNT = 20_001
+private const val START_PAGE = PAGE_COUNT / 2
+
+// Jumps of up to this many days slide across; longer ones jump straight
+// there, rather than flicking through weeks of pages.
+private const val MAX_ANIMATED_JUMP_DAYS = 7
+
 /**
- * The Calendar tab (SRS 2.3): day buttons for each wedding day, and a
+ * The Calendar tab (SRS 2.3): a normal day-by-day calendar. It opens on
+ * today, and the user swipes left and right to move between days. Each day
+ * shows its checklist reminders and all-day events at the top, then a
  * scrollable day view from 00:00 to 23:59 with the day's events.
+ *
+ * The top strip shows a countdown to the wedding in place of a title, and a
+ * button that jumps to the wedding day.
  *
  * @param onAddEvent opens the "add event" screen, starting on the given day.
  * @param onOpenEvent opens the page for the event with the given ID.
- * @param onSetWeddingDates opens the profile editor, for when no wedding
- *   dates are set yet.
+ * @param onOpenChecklist opens the page for the checklist with the given ID.
+ * @param onSetWeddingDate opens the profile editor, for when the wedding
+ *   day button is tapped before a wedding date is set.
  */
 @Composable
 fun CalendarScreen(
     viewModel: CalendarViewModel,
     onAddEvent: (day: LocalDate?) -> Unit,
     onOpenEvent: (eventId: String) -> Unit,
-    onSetWeddingDates: () -> Unit
+    onOpenChecklist: (checklistId: String) -> Unit,
+    onSetWeddingDate: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showCategories by rememberSaveable { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    val today = rememberToday()
+    val scope = rememberCoroutineScope()
+
+    // The day on START_PAGE: the day the calendar was first opened. Fixed
+    // (and kept across screen rotation) so each page always means the same day.
+    val startDateText = rememberSaveable { LocalDate.now().toString() }
+    val startDate = remember(startDateText) { LocalDate.parse(startDateText) }
+    val pagerState = rememberPagerState(initialPage = START_PAGE) { PAGE_COUNT }
+
+    fun dateForPage(page: Int): LocalDate = startDate.plusDays((page - START_PAGE).toLong())
+
+    // The day being shown. settledPage would lag behind during a swipe;
+    // currentPage switches over halfway, which suits the date header.
+    val shownDate = dateForPage(pagerState.currentPage)
+
+    /** Shows [date]: slides there if it's close, otherwise jumps straight there. */
+    fun goTo(date: LocalDate) {
+        val page = (START_PAGE + ChronoUnit.DAYS.between(startDate, date))
+            .coerceIn(0L, PAGE_COUNT - 1L).toInt()
+        scope.launch {
+            if (abs(page - pagerState.currentPage) <= MAX_ANIMATED_JUMP_DAYS) {
+                pagerState.animateScrollToPage(page)
+            } else {
+                pagerState.scrollToPage(page)
+            }
+        }
+    }
 
     Scaffold(
         floatingActionButton = {
             // SRS 2.3.1.2 and 2.3.2.4: floating "create new event" button
-            // (SRS 2.2.1: add a new event).
-            if (uiState.selectedDate != null) {
-                ExtendedFloatingActionButton(
-                    onClick = { onAddEvent(uiState.selectedDate) },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("Add event") }
-                )
-            }
+            // (SRS 2.2.1: add a new event), starting on the day being shown.
+            ExtendedFloatingActionButton(
+                onClick = { onAddEvent(shownDate) },
+                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                text = { Text("Add event") }
+            )
         }
     ) { innerPadding ->
         Column(
@@ -128,46 +180,65 @@ fun CalendarScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Top strip: title on the left, category button on the right
-            // (SRS 2.3.1.4, 2.4.5.1).
+            // Top strip: the wedding countdown on the left; the wedding day
+            // and category buttons on the right (SRS 2.3.1.4, 2.4.5.1).
             // TODO: SRS 2.3.1.4 also asks for a filter button here; what it
             //  filters still needs to be decided.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp)
             ) {
+                // e.g. "132 days to go". Says "Schedule" until a wedding
+                // date is set.
                 Text(
-                    text = "Schedule",
+                    text = weddingCountdownText(uiState.weddingDate, today),
                     style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() }
                 )
+                // Jumps to the wedding day, or asks for the date if it isn't
+                // set yet. A plain circle for now; a proper icon comes later.
+                IconButton(
+                    onClick = {
+                        val weddingDate = uiState.weddingDate
+                        if (weddingDate == null) onSetWeddingDate() else goTo(weddingDate)
+                    }
+                ) {
+                    Icon(Icons.Outlined.Circle, contentDescription = "Go to wedding day")
+                }
                 // SRS 2.4.5.2: opens the floating categories window.
                 IconButton(onClick = { showCategories = true }) {
                     Icon(Icons.Filled.Category, contentDescription = "Categories")
                 }
             }
 
-            when {
-                uiState.isLoading -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
+            DateHeader(
+                date = shownDate,
+                today = today,
+                weddingDate = uiState.weddingDate,
+                onPrevious = { goTo(shownDate.minusDays(1)) },
+                onNext = { goTo(shownDate.plusDays(1)) },
+                onPickDate = { showDatePicker = true }
+            )
 
-                // Nothing to show until the wedding date(s) are known.
-                uiState.selectedDate == null -> {
-                    NoWeddingDatesMessage(onSetWeddingDates = onSetWeddingDates)
-                }
+            HorizontalDivider()
 
-                else -> {
-                    CalendarDayContent(
-                        uiState = uiState,
-                        selectedDate = uiState.selectedDate!!,
-                        onSelectDate = viewModel::selectDate,
-                        onOpenEvent = onOpenEvent,
-                        onMoveEvent = viewModel::moveEvent
-                    )
+            if (uiState.isLoading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
                 }
+            } else {
+                DayPager(
+                    pagerState = pagerState,
+                    uiState = uiState,
+                    dateForPage = ::dateForPage,
+                    onOpenEvent = onOpenEvent,
+                    onOpenChecklist = onOpenChecklist,
+                    onMoveEvent = viewModel::moveEvent
+                )
             }
         }
     }
@@ -181,127 +252,159 @@ fun CalendarScreen(
             onDismiss = { showCategories = false }
         )
     }
-}
 
-// The longest run of missing days filled in between two wedding days on the
-// day button row. Longer gaps get a small space instead, so a wedding split
-// across distant dates doesn't fill the row with days that aren't part of it.
-private const val MAX_GAP_DAYS_SHOWN = 3
-
-// Extra space marking a longer gap in the day button row.
-private val LONG_GAP_SPACE = 12.dp
-
-/** One thing in the day button row: a day button, or the space for a long gap. */
-private sealed interface DayRowItem {
-    // Unique within the row, so the row can keep track of each item.
-    val key: String
-
-    /**
-     * A day button.
-     *
-     * @property isWeddingDay false for a day filling a short gap between
-     *   wedding days, shown faded and not tappable.
-     */
-    data class Day(val date: LocalDate, val isWeddingDay: Boolean) : DayRowItem {
-        override val key: String get() = date.toString()
-    }
-
-    /** The space for a gap longer than [MAX_GAP_DAYS_SHOWN] days, ending at [before]. */
-    data class LongGap(val before: LocalDate) : DayRowItem {
-        override val key: String get() = "gap-$before"
+    // Tapping the date header picks a day to jump to.
+    if (showDatePicker) {
+        EventDatePickerDialog(
+            initialDate = shownDate,
+            onDateSelected = ::goTo,
+            onDismiss = { showDatePicker = false }
+        )
     }
 }
 
 /**
- * The day button row's contents: every wedding day, with each gap between
- * two of them either filled with faded days ([MAX_GAP_DAYS_SHOWN] days or
- * fewer) or marked with a small space (longer).
- *
- * For example Dec 14 to 16, 19, 22 and 30 gives
- * 14, 15, 16, (17), (18), 19, (20), (21), 22, [space], 30,
- * where the days in brackets are faded gap days.
- *
- * @param weddingDates sorted earliest first, as the profile keeps them.
+ * Today's date, updated when the day changes while the screen is open, so
+ * the countdown and the "Today" label stay right past midnight.
  */
-private fun dayRowItems(weddingDates: List<LocalDate>): List<DayRowItem> {
-    val items = mutableListOf<DayRowItem>()
-    weddingDates.forEachIndexed { index, date ->
-        val previous = weddingDates.getOrNull(index - 1)
-        if (previous != null) {
-            // The days strictly between the previous wedding day and this one.
-            val missingDays = ChronoUnit.DAYS.between(previous, date).toInt() - 1
-            if (missingDays in 1..MAX_GAP_DAYS_SHOWN) {
-                for (offset in 1..missingDays) {
-                    items += DayRowItem.Day(previous.plusDays(offset.toLong()), isWeddingDay = false)
-                }
-            } else if (missingDays > MAX_GAP_DAYS_SHOWN) {
-                items += DayRowItem.LongGap(before = date)
-            }
+@Composable
+private fun rememberToday(): LocalDate {
+    val today by produceState(initialValue = LocalDate.now()) {
+        while (true) {
+            // Checking once a minute is cheap, and unlike waiting until
+            // midnight it also notices the phone's date or time zone changing.
+            delay(60_000)
+            value = LocalDate.now()
         }
-        items += DayRowItem.Day(date, isWeddingDay = true)
     }
-    return items
+    return today
 }
 
-/** Day buttons, all-day bars, and the day view for the selected day. */
+/**
+ * The day being shown, e.g. "Sat, Apr 17, 2027" over "Wedding day", with
+ * arrows for the previous and next day (for those who can't swipe, e.g.
+ * with a screen reader). Tap the date to pick a day to jump to.
+ */
 @Composable
-private fun CalendarDayContent(
+private fun DateHeader(
+    date: LocalDate,
+    today: LocalDate,
+    weddingDate: LocalDate?,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onPickDate: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    ) {
+        IconButton(onClick = onPrevious) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous day")
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClickLabel = "Pick a day", onClick = onPickDate)
+                .padding(vertical = 4.dp)
+        ) {
+            Text(
+                text = formatEditorDate(date),
+                style = MaterialTheme.typography.titleMedium
+            )
+            // Always one line tall, so the day view doesn't shift up and
+            // down while swiping.
+            Text(
+                text = dayLabel(date, today, weddingDate),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (date == weddingDate) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1
+            )
+        }
+        IconButton(onClick = onNext) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next day")
+        }
+    }
+}
+
+/**
+ * Where [date] sits: "Today", "Wedding day" (or both), "Tomorrow",
+ * "Yesterday", "In 5 days" or "5 days ago".
+ */
+private fun dayLabel(date: LocalDate, today: LocalDate, weddingDate: LocalDate?): String {
+    val daysAway = ChronoUnit.DAYS.between(today, date)
+    val relative = when {
+        daysAway == 0L -> "Today"
+        daysAway == 1L -> "Tomorrow"
+        daysAway == -1L -> "Yesterday"
+        daysAway > 0 -> "In $daysAway days"
+        else -> "${-daysAway} days ago"
+    }
+    return when {
+        date != weddingDate -> relative
+        daysAway == 0L -> "Today · Wedding day"
+        else -> "Wedding day"
+    }
+}
+
+/** The swipeable days: one page per day, each with its own day view. */
+@Composable
+private fun DayPager(
+    pagerState: PagerState,
     uiState: CalendarUiState,
-    selectedDate: LocalDate,
-    onSelectDate: (LocalDate) -> Unit,
+    dateForPage: (Int) -> LocalDate,
     onOpenEvent: (String) -> Unit,
+    onOpenChecklist: (String) -> Unit,
     onMoveEvent: (Event, Long) -> Unit
 ) {
     val timeFormatter = rememberCalendarTimeFormatter()
 
-    Column {
-        // SRS 2.3.1.3: one button per wedding day, above the day view.
-        // Short gaps between wedding days are filled with faded buttons that
-        // can't be tapped, so the row reads like a calendar. Longer gaps get
-        // a small space instead.
-        val dayRowItems = remember(uiState.weddingDates) {
-            dayRowItems(uiState.weddingDates)
-        }
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp)
-        ) {
-            items(dayRowItems, key = { it.key }) { item ->
-                when (item) {
-                    is DayRowItem.Day -> FilterChip(
-                        selected = item.date == selectedDate,
-                        onClick = { onSelectDate(item.date) },
-                        label = { Text(formatDayButtonLabel(item.date)) },
-                        // A gap day: drawn faded by Material and can't be tapped.
-                        enabled = item.isWeddingDay
-                    )
+    HorizontalPager(
+        state = pagerState,
+        // Lays out the days on either side too, so a swipe shows them ready.
+        beyondViewportPageCount = 1,
+        modifier = Modifier.fillMaxSize()
+    ) { page ->
+        val day = dateForPage(page)
+        // Only recalculated when the events change, not on every swipe.
+        val schedule = remember(uiState.events, day) { buildDaySchedule(uiState.events, day) }
 
-                    // Added to the row's usual 8dp spacing on each side.
-                    is DayRowItem.LongGap -> Spacer(Modifier.width(LONG_GAP_SPACE))
-                }
+        Column(Modifier.fillMaxSize()) {
+            // Checklists with a reminder due this day, earliest first. They
+            // stay at the top while the day view scrolls.
+            uiState.checklistRemindersOn(day).forEach { reminder ->
+                ChecklistReminderBar(
+                    reminder = reminder,
+                    timeFormatter = timeFormatter,
+                    onClick = { onOpenChecklist(reminder.checklistId) }
+                )
             }
-        }
 
-        // SRS 2.3.2.5.2: events covering this whole day appear as thin
-        // bars that stay at the top while the day view scrolls.
-        uiState.schedule.fullDayEvents.forEach { event ->
-            FullDayEventBar(
-                event = event,
-                category = uiState.categoryFor(event),
-                onClick = { onOpenEvent(event.id) }
+            // SRS 2.3.2.5.2: events covering this whole day appear as thin
+            // bars that stay at the top while the day view scrolls.
+            schedule.fullDayEvents.forEach { event ->
+                FullDayEventBar(
+                    event = event,
+                    category = uiState.categoryFor(event),
+                    onClick = { onOpenEvent(event.id) }
+                )
+            }
+
+            DayTimeline(
+                selectedDate = day,
+                placedEvents = schedule.placedEvents,
+                categoryFor = uiState::categoryFor,
+                timeFormatter = timeFormatter,
+                onOpenEvent = onOpenEvent,
+                onMoveEvent = onMoveEvent,
+                modifier = Modifier.padding(top = 4.dp)
             )
         }
-
-        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
-
-        DayTimeline(
-            selectedDate = selectedDate,
-            placedEvents = uiState.schedule.placedEvents,
-            categoryFor = uiState::categoryFor,
-            timeFormatter = timeFormatter,
-            onOpenEvent = onOpenEvent,
-            onMoveEvent = onMoveEvent
-        )
     }
 }
 
@@ -317,7 +420,8 @@ private fun DayTimeline(
     categoryFor: (Event) -> Category,
     timeFormatter: CalendarTimeFormatter,
     onOpenEvent: (String) -> Unit,
-    onMoveEvent: (Event, Long) -> Unit
+    onMoveEvent: (Event, Long) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val pxPerMinute = with(density) { HOUR_HEIGHT.toPx() } / 60f
@@ -328,7 +432,7 @@ private fun DayTimeline(
     ScrollToFirstEvent(selectedDate, placedEvents, pxPerMinute, scrollState)
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             // Extra space at the bottom so late-evening events can be
@@ -575,26 +679,53 @@ private fun FullDayEventBar(
     }
 }
 
-/** Shown instead of the day view until the wedding date(s) are set. */
+/**
+ * A thin bar for a checklist with a reminder due this day, e.g.
+ * "☐ Book the florist   3:00 PM". No time is shown for a reminder at the
+ * start of the day (no time set). Tap to open the checklist's page.
+ */
 @Composable
-private fun NoWeddingDatesMessage(onSetWeddingDates: () -> Unit) {
-    Column(
+private fun ChecklistReminderBar(
+    reminder: ChecklistReminder,
+    timeFormatter: CalendarTimeFormatter,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(6.dp),
         modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .fillMaxWidth()
+            .padding(start = TIME_LABEL_WIDTH, end = 8.dp, top = 4.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = "Open checklist", onClick = onClick)
+            .semantics(mergeDescendants = true) { stateDescription = "Checklist reminder" }
     ) {
-        Text(
-            text = "Add your wedding date(s) to start building your schedule.",
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyLarge
-        )
-        Button(
-            onClick = onSetWeddingDates,
-            modifier = Modifier.padding(top = 16.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
-            Text("Set wedding date(s)")
+            Icon(
+                Icons.Outlined.CheckBox,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .size(18.dp)
+            )
+            Text(
+                text = reminder.title,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            reminder.time?.let { time ->
+                Text(
+                    text = timeFormatter.formatTime(time),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
         }
     }
 }

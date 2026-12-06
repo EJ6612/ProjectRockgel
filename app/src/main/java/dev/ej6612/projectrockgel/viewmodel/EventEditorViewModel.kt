@@ -10,14 +10,12 @@ import dev.ej6612.projectrockgel.data.local.dao.CategoryDao
 import dev.ej6612.projectrockgel.data.local.dao.ChecklistDao
 import dev.ej6612.projectrockgel.data.local.dao.EventDao
 import dev.ej6612.projectrockgel.data.local.dao.VendorDao
-import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.Vendor
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Duration
@@ -66,7 +64,6 @@ class EventEditorViewModel(
     categoryDao: CategoryDao,
     vendorDao: VendorDao,
     checklistDao: ChecklistDao,
-    preferencesRepository: UserPreferencesRepository,
     private val eventId: String?,
     initialDate: LocalDate?
 ) : ViewModel() {
@@ -107,11 +104,6 @@ class EventEditorViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val checklists: StateFlow<List<Checklist>> = checklistDao.observeAllChecklists()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    // Used to warn when an event starts on a day the calendar doesn't show.
-    val weddingDates: StateFlow<List<LocalDate>> = preferencesRepository.profile
-        .map { it.weddingDates }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
@@ -255,7 +247,6 @@ class EventEditorViewModelFactory(
     private val categoryDao: CategoryDao,
     private val vendorDao: VendorDao,
     private val checklistDao: ChecklistDao,
-    private val preferencesRepository: UserPreferencesRepository,
     private val eventId: String?,
     private val initialDate: LocalDate?
 ) : ViewModelProvider.Factory {
@@ -265,7 +256,7 @@ class EventEditorViewModelFactory(
         if (modelClass.isAssignableFrom(EventEditorViewModel::class.java)) {
             return EventEditorViewModel(
                 eventDao, categoryDao, vendorDao, checklistDao,
-                preferencesRepository, eventId, initialDate
+                eventId, initialDate
             ) as T
         }
 

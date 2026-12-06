@@ -31,7 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.data.local.relation.ChecklistWithDetails
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
-import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
 
@@ -177,6 +177,6 @@ internal fun formatChecklistDate(
     checklistDate: ChecklistDate,
     timeFormatter: CalendarTimeFormatter
 ): String {
-    val day = formatDayButtonLabel(checklistDate.date)
+    val day = formatShortDate(checklistDate.date)
     return checklistDate.time?.let { "$day, ${timeFormatter.formatTime(it)}" } ?: day
 }

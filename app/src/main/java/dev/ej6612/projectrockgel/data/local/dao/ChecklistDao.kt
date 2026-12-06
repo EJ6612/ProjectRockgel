@@ -10,6 +10,7 @@ import androidx.room.Update
 import androidx.room.Upsert
 import dev.ej6612.projectrockgel.data.local.entity.EventChecklistCrossRef
 import dev.ej6612.projectrockgel.data.local.entity.VendorChecklistCrossRef
+import dev.ej6612.projectrockgel.data.local.relation.ChecklistReminder
 import dev.ej6612.projectrockgel.data.local.relation.ChecklistWithDetails
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
@@ -46,6 +47,21 @@ interface ChecklistDao {
     // reminders (see ReminderScheduler). Emits again on any change.
     @Query("SELECT * FROM checklist_dates WHERE remind = 1")
     fun observeReminderDates(): Flow<List<ChecklistDate>>
+
+    // The same dates with their checklist's title, for the calendar.
+    // Emits again when a date or a checklist's title changes.
+    @Query(
+        """
+        SELECT checklist_dates.checklist_id AS checklistId,
+               checklists.title AS title,
+               checklist_dates.date AS date,
+               checklist_dates.time AS time
+        FROM checklist_dates
+        JOIN checklists ON checklists.id = checklist_dates.checklist_id
+        WHERE checklist_dates.remind = 1
+        """
+    )
+    fun observeChecklistReminders(): Flow<List<ChecklistReminder>>
 
     // ---- Checklists ----
 

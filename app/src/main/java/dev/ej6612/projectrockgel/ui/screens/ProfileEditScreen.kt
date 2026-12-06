@@ -31,7 +31,7 @@ import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 
 /**
  * The dedicated screen for editing the couple's basic info (SRS 6.1):
- * both partners' names and the wedding date(s).
+ * both partners' names and the wedding date.
  *
  * All three are required (matching onboarding, SRS 5.2). Nothing is saved
  * until the user taps Save, and leaving with unsaved changes asks first.
@@ -116,8 +116,7 @@ fun ProfileEditScreen(
                     form = form,
                     onPartnerOneNameChange = viewModel::updatePartnerOneName,
                     onPartnerTwoNameChange = viewModel::updatePartnerTwoName,
-                    onAddWeddingDates = viewModel::addWeddingDates,
-                    onRemoveWeddingDays = viewModel::removeWeddingDays,
+                    onWeddingDateChange = viewModel::setWeddingDate,
                     showErrors = showErrors
                 )
             }

@@ -46,11 +46,7 @@ data class PlacedEvent(
 data class DaySchedule(
     val fullDayEvents: List<Event>,
     val placedEvents: List<PlacedEvent>
-) {
-    companion object {
-        val EMPTY = DaySchedule(emptyList(), emptyList())
-    }
-}
+)
 
 /**
  * Builds the day view for [day] from all [events].

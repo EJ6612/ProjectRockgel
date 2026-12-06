@@ -60,7 +60,7 @@ private enum class OnboardingStep { Welcome, Details, Notifications }
  *
  * Three pages:
  * 1. Welcome.
- * 2. The couple's details: both names and the wedding date(s), all required
+ * 2. The couple's details: both names and the wedding date, all required
  *    (SRS 5.2).
  * 3. Asking for notification access, used for event reminders (SRS 1.3.1).
  *    Skipped on Android 12 and earlier, where apps don't need to ask, and
@@ -131,8 +131,7 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
                 form = viewModel.form,
                 onPartnerOneNameChange = viewModel::updatePartnerOneName,
                 onPartnerTwoNameChange = viewModel::updatePartnerTwoName,
-                onAddWeddingDates = viewModel::addWeddingDates,
-                onRemoveWeddingDays = viewModel::removeWeddingDays,
+                onWeddingDateChange = viewModel::setWeddingDate,
                 showErrors = showErrors,
                 modifier = Modifier.padding(top = 16.dp)
             )

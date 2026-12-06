@@ -50,7 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.checklists.Checklist
-import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorLoadState
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
@@ -359,7 +359,7 @@ private fun VendorFormFields(
             Column {
                 availableEvents.forEach { event ->
                     // Day and start time tell apart events with the same name.
-                    val day = formatDayButtonLabel(event.start.toLocalDate())
+                    val day = formatShortDate(event.start.toLocalDate())
                     val time = timeFormatter.formatTime(event.start.toLocalTime())
                     LinkCheckboxRow(
                         title = "${event.title} ($day, $time)",

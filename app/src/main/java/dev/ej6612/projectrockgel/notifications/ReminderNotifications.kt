@@ -21,7 +21,7 @@ import dev.ej6612.projectrockgel.data.local.relation.ChecklistWithDetails
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
-import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -96,7 +96,7 @@ object ReminderNotifications {
             customAt != null && customAt.isAfter(event.start) -> "Started at $time"
             event.start.toLocalDate() == LocalDate.now() -> "Starts at $time"
             // e.g. a reminder a day ahead: "Sat, Apr 17 at 3:00 PM".
-            else -> "${formatDayButtonLabel(event.start.toLocalDate())} at $time"
+            else -> "${formatShortDate(event.start.toLocalDate())} at $time"
         }
         show(
             context = context,
@@ -125,7 +125,7 @@ object ReminderNotifications {
         val day = if (checklistDate.date == LocalDate.now()) {
             "today"
         } else {
-            formatDayButtonLabel(checklistDate.date)
+            formatShortDate(checklistDate.date)
         }
         val due = checklistDate.time
             ?.let { "Due $day at ${formatTime(context, it)}" }
