@@ -59,11 +59,11 @@ import dev.ej6612.projectrockgel.viewmodel.ChecklistDetailState
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
 
 /**
- * One checklist's page: its items, assigned dates, and links.
+ * One checklist's page: its items, date, and links.
  *
  * Items are managed right here, and each change is saved immediately
  * (SRS 4.3): tick or untick, add at the bottom, and use an item's ⋮ menu to
- * rename, move up or down, or delete it. The title, dates, and links are
+ * rename, move up or down, or delete it. The title, date, and links are
  * changed on the edit screen.
  *
  * Linked events and vendors are listed at the bottom; tap one to open its page.
@@ -173,12 +173,12 @@ private fun ChecklistDetailContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Header: assigned dates and progress.
+        // Header: the date and progress.
         item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (details.dates.isNotEmpty()) {
+                details.date?.let { checklistDate ->
                     Text(
-                        text = formatDateList(details.sortedDates, timeFormatter),
+                        text = formatChecklistDate(checklistDate, timeFormatter),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

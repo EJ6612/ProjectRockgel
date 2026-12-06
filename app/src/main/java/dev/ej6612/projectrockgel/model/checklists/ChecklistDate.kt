@@ -8,8 +8,10 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /**
- * One date assigned to a checklist (SRS 4.2.4.3). A checklist can have
- * several, e.g. both days of a two-day wedding.
+ * A checklist's date (SRS 4.2.4.3). A checklist has at most one: the app
+ * only ever saves one (see ChecklistEditorViewModel), and database version 7
+ * removed any extras. The table itself allows several, from when checklists
+ * could have more than one date.
  * Removed automatically when the checklist is deleted (ForeignKey.CASCADE).
  *
  * @property time an optional time on that day, e.g. 15:00. null means no

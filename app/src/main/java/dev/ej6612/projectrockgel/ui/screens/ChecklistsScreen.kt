@@ -104,7 +104,7 @@ fun ChecklistsScreen(
     }
 }
 
-/** One checklist: title, assigned dates, and how many items are done. */
+/** One checklist: title, date, and how many items are done. */
 @Composable
 private fun ChecklistCard(
     details: ChecklistWithDetails,
@@ -133,9 +133,9 @@ private fun ChecklistCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (details.dates.isNotEmpty()) {
+                details.date?.let { checklistDate ->
                     Text(
-                        text = formatDateList(details.sortedDates, timeFormatter),
+                        text = formatChecklistDate(checklistDate, timeFormatter),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -170,14 +170,13 @@ private fun ChecklistCard(
 }
 
 /**
- * Dates as a short list, with their times when set, e.g.
- * "Sat, Apr 17, 3:00 PM · Sun, Apr 18". Shared with the checklist page.
+ * A checklist's date, with its time when set, e.g. "Sat, Apr 17, 3:00 PM"
+ * or "Sat, Apr 17". Shared with the checklist page.
  */
-internal fun formatDateList(
-    dates: List<ChecklistDate>,
+internal fun formatChecklistDate(
+    checklistDate: ChecklistDate,
     timeFormatter: CalendarTimeFormatter
-): String =
-    dates.joinToString(" · ") { checklistDate ->
-        val day = formatDayButtonLabel(checklistDate.date)
-        checklistDate.time?.let { "$day, ${timeFormatter.formatTime(it)}" } ?: day
-    }
+): String {
+    val day = formatDayButtonLabel(checklistDate.date)
+    return checklistDate.time?.let { "$day, ${timeFormatter.formatTime(it)}" } ?: day
+}

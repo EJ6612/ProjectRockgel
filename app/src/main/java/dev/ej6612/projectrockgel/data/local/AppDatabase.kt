@@ -30,10 +30,10 @@ import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
         EventVendorCrossRef::class,
         EventChecklistCrossRef::class,
         // Added in version 4 (several dates per checklist); version 5 adds
-        // a time and a reminder to each date.
+        // a time and a reminder to each date; version 7 keeps one per checklist.
         ChecklistDate::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(DateConverters::class)
@@ -57,7 +57,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "checklists_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     // Fresh installs skip the migrations, so the built-in
                     // "Other" category is also added when the database is
                     // first created.
@@ -276,6 +276,23 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE events ADD COLUMN custom_reminder_at TEXT")
+            }
+        }
+
+        // Version 7: a checklist has at most one date. Keep each checklist's
+        // earliest date (with its time and reminder) and remove the rest.
+        // Dates are ISO text, so comparing them as text compares the days.
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    DELETE FROM checklist_dates WHERE EXISTS (
+                        SELECT 1 FROM checklist_dates AS earlier
+                        WHERE earlier.checklist_id = checklist_dates.checklist_id
+                        AND earlier.date < checklist_dates.date
+                    )
+                    """.trimIndent()
+                )
             }
         }
     }

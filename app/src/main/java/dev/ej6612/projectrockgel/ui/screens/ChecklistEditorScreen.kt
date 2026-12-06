@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material3.AlertDialog
@@ -59,7 +60,7 @@ import java.time.LocalTime
 
 /**
  * The dedicated screen for adding a new checklist or editing an existing one
- * (SRS 4.2.1, 4.2.3, 4.2.4): title, assigned dates, and linked events and
+ * (SRS 4.2.1, 4.2.3, 4.2.4): title, date, and linked events and
  * vendors. Items are added on the checklist's own page.
  *
  * Works like the other editors: nothing is saved until Save is tapped, and
@@ -86,9 +87,7 @@ fun ChecklistEditorScreen(
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
 
-    // The date whose time is being picked, as an ISO string (saveable, so the
-    // clock survives rotation); null when the time picker is closed.
-    var timePickerDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
 
     // The title error only appears after the user tries to save.
     var showTitleError by rememberSaveable { mutableStateOf(false) }
@@ -176,27 +175,22 @@ fun ChecklistEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // SRS 4.2.4.3: Assigned dates, each with an optional time
-                    // and a reminder switch.
-                    ChecklistEditorSectionHeader("Dates")
-                    if (form.dates.isEmpty()) {
-                        HintText("No dates assigned.")
+                    // SRS 4.2.4.3: the checklist's date (optional, at most
+                    // one), with an optional time and a reminder switch.
+                    ChecklistEditorSectionHeader("Date")
+                    val checklistDate = form.date
+                    if (checklistDate == null) {
+                        HintText("No date set.")
                     } else {
-                        Column {
-                            form.dates.forEach { checklistDate ->
-                                ChecklistDateRow(
-                                    checklistDate = checklistDate,
-                                    timeFormatter = timeFormatter,
-                                    onPickTime = { timePickerDate = checklistDate.date.toString() },
-                                    onReminderChange = { remind ->
-                                        viewModel.setDateReminder(checklistDate.date, remind)
-                                    },
-                                    onRemove = { viewModel.removeDate(checklistDate.date) }
-                                )
-                            }
-                        }
-                        // Warn if reminders can't show (or may be late).
-                        if (form.dates.any { it.remind }) {
+                        ChecklistDateRow(
+                            checklistDate = checklistDate,
+                            timeFormatter = timeFormatter,
+                            onPickTime = { showTimePicker = true },
+                            onReminderChange = viewModel::setReminder,
+                            onRemove = viewModel::clearDate
+                        )
+                        // Warn if the reminder can't show (or may be late).
+                        if (checklistDate.remind) {
                             ReminderAccessWarning()
                         }
                     }
@@ -204,8 +198,13 @@ fun ChecklistEditorScreen(
                         onClick = { showDatePicker = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Text("Add date", modifier = Modifier.padding(start = 8.dp))
+                        if (checklistDate == null) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Text("Add date", modifier = Modifier.padding(start = 8.dp))
+                        } else {
+                            Icon(Icons.Filled.Edit, contentDescription = null)
+                            Text("Change date", modifier = Modifier.padding(start = 8.dp))
+                        }
                     }
 
                     // SRS 4.2.4.4: Linked events.
@@ -263,21 +262,21 @@ fun ChecklistEditorScreen(
 
     if (showDatePicker) {
         EventDatePickerDialog(
-            // Start the calendar on the last assigned date, or today.
-            initialDate = form.dates.lastOrNull()?.date ?: LocalDate.now(),
-            onDateSelected = viewModel::addDate,
+            // Start the calendar on the current date, or today.
+            initialDate = form.date?.date ?: LocalDate.now(),
+            onDateSelected = viewModel::setDate,
             onDismiss = { showDatePicker = false }
         )
     }
 
-    // The time picker for one date. "No time" clears its time.
-    val pickingFor = form.dates.firstOrNull { it.date.toString() == timePickerDate }
-    if (pickingFor != null) {
+    // The time picker for the date. "No time" clears its time.
+    val pickingFor = form.date
+    if (showTimePicker && pickingFor != null) {
         EventTimePickerDialog(
             initialTime = pickingFor.time ?: DEFAULT_PICKER_TIME,
-            onTimeSelected = { time -> viewModel.setDateTime(pickingFor.date, time) },
-            onDismiss = { timePickerDate = null },
-            onClear = { viewModel.setDateTime(pickingFor.date, null) }
+            onTimeSelected = viewModel::setTime,
+            onDismiss = { showTimePicker = false },
+            onClear = { viewModel.setTime(null) }
         )
     }
 
@@ -358,12 +357,12 @@ private fun ChecklistEditorSectionHeader(text: String) {
 private val DEFAULT_PICKER_TIME: LocalTime = LocalTime.of(9, 0)
 
 /**
- * One assigned date in the checklist editor, e.g.
+ * The checklist's date in the editor, e.g.
  * "Sat, Apr 17 / 3:00 PM · Reminder on".
  *
  * Tapping the row picks its time (optional). The bell turns its reminder
  * on or off: the reminder goes off at the time, or at 00:00 that day if no
- * time is set. The cross removes the date.
+ * time is set. The cross removes the date, with its time and reminder.
  */
 @Composable
 private fun ChecklistDateRow(
