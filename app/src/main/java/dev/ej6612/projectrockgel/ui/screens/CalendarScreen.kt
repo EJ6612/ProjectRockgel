@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.CircularProgressIndicator
@@ -117,8 +118,8 @@ private const val MAX_ANIMATED_JUMP_DAYS = 7
  * shows its checklist reminders and all-day events at the top, then a
  * scrollable day view from 00:00 to 23:59 with the day's events.
  *
- * The top strip shows a countdown to the wedding in place of a title, and a
- * button that jumps to the wedding day.
+ * The top strip shows a countdown to the wedding in place of a title, and
+ * buttons that jump back to today and to the wedding day.
  *
  * @param onAddEvent opens the "add event" screen, starting on the given day.
  * @param onOpenEvent opens the page for the event with the given ID.
@@ -181,8 +182,9 @@ fun CalendarScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Top strip: the wedding countdown on the left; the wedding day
-            // and category buttons on the right (SRS 2.3.1.4, 2.4.5.1).
+            // Top strip: the wedding countdown on the left; the today,
+            // wedding day and category buttons on the right (SRS 2.3.1.4,
+            // 2.4.5.1).
             // TODO: SRS 2.3.1.4 also asks for a filter button here; what it
             //  filters still needs to be decided.
             Row(
@@ -200,6 +202,10 @@ fun CalendarScreen(
                         .weight(1f)
                         .semantics { heading() }
                 )
+                // Back to today, from wherever the user has swiped to.
+                IconButton(onClick = { goTo(today) }) {
+                    Icon(Icons.Filled.Today, contentDescription = "Go to today")
+                }
                 // Jumps to the wedding day, or asks for the date if it isn't
                 // set yet. A plain circle for now; a proper icon comes later.
                 IconButton(
