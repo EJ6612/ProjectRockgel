@@ -55,6 +55,11 @@ private val OpenSourceLibraries = listOf(
         url = "https://developer.android.com/jetpack/androidx/releases/datastore"
     ),
     OpenSourceLibrary(
+        name = "AndroidX Emoji2 (emoji picker)",
+        license = "Apache License 2.0",
+        url = "https://developer.android.com/jetpack/androidx/releases/emoji2"
+    ),
+    OpenSourceLibrary(
         name = "AndroidX Lifecycle",
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/lifecycle"

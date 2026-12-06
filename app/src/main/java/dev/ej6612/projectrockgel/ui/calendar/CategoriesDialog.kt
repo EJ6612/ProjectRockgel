@@ -49,7 +49,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import dev.ej6612.projectrockgel.model.Category
-import dev.ej6612.projectrockgel.ui.screens.lastGrapheme
+import dev.ej6612.projectrockgel.ui.components.EmojiPickerButton
+import dev.ej6612.projectrockgel.ui.components.EmojiPickerSheet
 
 /**
  * The floating categories window opened from the Calendar tab (SRS 2.4.5):
@@ -156,6 +157,12 @@ fun CategoryBadge(category: Category, modifier: Modifier = Modifier) {
     }
 }
 
+// One-tap emoji choices for wedding events, above the full emoji grid.
+private val CategoryEmojiSuggestions = listOf(
+    "💍", "📷", "🎈", "🍽️", "💃", "🚗", "🧹", "💐", "🎂", "🥂",
+    "🎵", "💄", "👗", "🤵", "💒", "⛪", "🏨", "✈️", "📝", "⭐"
+)
+
 /**
  * Pop-up for adding or editing one category: name, emoji, and colour
  * (SRS 2.4.1). Existing categories other than "Other" can also be deleted
@@ -174,6 +181,7 @@ private fun CategoryEditorDialog(
     var emoji by rememberSaveable { mutableStateOf(initial.emoji) }
     var color by rememberSaveable { mutableStateOf(initial.color) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var showEmojiPicker by rememberSaveable { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -192,15 +200,16 @@ private fun CategoryEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // SRS 2.4.1.3: Emoji.
-                // Keeps only the last emoji typed, like the vendor type field.
-                OutlinedTextField(
-                    value = emoji,
-                    onValueChange = { emoji = lastGrapheme(it) },
-                    label = { Text("Emoji") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // SRS 2.4.1.3: Emoji, chosen from the emoji picker so it
+                // can only ever be an emoji.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Emoji",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    EmojiPickerButton(emoji = emoji, onClick = { showEmojiPicker = true })
+                }
 
                 // SRS 2.4.1.2: Colour.
                 Text("Colour", style = MaterialTheme.typography.labelLarge)
@@ -234,7 +243,7 @@ private fun CategoryEditorDialog(
                     onSave(
                         initial.copy(
                             name = name.trim(),
-                            emoji = emoji.ifBlank { initial.emoji },
+                            emoji = emoji,
                             color = color
                         )
                     )
@@ -250,6 +259,14 @@ private fun CategoryEditorDialog(
             }
         }
     )
+
+    if (showEmojiPicker) {
+        EmojiPickerSheet(
+            onEmojiPicked = { emoji = it },
+            onDismiss = { showEmojiPicker = false },
+            suggestions = CategoryEmojiSuggestions
+        )
+    }
 
     if (confirmDelete) {
         AlertDialog(

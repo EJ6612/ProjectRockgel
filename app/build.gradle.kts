@@ -50,8 +50,10 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.navigation.compose)
-    // Stores the profile (names, wedding dates) and app settings (theme).
+    // Stores the profile (names, wedding date) and app settings (theme).
     implementation(libs.androidx.datastore.preferences)
+    // The emoji picker for category and vendor emojis.
+    implementation(libs.androidx.emoji2.emojipicker)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
