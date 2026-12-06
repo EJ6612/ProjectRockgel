@@ -33,7 +33,7 @@ import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
         // a time and a reminder to each date.
         ChecklistDate::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(DateConverters::class)
@@ -57,7 +57,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "checklists_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     // Fresh installs skip the migrations, so the built-in
                     // "Other" category is also added when the database is
                     // first created.
@@ -268,6 +268,14 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE checklist_dates ADD COLUMN remind INTEGER NOT NULL DEFAULT 0"
                 )
+            }
+        }
+
+        // Version 6 lets an event's reminder be a custom date and time.
+        // Existing events keep their reminders as they were.
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE events ADD COLUMN custom_reminder_at TEXT")
             }
         }
     }

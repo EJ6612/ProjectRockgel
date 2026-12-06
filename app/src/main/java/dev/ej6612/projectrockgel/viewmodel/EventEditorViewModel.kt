@@ -34,7 +34,9 @@ data class EventForm(
     val categoryId: String = Category.OTHER_ID,
     val start: LocalDateTime,
     val end: LocalDateTime,
+    // At most one of these two is set: a preset reminder, or a custom one.
     val reminderMinutesBefore: Int? = null,
+    val customReminderAt: LocalDateTime? = null,
     val location: String = "",
     val notes: String = "",
     val linkedVendorIds: Set<String> = emptySet(),
@@ -129,6 +131,7 @@ class EventEditorViewModel(
                         start = event.start,
                         end = event.end,
                         reminderMinutesBefore = event.reminderMinutesBefore,
+                        customReminderAt = event.customReminderAt,
                         location = event.location,
                         notes = event.notes,
                         linkedVendorIds = eventDao.findLinkedVendorIds(eventId).toSet(),
@@ -172,6 +175,19 @@ class EventEditorViewModel(
         form = form.copy(end = form.end.toLocalDate().atTime(time))
     }
 
+    /**
+     * Chooses a preset reminder, e.g. 15 minutes before, or null for none
+     * (SRS 2.2.4.5). Replaces any custom reminder.
+     */
+    fun setPresetReminder(minutesBefore: Int?) {
+        form = form.copy(reminderMinutesBefore = minutesBefore, customReminderAt = null)
+    }
+
+    /** Sets a custom reminder date and time, replacing any preset reminder. */
+    fun setCustomReminder(at: LocalDateTime) {
+        form = form.copy(reminderMinutesBefore = null, customReminderAt = at)
+    }
+
     fun toggleVendorLink(vendorId: String) {
         val ids = form.linkedVendorIds
         form = form.copy(linkedVendorIds = if (vendorId in ids) ids - vendorId else ids + vendorId)
@@ -201,6 +217,7 @@ class EventEditorViewModel(
             start = current.start,
             end = current.end,
             reminderMinutesBefore = current.reminderMinutesBefore,
+            customReminderAt = current.customReminderAt,
             location = current.location.trim(),
             notes = current.notes.trim()
         )

@@ -89,8 +89,11 @@ object ReminderNotifications {
      */
     fun showForEvent(context: Context, event: Event) {
         val time = formatTime(context, event.start.toLocalTime())
+        val customAt = event.customReminderAt
         val timing = when {
-            event.reminderMinutesBefore == 0 -> "Starting now"
+            event.reminderMinutesBefore == 0 || customAt == event.start -> "Starting now"
+            // A custom reminder can be set for after the event has started.
+            customAt != null && customAt.isAfter(event.start) -> "Started at $time"
             event.start.toLocalDate() == LocalDate.now() -> "Starts at $time"
             // e.g. a reminder a day ahead: "Sat, Apr 17 at 3:00 PM".
             else -> "${formatDayButtonLabel(event.start.toLocalDate())} at $time"

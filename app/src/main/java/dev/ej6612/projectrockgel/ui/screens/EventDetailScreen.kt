@@ -36,8 +36,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.data.local.relation.EventWithLinks
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.ui.calendar.CategoryBadge
+import dev.ej6612.projectrockgel.ui.calendar.eventReminderLabel
 import dev.ej6612.projectrockgel.ui.calendar.formatEditorDate
-import dev.ej6612.projectrockgel.ui.calendar.reminderLabel
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import dev.ej6612.projectrockgel.viewmodel.EventDetailState
@@ -174,7 +174,14 @@ private fun EventDetailContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-        EventDetailRow(label = "Reminder", value = reminderLabel(event.reminderMinutesBefore))
+        EventDetailRow(
+            label = "Reminder",
+            value = eventReminderLabel(
+                event.reminderMinutesBefore,
+                event.customReminderAt,
+                timeFormatter
+            )
+        )
 
         // Location, with a Navigate button when one is set (same as vendors).
         Row(verticalAlignment = Alignment.CenterVertically) {

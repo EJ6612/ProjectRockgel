@@ -142,12 +142,15 @@ object ReminderScheduler {
     }
 
     /**
-     * When [event]'s reminder is due, or null if it has no reminder.
+     * When [event]'s reminder is due: its custom date and time if it has one,
+     * otherwise the chosen number of minutes before it starts. null if it has
+     * no reminder.
      *
      * Times have no time zone (see Event), so they are read in the phone's
      * current time zone.
      */
     fun reminderTime(event: Event): Instant? {
+        event.customReminderAt?.let { return it.toInstantHere() }
         val minutesBefore = event.reminderMinutesBefore ?: return null
         return event.start.minusMinutes(minutesBefore.toLong()).toInstantHere()
     }
