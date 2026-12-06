@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -75,6 +76,7 @@ import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.CalendarUiState
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
 // Day view sizing. One hour is HOUR_HEIGHT tall; time labels sit in a
@@ -181,6 +183,66 @@ fun CalendarScreen(
     }
 }
 
+// The longest run of missing days filled in between two wedding days on the
+// day button row. Longer gaps get a small space instead, so a wedding split
+// across distant dates doesn't fill the row with days that aren't part of it.
+private const val MAX_GAP_DAYS_SHOWN = 3
+
+// Extra space marking a longer gap in the day button row.
+private val LONG_GAP_SPACE = 12.dp
+
+/** One thing in the day button row: a day button, or the space for a long gap. */
+private sealed interface DayRowItem {
+    // Unique within the row, so the row can keep track of each item.
+    val key: String
+
+    /**
+     * A day button.
+     *
+     * @property isWeddingDay false for a day filling a short gap between
+     *   wedding days, shown faded and not tappable.
+     */
+    data class Day(val date: LocalDate, val isWeddingDay: Boolean) : DayRowItem {
+        override val key: String get() = date.toString()
+    }
+
+    /** The space for a gap longer than [MAX_GAP_DAYS_SHOWN] days, ending at [before]. */
+    data class LongGap(val before: LocalDate) : DayRowItem {
+        override val key: String get() = "gap-$before"
+    }
+}
+
+/**
+ * The day button row's contents: every wedding day, with each gap between
+ * two of them either filled with faded days ([MAX_GAP_DAYS_SHOWN] days or
+ * fewer) or marked with a small space (longer).
+ *
+ * For example Dec 14 to 16, 19, 22 and 30 gives
+ * 14, 15, 16, (17), (18), 19, (20), (21), 22, [space], 30,
+ * where the days in brackets are faded gap days.
+ *
+ * @param weddingDates sorted earliest first, as the profile keeps them.
+ */
+private fun dayRowItems(weddingDates: List<LocalDate>): List<DayRowItem> {
+    val items = mutableListOf<DayRowItem>()
+    weddingDates.forEachIndexed { index, date ->
+        val previous = weddingDates.getOrNull(index - 1)
+        if (previous != null) {
+            // The days strictly between the previous wedding day and this one.
+            val missingDays = ChronoUnit.DAYS.between(previous, date).toInt() - 1
+            if (missingDays in 1..MAX_GAP_DAYS_SHOWN) {
+                for (offset in 1..missingDays) {
+                    items += DayRowItem.Day(previous.plusDays(offset.toLong()), isWeddingDay = false)
+                }
+            } else if (missingDays > MAX_GAP_DAYS_SHOWN) {
+                items += DayRowItem.LongGap(before = date)
+            }
+        }
+        items += DayRowItem.Day(date, isWeddingDay = true)
+    }
+    return items
+}
+
 /** Day buttons, all-day bars, and the day view for the selected day. */
 @Composable
 private fun CalendarDayContent(
@@ -194,16 +256,29 @@ private fun CalendarDayContent(
 
     Column {
         // SRS 2.3.1.3: one button per wedding day, above the day view.
+        // Short gaps between wedding days are filled with faded buttons that
+        // can't be tapped, so the row reads like a calendar. Longer gaps get
+        // a small space instead.
+        val dayRowItems = remember(uiState.weddingDates) {
+            dayRowItems(uiState.weddingDates)
+        }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(horizontal = 10.dp)
         ) {
-            items(uiState.weddingDates, key = { it.toString() }) { date ->
-                FilterChip(
-                    selected = date == selectedDate,
-                    onClick = { onSelectDate(date) },
-                    label = { Text(formatDayButtonLabel(date)) }
-                )
+            items(dayRowItems, key = { it.key }) { item ->
+                when (item) {
+                    is DayRowItem.Day -> FilterChip(
+                        selected = item.date == selectedDate,
+                        onClick = { onSelectDate(item.date) },
+                        label = { Text(formatDayButtonLabel(item.date)) },
+                        // A gap day: drawn faded by Material and can't be tapped.
+                        enabled = item.isWeddingDay
+                    )
+
+                    // Added to the row's usual 8dp spacing on each side.
+                    is DayRowItem.LongGap -> Spacer(Modifier.width(LONG_GAP_SPACE))
+                }
             }
         }
 

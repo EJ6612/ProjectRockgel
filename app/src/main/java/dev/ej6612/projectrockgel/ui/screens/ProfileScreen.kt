@@ -38,8 +38,6 @@ import dev.ej6612.projectrockgel.data.preferences.UserProfile
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 /**
  * Fixed details shown in the About section (SRS 6.3).
@@ -51,13 +49,6 @@ private object AboutInfo {
     const val PRIVACY_POLICY_URL =
         "https://github.com/EJ6612/ProjectRockgel/blob/main/PrivacyPolicy.md"
 }
-
-/**
- * Formats a wedding day in the user's language, e.g. "Saturday, April 17, 2027".
- * Shared with the edit profile screen.
- */
-internal fun formatWeddingDate(date: LocalDate): String =
-    date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
 
 /**
  * The Profile tab (SRS 6): the couple's info, app theme, and About section.
@@ -185,10 +176,10 @@ private fun WeddingInfoCard(
                     if (profile.weddingDates.isEmpty()) {
                         Text("No wedding date set")
                     } else {
-                        // One line per wedding day.
-                        profile.weddingDates.forEach { date ->
+                        // One line per run of back-to-back days, e.g. "Dec 14 – 16, 2026".
+                        groupConsecutiveDays(profile.weddingDates).forEach { days ->
                             Text(
-                                text = formatWeddingDate(date),
+                                text = formatWeddingDays(days),
                                 style = MaterialTheme.typography.bodyLarge
                             )
                         }
