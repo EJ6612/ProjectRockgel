@@ -1,6 +1,5 @@
 package dev.ej6612.projectrockgel.ui.screens
 
-import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,8 +36,6 @@ import dev.ej6612.projectrockgel.data.preferences.UserProfile
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /**
  * The couple's basic information as a form: both partners' names and the
@@ -66,6 +63,7 @@ fun ProfileFormFields(
 
     // Which date ranges are opened to show their days, by each range's first
     // day as an ISO string (e.g. "2026-12-14"). Strings so it survives rotation.
+    // A key whose range no longer exists is harmless: it is just never matched.
     var expandedRuns by rememberSaveable { mutableStateOf(listOf<String>()) }
 
     Column(modifier = modifier) {
@@ -118,7 +116,18 @@ fun ProfileFormFields(
                             expandedRuns + key
                         }
                     },
-                    onRemoveDays = onRemoveWeddingDays
+                    onRemoveDays = { removed ->
+                        // Removing one day from an open range can leave a range
+                        // that starts the day after (e.g. Dec 15 to 16 after
+                        // removing Dec 14). Keep that part open too, so the
+                        // list doesn't close while the user is removing days.
+                        val nextDay = removed.endInclusive.plusDays(1)
+                        val key = days.start.toString()
+                        if (key in expandedRuns && removed != days && nextDay <= days.endInclusive) {
+                            expandedRuns = expandedRuns + nextDay.toString()
+                        }
+                        onRemoveWeddingDays(removed)
+                    }
                 )
             }
         }
@@ -213,16 +222,6 @@ private fun WeddingDaysRow(
             day = day.plusDays(1)
         }
     }
-}
-
-/**
- * One day with its weekday, in the user's language, e.g. "Mon, Dec 14".
- * The year is left out: the range above already shows it.
- */
-private fun formatSingleDay(date: LocalDate): String {
-    // Android picks the right order and punctuation for the language.
-    val pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd")
-    return date.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
 }
 
 /** A single-line name field that shows "Required" when [showError] is true. */
