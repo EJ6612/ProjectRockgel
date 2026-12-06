@@ -204,7 +204,8 @@ fun ChecklistEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (checklistDate == null) {
-                            Icon(Icons.Filled.Add, contentDescription = "Add date")
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Text("Add date", modifier = Modifier.padding(start = 8.dp))
                         } else {
                             Icon(Icons.Filled.Edit, contentDescription = null)
                             Text("Change date", modifier = Modifier.padding(start = 8.dp))

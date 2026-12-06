@@ -54,7 +54,7 @@ import dev.ej6612.projectrockgel.ui.screens.lastGrapheme
 /**
  * The floating categories window opened from the Calendar tab (SRS 2.4.5):
  * a back button at the top left and a scrollable list of categories.
- * Tapping a category edits it; "+" creates a new one.
+ * Tapping a category edits it; "Add category" creates a new one.
  *
  * @param onSave adds or updates a category.
  * @param onDelete deletes a category by ID; its events move to "Other".
@@ -119,7 +119,8 @@ fun CategoriesDialog(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add category")
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Text("Add category", modifier = Modifier.padding(start = 8.dp))
                 }
             }
         }
