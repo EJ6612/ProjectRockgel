@@ -1,6 +1,7 @@
 package dev.ej6612.projectrockgel.ui.calendar
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -69,13 +70,17 @@ fun EventDatePickerDialog(
 /**
  * A clock pop-up for picking a time, starting on [initialTime].
  * Uses a 12- or 24-hour clock to match the phone's setting.
+ *
+ * @param onClear if given, adds a "No time" button that calls it, for times
+ *   that are optional (e.g. on a checklist date). The dialog then closes.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EventTimePickerDialog(
     initialTime: LocalTime,
     onTimeSelected: (LocalTime) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onClear: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val pickerState = rememberTimePickerState(
@@ -97,8 +102,20 @@ fun EventTimePickerDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            Row {
+                if (onClear != null) {
+                    TextButton(
+                        onClick = {
+                            onClear()
+                            onDismiss()
+                        }
+                    ) {
+                        Text("No time")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         },
         text = { TimePicker(state = pickerState) }

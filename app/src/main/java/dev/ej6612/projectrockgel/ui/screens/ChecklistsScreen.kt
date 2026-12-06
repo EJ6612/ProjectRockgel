@@ -29,9 +29,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.data.local.relation.ChecklistWithDetails
+import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
+import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
 import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
+import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
-import java.time.LocalDate
 
 /**
  * The Checklists tab: every checklist as a card (SRS 4.1, test f.d).
@@ -110,6 +112,7 @@ private fun ChecklistCard(
 ) {
     val total = details.items.size
     val done = details.completedCount
+    val timeFormatter = rememberCalendarTimeFormatter()
 
     Card(
         onClick = onOpen,
@@ -132,7 +135,7 @@ private fun ChecklistCard(
 
                 if (details.dates.isNotEmpty()) {
                     Text(
-                        text = formatDateList(details.sortedDates),
+                        text = formatDateList(details.sortedDates, timeFormatter),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -166,6 +169,15 @@ private fun ChecklistCard(
     }
 }
 
-/** Dates as a short list, e.g. "Sat, Apr 17 · Sun, Apr 18". Shared with the checklist page. */
-internal fun formatDateList(dates: List<LocalDate>): String =
-    dates.joinToString(" · ") { formatDayButtonLabel(it) }
+/**
+ * Dates as a short list, with their times when set, e.g.
+ * "Sat, Apr 17, 3:00 PM · Sun, Apr 18". Shared with the checklist page.
+ */
+internal fun formatDateList(
+    dates: List<ChecklistDate>,
+    timeFormatter: CalendarTimeFormatter
+): String =
+    dates.joinToString(" · ") { checklistDate ->
+        val day = formatDayButtonLabel(checklistDate.date)
+        checklistDate.time?.let { "$day, ${timeFormatter.formatTime(it)}" } ?: day
+    }

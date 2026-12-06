@@ -11,91 +11,156 @@ import android.provider.Settings
 import androidx.core.content.edit
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.model.Event
+import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
- * Keeps one Android alarm per upcoming event reminder (SRS 2.2.4.5).
+ * Identifies one reminder, and its alarm. Saved as text ([id]) so alarms can
+ * be found again later, e.g. "event/<event id>" or
+ * "checklist/<checklist id>/2027-04-17".
+ */
+sealed interface ReminderKey {
+    val id: String
+
+    /** An event's reminder (SRS 2.2.4.5). */
+    data class ForEvent(val eventId: String) : ReminderKey {
+        override val id: String get() = "$EVENT_PREFIX/$eventId"
+    }
+
+    /** The reminder for one of a checklist's dates. */
+    data class ForChecklistDate(val checklistId: String, val date: LocalDate) : ReminderKey {
+        override val id: String get() = "$CHECKLIST_PREFIX/$checklistId/$date"
+    }
+
+    companion object {
+        const val EVENT_PREFIX = "event"
+        const val CHECKLIST_PREFIX = "checklist"
+
+        /** Reads a key back from its [id]; null if it isn't a valid key. */
+        fun parse(id: String): ReminderKey? {
+            val parts = id.split("/")
+            return when {
+                parts.size == 2 && parts[0] == EVENT_PREFIX -> ForEvent(parts[1])
+                parts.size == 3 && parts[0] == CHECKLIST_PREFIX -> {
+                    val date = runCatching { LocalDate.parse(parts[2]) }.getOrNull()
+                    date?.let { ForChecklistDate(parts[1], it) }
+                }
+                else -> null
+            }
+        }
+    }
+}
+
+/**
+ * Keeps one Android alarm per upcoming reminder: event reminders
+ * (SRS 2.2.4.5) and checklist date reminders.
  *
  * Instead of scheduling and cancelling reminders one at a time from every
- * place that changes an event, [sync] looks at all events and makes the
- * alarms match: it sets an alarm for every reminder still in the future, and
- * cancels alarms for events that were deleted, had their reminder turned
- * off, or whose reminder time has passed.
+ * place that changes them, [sync] looks at all of them and makes the alarms
+ * match: it sets an alarm for every reminder still in the future, and
+ * cancels alarms whose event or checklist was deleted, whose reminder was
+ * turned off, or whose time has passed.
  *
- * sync runs whenever the events table changes (see RockgelApplication), and
- * after anything that clears or shifts alarms: a reboot, an app update, the
- * phone's time or time zone changing (see RescheduleReceiver).
+ * sync runs whenever events or checklist dates change (see
+ * RockgelApplication), and after anything that clears or shifts alarms: a
+ * reboot, an app update, the phone's time or time zone changing (see
+ * RescheduleReceiver).
  *
  * When an alarm goes off, ReminderReceiver shows the notification.
  */
 object ReminderScheduler {
 
-    // The IDs of events that currently have an alarm set, kept so their
-    // alarms can be cancelled later even if the event has been deleted.
-    // Stored in the app's private storage, which is never backed up.
+    // The keys (ReminderKey.id) of reminders that currently have an alarm
+    // set, kept so their alarms can be cancelled later even if what they
+    // belong to has been deleted. Stored in the app's private storage,
+    // which is never backed up.
     private const val PREFS_NAME = "reminder_alarms"
-    private const val KEY_SCHEDULED_IDS = "scheduled_event_ids"
+    private const val KEY_SCHEDULED = "scheduled_reminder_keys"
 
     // How late a reminder may arrive when exact alarms aren't allowed
     // (see scheduleAlarm). 10 minutes is the shortest Android accepts.
     private const val INEXACT_WINDOW_MILLIS = 10 * 60 * 1000L
 
-    // Only one sync at a time, so two can't overwrite each other's saved IDs.
+    // Only one sync at a time, so two can't overwrite each other's saved keys.
     private val syncLock = Mutex()
 
-    /** Reads every event from the database, then [sync]s their alarms. */
+    /** Reads every reminder from the database, then [sync]s their alarms. */
     suspend fun syncFromDatabase(context: Context) {
-        val events = AppDatabase.getInstance(context).eventDao().observeEvents().first()
-        sync(context, events)
+        val database = AppDatabase.getInstance(context)
+        sync(
+            context = context,
+            events = database.eventDao().observeEvents().first(),
+            checklistDates = database.checklistDao().observeReminderDates().first()
+        )
     }
 
     /**
-     * Makes the alarms match [events]: see the class description.
+     * Makes the alarms match the reminders: see the class description.
      *
      * @param events every event in the app, not just the changed ones.
+     * @param checklistDates every checklist date with its reminder on.
      */
-    suspend fun sync(context: Context, events: List<Event>) = syncLock.withLock {
+    suspend fun sync(
+        context: Context,
+        events: List<Event>,
+        checklistDates: List<ChecklistDate>
+    ) = syncLock.withLock {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val now = Instant.now()
 
-        // Events whose reminder is still to come, with the time it is due.
-        val upcoming = events.mapNotNull { event ->
-            reminderTime(event)?.takeIf { it.isAfter(now) }?.let { time -> event.id to time }
-        }.toMap()
+        // Every reminder with the time it is due...
+        val allReminders: List<Pair<String, Instant?>> =
+            events.map { ReminderKey.ForEvent(it.id).id to reminderTime(it) } +
+                    checklistDates.map {
+                        ReminderKey.ForChecklistDate(it.checklistId, it.date).id to reminderTime(it)
+                    }
+        // ...keeping those still to come.
+        val upcoming: Map<String, Instant> = allReminders
+            .mapNotNull { (key, time) -> time?.takeIf { it.isAfter(now) }?.let { key to it } }
+            .toMap()
 
         // Cancel alarms that are no longer wanted.
-        val previouslyScheduled = prefs.getStringSet(KEY_SCHEDULED_IDS, emptySet()).orEmpty()
-        (previouslyScheduled - upcoming.keys).forEach { eventId ->
-            cancelAlarm(appContext, eventId)
+        val previouslyScheduled = prefs.getStringSet(KEY_SCHEDULED, emptySet()).orEmpty()
+        (previouslyScheduled - upcoming.keys).forEach { key ->
+            cancelAlarm(appContext, key)
         }
 
         // Set (or move) the rest. Setting an alarm that already exists
-        // replaces it, so an event whose time changed is simply moved.
-        upcoming.forEach { (eventId, time) ->
-            scheduleAlarm(appContext, eventId, time)
+        // replaces it, so a reminder whose time changed is simply moved.
+        upcoming.forEach { (key, time) ->
+            scheduleAlarm(appContext, key, time)
         }
 
-        prefs.edit { putStringSet(KEY_SCHEDULED_IDS, upcoming.keys) }
+        prefs.edit { putStringSet(KEY_SCHEDULED, upcoming.keys) }
     }
 
     /**
      * When [event]'s reminder is due, or null if it has no reminder.
      *
-     * Event times have no time zone (see Event), so they are read in the
-     * phone's current time zone.
+     * Times have no time zone (see Event), so they are read in the phone's
+     * current time zone.
      */
     fun reminderTime(event: Event): Instant? {
         val minutesBefore = event.reminderMinutesBefore ?: return null
-        return event.start
-            .minusMinutes(minutesBefore.toLong())
-            .atZone(ZoneId.systemDefault())
-            .toInstant()
+        return event.start.minusMinutes(minutesBefore.toLong()).toInstantHere()
     }
+
+    /**
+     * When a checklist date's reminder is due: its time that day, or 00:00
+     * if no time is set. null if its reminder is off.
+     */
+    fun reminderTime(checklistDate: ChecklistDate): Instant? =
+        if (checklistDate.remind) checklistDate.reminderDateTime.toInstantHere() else null
+
+    private fun LocalDateTime.toInstantHere(): Instant =
+        atZone(ZoneId.systemDefault()).toInstant()
 
     /**
      * True if alarms can go off at the exact minute. Android 12 and later
@@ -124,9 +189,9 @@ object ReminderScheduler {
         }
     }
 
-    private fun scheduleAlarm(context: Context, eventId: String, time: Instant) {
+    private fun scheduleAlarm(context: Context, key: String, time: Instant) {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
-        val pendingIntent = alarmPendingIntent(context, eventId, time.toEpochMilli())
+        val pendingIntent = alarmPendingIntent(context, key, time.toEpochMilli())
         val triggerAtMillis = time.toEpochMilli()
 
         if (canUseExactAlarms(context)) {
@@ -153,27 +218,27 @@ object ReminderScheduler {
         )
     }
 
-    private fun cancelAlarm(context: Context, eventId: String) {
+    private fun cancelAlarm(context: Context, key: String) {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
-        alarmManager.cancel(alarmPendingIntent(context, eventId, triggerAtMillis = 0L))
+        alarmManager.cancel(alarmPendingIntent(context, key, triggerAtMillis = 0L))
     }
 
     /**
      * The message the alarm sends to ReminderReceiver.
      *
      * Android tells alarms apart by their Intent's data (not its extras), so
-     * each event gets its own address, e.g. "projectrockgel://reminder/<id>".
-     * Building it again with the same ID finds the same alarm, which is how
-     * [cancelAlarm] works.
+     * each reminder gets its own address, e.g.
+     * "projectrockgel://reminder/event/<id>". Building it again with the same
+     * key finds the same alarm, which is how [cancelAlarm] works.
      */
     private fun alarmPendingIntent(
         context: Context,
-        eventId: String,
+        key: String,
         triggerAtMillis: Long
     ): PendingIntent {
         val intent = Intent(context, ReminderReceiver::class.java)
-            .setData(Uri.parse("projectrockgel://reminder/${Uri.encode(eventId)}"))
-            .putExtra(ReminderReceiver.EXTRA_EVENT_ID, eventId)
+            .setData(Uri.parse("projectrockgel://reminder/$key"))
+            .putExtra(ReminderReceiver.EXTRA_REMINDER_KEY, key)
             .putExtra(ReminderReceiver.EXTRA_TRIGGER_AT_MILLIS, triggerAtMillis)
 
         return PendingIntent.getBroadcast(

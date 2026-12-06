@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.time.Instant
 import kotlin.math.abs
 
 /*
@@ -33,36 +34,67 @@ private fun BroadcastReceiver.doInBackground(work: suspend () -> Unit) {
 
 /**
  * Receives a reminder alarm set by ReminderScheduler and shows the
- * notification.
+ * notification, for an event or a checklist date.
  */
 class ReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val eventId = intent.getStringExtra(EXTRA_EVENT_ID) ?: return
+        val key = intent.getStringExtra(EXTRA_REMINDER_KEY)?.let { ReminderKey.parse(it) } ?: return
         val scheduledFor = intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, 0L)
 
         doInBackground {
-            // Read the event now, so the notification shows its latest title
-            // and location. If it was deleted, there's nothing to remind about.
-            val event = AppDatabase.getInstance(context).eventDao().findEvent(eventId)
-                ?: return@doInBackground
-
-            // Skip an out-of-date alarm, e.g. one set before the event or its
-            // reminder was moved. ReminderScheduler has already set the new one.
-            val currentTime = ReminderScheduler.reminderTime(event)?.toEpochMilli()
-                ?: return@doInBackground
-            if (abs(currentTime - scheduledFor) > STALE_TOLERANCE_MILLIS) return@doInBackground
-
-            ReminderNotifications.show(context, event)
+            when (key) {
+                is ReminderKey.ForEvent -> showEventReminder(context, key, scheduledFor)
+                is ReminderKey.ForChecklistDate -> showChecklistReminder(context, key, scheduledFor)
+            }
         }
     }
 
+    private suspend fun showEventReminder(
+        context: Context,
+        key: ReminderKey.ForEvent,
+        scheduledFor: Long
+    ) {
+        // Read the event now, so the notification shows its latest title
+        // and location. If it was deleted, there's nothing to remind about.
+        val event = AppDatabase.getInstance(context).eventDao().findEvent(key.eventId) ?: return
+        if (!isCurrent(ReminderScheduler.reminderTime(event), scheduledFor)) return
+
+        ReminderNotifications.showForEvent(context, event)
+    }
+
+    private suspend fun showChecklistReminder(
+        context: Context,
+        key: ReminderKey.ForChecklistDate,
+        scheduledFor: Long
+    ) {
+        val details = AppDatabase.getInstance(context).checklistDao()
+            .findChecklistWithDetails(key.checklistId) ?: return
+        val checklistDate = details.dates.firstOrNull { it.date == key.date } ?: return
+        if (!isCurrent(ReminderScheduler.reminderTime(checklistDate), scheduledFor)) return
+
+        // Nothing to remind about once every item is ticked off.
+        if (details.items.isNotEmpty() && details.completedCount == details.items.size) return
+
+        ReminderNotifications.showForChecklist(context, details, checklistDate)
+    }
+
+    /**
+     * False for an out-of-date alarm, e.g. one set before the reminder was
+     * moved or turned off; ReminderScheduler has already set the new one.
+     *
+     * @param currentTime when the reminder is due now, or null if it is off.
+     */
+    private fun isCurrent(currentTime: Instant?, scheduledFor: Long): Boolean =
+        currentTime != null &&
+                abs(currentTime.toEpochMilli() - scheduledFor) <= STALE_TOLERANCE_MILLIS
+
     companion object {
-        const val EXTRA_EVENT_ID = "dev.ej6612.projectrockgel.extra.EVENT_ID"
+        const val EXTRA_REMINDER_KEY = "dev.ej6612.projectrockgel.extra.REMINDER_KEY"
         const val EXTRA_TRIGGER_AT_MILLIS = "dev.ej6612.projectrockgel.extra.TRIGGER_AT_MILLIS"
 
-        // How far an alarm's time may differ from the event's current
-        // reminder time and still count as the same reminder.
+        // How far an alarm's time may differ from the reminder's current
+        // time and still count as the same reminder.
         private const val STALE_TOLERANCE_MILLIS = 60 * 1000L
     }
 }

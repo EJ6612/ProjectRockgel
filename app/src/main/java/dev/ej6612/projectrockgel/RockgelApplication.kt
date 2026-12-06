@@ -7,6 +7,7 @@ import dev.ej6612.projectrockgel.notifications.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -23,12 +24,18 @@ class RockgelApplication : Application() {
 
         ReminderNotifications.createChannel(this)
 
-        // Keep the reminder alarms in step with the events (SRS 2.2.4.5).
-        // Room re-sends the full list after every change, from any screen,
-        // so adding, editing or deleting an event updates its alarm.
+        // Keep the reminder alarms in step with the events (SRS 2.2.4.5) and
+        // checklist dates. Room re-sends the full lists after every change,
+        // from any screen, so adding, editing or deleting one updates its alarm.
+        val database = AppDatabase.getInstance(this)
         appScope.launch {
-            AppDatabase.getInstance(this@RockgelApplication).eventDao().observeEvents()
-                .collect { events -> ReminderScheduler.sync(this@RockgelApplication, events) }
+            combine(
+                database.eventDao().observeEvents(),
+                database.checklistDao().observeReminderDates()
+            ) { events, checklistDates -> events to checklistDates }
+                .collect { (events, checklistDates) ->
+                    ReminderScheduler.sync(this@RockgelApplication, events, checklistDates)
+                }
         }
     }
 }

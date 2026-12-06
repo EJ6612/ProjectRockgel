@@ -178,7 +178,7 @@ private fun ChecklistDetailContent(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (details.dates.isNotEmpty()) {
                     Text(
-                        text = formatDateList(details.sortedDates),
+                        text = formatDateList(details.sortedDates, timeFormatter),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

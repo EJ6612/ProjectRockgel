@@ -15,7 +15,6 @@ import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
 import kotlinx.coroutines.flow.Flow
-import java.time.LocalDate
 
 @Dao
 interface ChecklistDao {
@@ -42,6 +41,11 @@ interface ChecklistDao {
     @Transaction
     @Query("SELECT * FROM checklists WHERE id = :id")
     suspend fun findChecklistWithDetails(id: String): ChecklistWithDetails?
+
+    // Every checklist date with its reminder switched on, for scheduling
+    // reminders (see ReminderScheduler). Emits again on any change.
+    @Query("SELECT * FROM checklist_dates WHERE remind = 1")
+    fun observeReminderDates(): Flow<List<ChecklistDate>>
 
     // ---- Checklists ----
 
@@ -93,14 +97,15 @@ interface ChecklistDao {
     @Transaction
     suspend fun saveChecklistWithDetails(
         checklist: Checklist,
-        dates: Set<LocalDate>,
+        dates: List<ChecklistDate>,
         vendorIds: Set<String>,
         eventIds: Set<String>
     ) {
         saveChecklist(checklist)
 
         deleteAllDates(checklist.id)
-        insertDates(dates.map { ChecklistDate(checklistId = checklist.id, date = it) })
+        // copy() makes sure every date belongs to this checklist.
+        insertDates(dates.map { it.copy(checklistId = checklist.id) })
 
         unlinkAllVendors(checklist.id)
         linkVendors(

@@ -1,10 +1,6 @@
 package dev.ej6612.projectrockgel.ui.screens
 
-import android.Manifest
-import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,22 +37,18 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.model.Category
-import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.notifications.ReminderScheduler
 import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
 import dev.ej6612.projectrockgel.ui.calendar.EventTimePickerDialog
@@ -487,73 +479,6 @@ private fun ReminderPicker(
                     }
                 )
             }
-        }
-    }
-}
-
-/**
- * A note under the reminder picker when the reminder can't work as expected,
- * with a button to fix it:
- * - notifications are off for the app, so the reminder won't show at all
- *   (SRS 1.3.1: the button asks for access, or opens the app's settings);
- * - exact alarms aren't allowed, so it may arrive up to 10 minutes late.
- * Shows nothing when both are fine.
- */
-@Composable
-private fun ReminderAccessWarning() {
-    val context = LocalContext.current
-
-    // Checked again each time the user returns to the app, e.g. from Settings.
-    var notificationsAllowed by remember { mutableStateOf(true) }
-    var exactAlarmsAllowed by remember { mutableStateOf(true) }
-    LifecycleResumeEffect(Unit) {
-        notificationsAllowed = ReminderNotifications.areAllowed(context)
-        exactAlarmsAllowed = ReminderScheduler.canUseExactAlarms(context)
-        onPauseOrDispose { }
-    }
-
-    // Android only shows its "Allow notifications?" pop-up a limited number
-    // of times, so after asking once here, the button opens Settings instead.
-    var askedForPermission by rememberSaveable { mutableStateOf(false) }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        askedForPermission = true
-        notificationsAllowed = ReminderNotifications.areAllowed(context)
-    }
-
-    when {
-        !notificationsAllowed -> WarningWithAction(
-            text = "Notifications are off for this app, so this reminder won't appear.",
-            actionLabel = "Turn on",
-            onAction = {
-                if (ReminderNotifications.needsPermission(context) && !askedForPermission &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                ) {
-                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    ReminderNotifications.openSettings(context)
-                }
-            }
-        )
-
-        !exactAlarmsAllowed -> WarningWithAction(
-            text = "This reminder may arrive up to 10 minutes late.",
-            actionLabel = "Allow exact timing",
-            onAction = { ReminderScheduler.openExactAlarmSettings(context) }
-        )
-    }
-}
-
-/** A [WarningText] with a button after it that fixes the problem. */
-@Composable
-private fun WarningWithAction(text: String, actionLabel: String, onAction: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.weight(1f)) {
-            WarningText(text)
-        }
-        TextButton(onClick = onAction) {
-            Text(actionLabel)
         }
     }
 }

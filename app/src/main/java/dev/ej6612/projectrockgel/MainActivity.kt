@@ -125,21 +125,21 @@ private val DARK_NAVIGATION_BAR_SCRIM = android.graphics.Color.argb(0x80, 0x1b, 
 
 class MainActivity : ComponentActivity() {
 
-    // The event to open, from a tapped reminder notification. Cleared once
-    // its page has been opened.
-    private var eventToOpen by mutableStateOf<String?>(null)
+    // The page to open, from a tapped reminder notification. Cleared once
+    // it has been opened.
+    private var pageToOpen by mutableStateOf<PageToOpen?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Only on a fresh start: after a rotation the event's page is already
-        // open. Opening the app from Recents re-sends the original Intent, so
-        // that is skipped too.
+        // Only on a fresh start: after a rotation the page is already open.
+        // Opening the app from Recents re-sends the original Intent, so that
+        // is skipped too.
         val launchedFromRecents =
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (savedInstanceState == null && !launchedFromRecents) {
-            eventToOpen = intent.getStringExtra(EXTRA_OPEN_EVENT_ID)
+            pageToOpen = PageToOpen.from(intent)
         }
 
         val preferencesRepository = UserPreferencesRepository.getInstance(applicationContext)
@@ -198,8 +198,8 @@ class MainActivity : ComponentActivity() {
                             OnboardingScreen(viewModel = onboardingViewModel)
                         }
                         true -> AppContent(
-                            eventToOpen = eventToOpen,
-                            onEventOpened = { eventToOpen = null }
+                            pageToOpen = pageToOpen,
+                            onPageOpened = { pageToOpen = null }
                         )
                     }
                 }
@@ -212,12 +212,29 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(EXTRA_OPEN_EVENT_ID)?.let { eventToOpen = it }
+        PageToOpen.from(intent)?.let { pageToOpen = it }
     }
 
     companion object {
-        /** Intent extra: the ID of an event whose page should open (see ReminderNotifications). */
+        // Intent extras naming a page to open (see ReminderNotifications):
+        // the ID of an event or a checklist.
         const val EXTRA_OPEN_EVENT_ID = "dev.ej6612.projectrockgel.extra.OPEN_EVENT_ID"
+        const val EXTRA_OPEN_CHECKLIST_ID = "dev.ej6612.projectrockgel.extra.OPEN_CHECKLIST_ID"
+    }
+}
+
+/** A page a tapped reminder notification asks to open. */
+sealed interface PageToOpen {
+    data class EventPage(val eventId: String) : PageToOpen
+    data class ChecklistPage(val checklistId: String) : PageToOpen
+
+    companion object {
+        /** The page [intent] asks for, or null if none. */
+        fun from(intent: Intent): PageToOpen? {
+            intent.getStringExtra(MainActivity.EXTRA_OPEN_EVENT_ID)?.let { return EventPage(it) }
+            intent.getStringExtra(MainActivity.EXTRA_OPEN_CHECKLIST_ID)?.let { return ChecklistPage(it) }
+            return null
+        }
     }
 }
 
@@ -228,12 +245,12 @@ class MainActivity : ComponentActivity() {
  * - 2.3.1.4 Filter button in the Schedule's top strip.
  * - 7 Backup and restore (.zip), including restoring during onboarding (5.3).
  *
- * @param eventToOpen an event whose page should open, from a tapped reminder
- *   notification; null for none.
- * @param onEventOpened called once that page has been opened.
+ * @param pageToOpen a page to open, from a tapped reminder notification;
+ *   null for none.
+ * @param onPageOpened called once that page has been opened.
  */
 @Composable
-fun AppContent(eventToOpen: String?, onEventOpened: () -> Unit) {
+fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
     // Navigation state.
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -287,20 +304,25 @@ fun AppContent(eventToOpen: String?, onEventOpened: () -> Unit) {
         }
     )
 
-    // Open the event from a tapped reminder: switch to the Schedule tab, then
-    // open the event's page on top of it, so Back returns to the schedule.
-    // Effects run after the screen is drawn, so the NavHost below is ready.
-    LaunchedEffect(eventToOpen) {
-        val eventId = eventToOpen ?: return@LaunchedEffect
-        navController.navigate(ROUTE_CALENDAR) {
+    // Open the page from a tapped reminder: switch to its tab (Schedule for
+    // an event, Checklists for a checklist), then open the page on top, so
+    // Back returns to that tab. Effects run after the screen is drawn, so
+    // the NavHost below is ready.
+    LaunchedEffect(pageToOpen) {
+        val (tabRoute, pageRoute) = when (val page = pageToOpen ?: return@LaunchedEffect) {
+            is PageToOpen.EventPage -> ROUTE_CALENDAR to eventDetailRoute(page.eventId)
+            is PageToOpen.ChecklistPage ->
+                ROUTE_CHECKLISTS to checklistDetailRoute(page.checklistId)
+        }
+        navController.navigate(tabRoute) {
             popUpTo(navController.graph.startDestinationId) {
                 saveState = true
             }
             launchSingleTop = true
             restoreState = true
         }
-        navController.navigate(eventDetailRoute(eventId))
-        onEventOpened()
+        navController.navigate(pageRoute)
+        onPageOpened()
     }
 
     Scaffold(

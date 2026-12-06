@@ -53,9 +53,9 @@ data class ChecklistWithDetails(
     val sortedItems: List<ChecklistItem>
         get() = items.sortedWith(compareBy<ChecklistItem> { it.position }.thenBy { it.id })
 
-    /** Assigned dates, earliest first. */
-    val sortedDates: List<java.time.LocalDate>
-        get() = dates.map { it.date }.sorted()
+    /** Assigned dates, with their times and reminders, earliest first. */
+    val sortedDates: List<ChecklistDate>
+        get() = dates.sortedBy { it.date }
 
     /** Linked events, earliest first. */
     val sortedEvents: List<Event>
