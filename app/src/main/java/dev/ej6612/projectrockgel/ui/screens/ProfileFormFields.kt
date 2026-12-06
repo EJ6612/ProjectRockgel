@@ -49,7 +49,7 @@ fun ProfileFormFields(
     onPartnerOneNameChange: (String) -> Unit,
     onPartnerTwoNameChange: (String) -> Unit,
     onAddWeddingDates: (List<LocalDate>) -> Unit,
-    onRemoveWeddingDate: (LocalDate) -> Unit,
+    onRemoveWeddingDays: (ClosedRange<LocalDate>) -> Unit,
     showErrors: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -92,13 +92,14 @@ fun ProfileFormFields(
                 }
             )
         } else {
-            // One row per day, each with its own remove button.
-            form.weddingDates.forEach { date ->
-                val formatted = formatWeddingDate(date)
+            // One row per run of back-to-back days (e.g. "Dec 14 – 16, 2026"),
+            // each with a remove button that removes the whole run.
+            groupConsecutiveDays(form.weddingDates).forEach { days ->
+                val formatted = formatWeddingDays(days)
                 ListItem(
                     headlineContent = { Text(formatted) },
                     trailingContent = {
-                        IconButton(onClick = { onRemoveWeddingDate(date) }) {
+                        IconButton(onClick = { onRemoveWeddingDays(days) }) {
                             Icon(Icons.Filled.Close, contentDescription = "Remove $formatted")
                         }
                     }

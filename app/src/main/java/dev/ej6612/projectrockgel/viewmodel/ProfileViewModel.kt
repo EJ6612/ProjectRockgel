@@ -118,8 +118,9 @@ class ProfileEditViewModel(
         form = form.copy(weddingDates = (form.weddingDates + dates).distinct().sorted())
     }
 
-    fun removeWeddingDate(date: LocalDate) {
-        form = form.copy(weddingDates = form.weddingDates - date)
+    /** Removes every wedding day in [days], e.g. a whole run like Dec 14–16. */
+    fun removeWeddingDays(days: ClosedRange<LocalDate>) {
+        form = form.copy(weddingDates = form.weddingDates.filterNot { it in days })
     }
 
     /**

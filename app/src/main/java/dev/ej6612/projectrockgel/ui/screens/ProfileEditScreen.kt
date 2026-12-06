@@ -117,7 +117,7 @@ fun ProfileEditScreen(
                     onPartnerOneNameChange = viewModel::updatePartnerOneName,
                     onPartnerTwoNameChange = viewModel::updatePartnerTwoName,
                     onAddWeddingDates = viewModel::addWeddingDates,
-                    onRemoveWeddingDate = viewModel::removeWeddingDate,
+                    onRemoveWeddingDays = viewModel::removeWeddingDays,
                     showErrors = showErrors
                 )
             }
