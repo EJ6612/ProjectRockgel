@@ -88,7 +88,7 @@ interface ChecklistDao {
     suspend fun findExistingEventIds(ids: Collection<String>): List<String>
 
     /**
-     * Saves a checklist's title, dates, and links in one transaction
+     * Saves a checklist's title, date, and links in one transaction
      * (used by the edit screen). Items are not touched; they are edited on
      * the checklist's own page.
      *
