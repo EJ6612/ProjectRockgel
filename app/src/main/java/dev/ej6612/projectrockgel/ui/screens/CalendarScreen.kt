@@ -74,6 +74,7 @@ import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
 import dev.ej6612.projectrockgel.ui.calendar.CategoriesDialog
 import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
 import dev.ej6612.projectrockgel.ui.calendar.MINUTES_PER_DAY
+import dev.ej6612.projectrockgel.ui.calendar.PlacedChecklistReminder
 import dev.ej6612.projectrockgel.ui.calendar.PlacedEvent
 import dev.ej6612.projectrockgel.ui.calendar.buildDaySchedule
 import dev.ej6612.projectrockgel.ui.calendar.formatEditorDate
@@ -371,16 +372,19 @@ private fun DayPager(
         modifier = Modifier.fillMaxSize()
     ) { page ->
         val day = dateForPage(page)
-        // Only recalculated when the events change, not on every swipe.
-        val schedule = remember(uiState.events, day) { buildDaySchedule(uiState.events, day) }
+        // Only recalculated when the events or reminders change, not on
+        // every swipe.
+        val schedule = remember(uiState.events, uiState.checklistReminders, day) {
+            buildDaySchedule(uiState.events, day, uiState.checklistRemindersOn(day))
+        }
 
         Column(Modifier.fillMaxSize()) {
-            // Checklists with a reminder due this day, earliest first. They
-            // stay at the top while the day view scrolls.
-            uiState.checklistRemindersOn(day).forEach { reminder ->
+            // Checklists with a reminder due this day but no time set. They
+            // stay at the top while the day view scrolls. (Those with a time
+            // are placed in the day view at that time.)
+            schedule.untimedChecklistReminders.forEach { reminder ->
                 ChecklistReminderBar(
                     reminder = reminder,
-                    timeFormatter = timeFormatter,
                     onClick = { onOpenChecklist(reminder.checklistId) }
                 )
             }
@@ -398,9 +402,11 @@ private fun DayPager(
             DayTimeline(
                 selectedDate = day,
                 placedEvents = schedule.placedEvents,
+                placedChecklistReminders = schedule.placedChecklistReminders,
                 categoryFor = uiState::categoryFor,
                 timeFormatter = timeFormatter,
                 onOpenEvent = onOpenEvent,
+                onOpenChecklist = onOpenChecklist,
                 onMoveEvent = onMoveEvent,
                 modifier = Modifier.padding(top = 4.dp)
             )
@@ -411,15 +417,17 @@ private fun DayPager(
 /**
  * The scrollable 24-hour "day view" (SRS 2.3.1, 2.3.1.1, test d.c): hour
  * labels down the left, events as tappable blocks positioned by their start
- * and end times (SRS 2.3.2.1).
+ * and end times (SRS 2.3.2.1), and checklist reminders at their time.
  */
 @Composable
 private fun DayTimeline(
     selectedDate: LocalDate,
     placedEvents: List<PlacedEvent>,
+    placedChecklistReminders: List<PlacedChecklistReminder>,
     categoryFor: (Event) -> Category,
     timeFormatter: CalendarTimeFormatter,
     onOpenEvent: (String) -> Unit,
+    onOpenChecklist: (String) -> Unit,
     onMoveEvent: (Event, Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -427,9 +435,11 @@ private fun DayTimeline(
     val pxPerMinute = with(density) { HOUR_HEIGHT.toPx() } / 60f
     val scrollState = rememberScrollState()
 
-    // When the day changes, scroll to its first event (or 08:00 if it has
-    // none), so the user doesn't land on an empty midnight.
-    ScrollToFirstEvent(selectedDate, placedEvents, pxPerMinute, scrollState)
+    // When the day changes, scroll to its first event or checklist reminder
+    // (or 08:00 if it has none), so the user doesn't land on an empty midnight.
+    val firstMinute = (placedEvents.map { it.startMinute } +
+            placedChecklistReminders.map { it.startMinute }).minOrNull()
+    ScrollToFirstItem(selectedDate, firstMinute, pxPerMinute, scrollState)
 
     Box(
         modifier = modifier
@@ -499,16 +509,39 @@ private fun DayTimeline(
                         )
                     }
                 }
+
+                // Checklist reminders with a time, as short blocks at that
+                // time. They share columns with events, so neither covers
+                // the other.
+                placedChecklistReminders.forEach { placed ->
+                    val columnWidth = maxWidth / placed.columnCount
+                    ChecklistReminderBlock(
+                        reminder = placed.reminder,
+                        timeFormatter = timeFormatter,
+                        onClick = { onOpenChecklist(placed.reminder.checklistId) },
+                        modifier = Modifier
+                            .offset(
+                                x = columnWidth * placed.column,
+                                y = HOUR_HEIGHT * (placed.startMinute / 60f)
+                            )
+                            .width(columnWidth)
+                            .height(HOUR_HEIGHT * (MIN_BLOCK_MINUTES / 60f))
+                            .padding(1.dp)
+                    )
+                }
             }
         }
     }
 }
 
-/** Scrolls the day view to the first event (or 08:00) whenever the day changes. */
+/**
+ * Scrolls the day view to [firstMinute] (or 08:00 if null) whenever the day
+ * changes.
+ */
 @Composable
-private fun ScrollToFirstEvent(
+private fun ScrollToFirstItem(
     selectedDate: LocalDate,
-    placedEvents: List<PlacedEvent>,
+    firstMinute: Int?,
     pxPerMinute: Float,
     scrollState: ScrollState
 ) {
@@ -517,9 +550,9 @@ private fun ScrollToFirstEvent(
         // Wait until the day view has been measured; before that it can't scroll.
         snapshotFlow { scrollState.maxValue }.first { it > 0 }
 
-        val firstMinute = placedEvents.minOfOrNull { it.startMinute } ?: (8 * 60)
-        // Leave half an hour of room above the first event.
-        val target = ((firstMinute - 30).coerceAtLeast(0) * pxPerMinute).roundToInt()
+        // Leave half an hour of room above the first item.
+        val minute = firstMinute ?: (8 * 60)
+        val target = ((minute - 30).coerceAtLeast(0) * pxPerMinute).roundToInt()
         scrollState.scrollTo(target)
     }
 }
@@ -680,52 +713,90 @@ private fun FullDayEventBar(
 }
 
 /**
- * A thin bar for a checklist with a reminder due this day, e.g.
- * "☐ Book the florist   3:00 PM". No time is shown for a reminder at the
- * start of the day (no time set). Tap to open the checklist's page.
+ * A thin bar for a checklist with a reminder due this day but no time set,
+ * e.g. "☐ Book the florist". Tap to open the checklist's page.
  */
 @Composable
 private fun ChecklistReminderBar(
     reminder: ChecklistReminder,
-    timeFormatter: CalendarTimeFormatter,
     onClick: () -> Unit
+) {
+    ChecklistReminderSurface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = TIME_LABEL_WIDTH, end = 8.dp, top = 4.dp)
+    ) {
+        ChecklistReminderLabel(title = reminder.title, time = null)
+    }
+}
+
+/**
+ * A checklist reminder in the day view, at its time, e.g.
+ * "☐ Book the florist   8:15 AM". Tap to open the checklist's page.
+ */
+@Composable
+private fun ChecklistReminderBlock(
+    reminder: ChecklistReminder,
+    timeFormatter: CalendarTimeFormatter,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    ChecklistReminderSurface(onClick = onClick, modifier = modifier) {
+        ChecklistReminderLabel(
+            title = reminder.title,
+            time = reminder.time?.let(timeFormatter::formatTime)
+        )
+    }
+}
+
+/** The tappable background shared by checklist reminder bars and blocks. */
+@Composable
+private fun ChecklistReminderSurface(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         shape = RoundedCornerShape(6.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = TIME_LABEL_WIDTH, end = 8.dp, top = 4.dp)
+        modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .clickable(onClickLabel = "Open checklist", onClick = onClick)
-            .semantics(mergeDescendants = true) { stateDescription = "Checklist reminder" }
+            .semantics(mergeDescendants = true) { stateDescription = "Checklist reminder" },
+        content = content
+    )
+}
+
+/** A checkbox icon, the checklist's title, and its reminder [time] if given. */
+@Composable
+private fun ChecklistReminderLabel(title: String, time: String?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        ) {
-            Icon(
-                Icons.Outlined.CheckBox,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(end = 6.dp)
-                    .size(18.dp)
-            )
+        Icon(
+            Icons.Outlined.CheckBox,
+            contentDescription = null,
+            modifier = Modifier
+                .padding(end = 6.dp)
+                .size(18.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (time != null) {
             Text(
-                text = reminder.title,
-                style = MaterialTheme.typography.labelLarge,
+                text = time,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.padding(start = 8.dp)
             )
-            reminder.time?.let { time ->
-                Text(
-                    text = timeFormatter.formatTime(time),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            }
         }
     }
 }

@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.LocalTime
 
 /**
  * Everything the Calendar tab shows.
@@ -40,11 +39,8 @@ data class CalendarUiState(
     private val categoriesById: Map<String, Category> = categories.associateBy { it.id }
 
     // Grouped by day once, so each day's page finds its own quickly.
-    // Within a day: those without a time (00:00) first, then by time.
     private val remindersByDate: Map<LocalDate, List<ChecklistReminder>> =
-        checklistReminders
-            .sortedWith(compareBy({ it.time ?: LocalTime.MIDNIGHT }, { it.title.lowercase() }))
-            .groupBy { it.date }
+        checklistReminders.groupBy { it.date }
 
     /**
      * The category to draw an event with. Falls back to "Other" if the
@@ -55,7 +51,7 @@ data class CalendarUiState(
             ?: categoriesById[Category.OTHER_ID]
             ?: Category.OTHER_DEFAULT
 
-    /** The checklist reminders due on [day], earliest first. */
+    /** The checklist reminders due on [day]. */
     fun checklistRemindersOn(day: LocalDate): List<ChecklistReminder> =
         remindersByDate[day].orEmpty()
 }

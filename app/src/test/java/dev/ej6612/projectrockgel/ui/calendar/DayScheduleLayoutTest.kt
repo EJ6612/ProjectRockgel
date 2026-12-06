@@ -1,15 +1,18 @@
 package dev.ej6612.projectrockgel.ui.calendar
 
+import dev.ej6612.projectrockgel.data.local.relation.ChecklistReminder
 import dev.ej6612.projectrockgel.model.Event
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 /**
  * Tests for [buildDaySchedule]: which events appear on a day, how multi-day
- * events are split, and how overlapping events are put into columns.
+ * events are split, how overlapping events are put into columns, and where
+ * checklist reminders go.
  */
 class DayScheduleLayoutTest {
 
@@ -148,5 +151,58 @@ class DayScheduleLayoutTest {
         val firstDay = buildDaySchedule(listOf(threeDays), day.minusDays(1))
         assertTrue(firstDay.fullDayEvents.isEmpty())
         assertEquals(1, firstDay.placedEvents.size)
+    }
+
+    /** Makes a checklist reminder on [day], at "HH:mm" or with no time. */
+    private fun reminder(id: String, time: String?) = ChecklistReminder(
+        checklistId = id,
+        title = id,
+        date = day,
+        time = time?.let(LocalTime::parse)
+    )
+
+    @Test
+    fun checklistReminderWithTimeIsPlacedAtThatTime() {
+        val schedule = buildDaySchedule(emptyList(), day, listOf(reminder("florist", "08:15")))
+
+        val placed = schedule.placedChecklistReminders.single()
+        assertEquals(8 * 60 + 15, placed.startMinute)
+        assertEquals(1, placed.columnCount)
+        assertTrue(schedule.untimedChecklistReminders.isEmpty())
+    }
+
+    @Test
+    fun checklistReminderWithoutTimeStaysAboveTheGrid() {
+        val untimed = reminder("cake", null)
+
+        val schedule = buildDaySchedule(emptyList(), day, listOf(untimed))
+
+        assertEquals(listOf(untimed), schedule.untimedChecklistReminders)
+        assertTrue(schedule.placedChecklistReminders.isEmpty())
+    }
+
+    @Test
+    fun checklistReminderSharesColumnsWithOverlappingEvent() {
+        val schedule = buildDaySchedule(
+            listOf(event("ceremony", "08:00", "09:00")),
+            day,
+            listOf(reminder("florist", "08:15"))
+        )
+
+        val placedReminder = schedule.placedChecklistReminders.single()
+        assertEquals(2, schedule.placed("ceremony").columnCount)
+        assertEquals(0, schedule.placed("ceremony").column)
+        assertEquals(2, placedReminder.columnCount)
+        assertEquals(1, placedReminder.column)
+    }
+
+    @Test
+    fun checklistRemindersOnOtherDaysAreNotShown() {
+        val otherDay = reminder("florist", "08:15").copy(date = day.plusDays(1))
+
+        val schedule = buildDaySchedule(emptyList(), day, listOf(otherDay))
+
+        assertTrue(schedule.placedChecklistReminders.isEmpty())
+        assertTrue(schedule.untimedChecklistReminders.isEmpty())
     }
 }
