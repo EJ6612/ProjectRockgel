@@ -75,6 +75,7 @@ import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.CalendarUiState
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
 // Day view sizing. One hour is HOUR_HEIGHT tall; time labels sit in a
@@ -181,6 +182,46 @@ fun CalendarScreen(
     }
 }
 
+// The longest run of missing days filled in between two wedding days on the
+// day button row. Longer gaps are left out, so a wedding split across
+// distant dates doesn't fill the row with days that aren't part of it.
+private const val MAX_GAP_DAYS_SHOWN = 3
+
+/**
+ * One button in the day button row.
+ *
+ * @property isWeddingDay false for a day filling a gap between wedding days,
+ *   shown faded and not tappable.
+ */
+private data class DayButton(val date: LocalDate, val isWeddingDay: Boolean)
+
+/**
+ * The day button row's contents: every wedding day, plus the days in any gap
+ * of [MAX_GAP_DAYS_SHOWN] days or fewer between two of them.
+ *
+ * For example Dec 14 to 16, 19 and 22 gives Dec 14, 15, 16, (17), (18), 19,
+ * (20), (21), 22, where the days in brackets are gap days.
+ *
+ * @param weddingDates sorted earliest first, as the profile keeps them.
+ */
+private fun dayButtonsWithGaps(weddingDates: List<LocalDate>): List<DayButton> {
+    val buttons = mutableListOf<DayButton>()
+    weddingDates.forEachIndexed { index, date ->
+        val previous = weddingDates.getOrNull(index - 1)
+        if (previous != null) {
+            // The days strictly between the previous wedding day and this one.
+            val missingDays = ChronoUnit.DAYS.between(previous, date).toInt() - 1
+            if (missingDays in 1..MAX_GAP_DAYS_SHOWN) {
+                for (offset in 1..missingDays) {
+                    buttons += DayButton(previous.plusDays(offset.toLong()), isWeddingDay = false)
+                }
+            }
+        }
+        buttons += DayButton(date, isWeddingDay = true)
+    }
+    return buttons
+}
+
 /** Day buttons, all-day bars, and the day view for the selected day. */
 @Composable
 private fun CalendarDayContent(
@@ -194,15 +235,22 @@ private fun CalendarDayContent(
 
     Column {
         // SRS 2.3.1.3: one button per wedding day, above the day view.
+        // Short gaps between wedding days are filled with faded buttons that
+        // can't be tapped, so the row reads like a calendar.
+        val dayButtons = remember(uiState.weddingDates) {
+            dayButtonsWithGaps(uiState.weddingDates)
+        }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(horizontal = 10.dp)
         ) {
-            items(uiState.weddingDates, key = { it.toString() }) { date ->
+            items(dayButtons, key = { it.date.toString() }) { button ->
                 FilterChip(
-                    selected = date == selectedDate,
-                    onClick = { onSelectDate(date) },
-                    label = { Text(formatDayButtonLabel(date)) }
+                    selected = button.date == selectedDate,
+                    onClick = { onSelectDate(button.date) },
+                    label = { Text(formatDayButtonLabel(button.date)) },
+                    // A gap day: drawn faded by Material and can't be tapped.
+                    enabled = button.isWeddingDay
                 )
             }
         }
