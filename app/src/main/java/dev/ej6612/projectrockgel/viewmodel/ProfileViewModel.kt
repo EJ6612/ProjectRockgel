@@ -110,6 +110,7 @@ class ProfileEditViewModel(
         form = form.copy(partnerTwoName = name)
     }
 
+    /** Sets the wedding day (SRS 5.2.3, 6.1.3). */
     fun setWeddingDate(date: LocalDate) {
         form = form.copy(weddingDate = date)
     }

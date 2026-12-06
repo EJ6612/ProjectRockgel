@@ -109,9 +109,11 @@ fun buildDaySchedule(
     val (timedReminders, untimedReminders) = checklistReminders
         .filter { it.date == day }
         .partition { it.time != null }
-    val reminderSegments = timedReminders.map { reminder ->
-        val minute = reminder.time!!.toSecondOfDay() / 60
-        Segment(TimelineItem.OfChecklistReminder(reminder), minute, minute)
+    val reminderSegments = timedReminders.mapNotNull { reminder ->
+        reminder.time?.let { time ->
+            val minute = time.toSecondOfDay() / 60
+            Segment(TimelineItem.OfChecklistReminder(reminder), minute, minute)
+        }
     }
 
     val placedEvents = mutableListOf<PlacedEvent>()

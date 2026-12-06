@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
@@ -113,6 +113,7 @@ fun EmojiPickerSheet(
             }
 
             // Jetpack's picker is an Android View, hosted here in Compose.
+            // Up to 400dp tall, less if the screen is short (e.g. landscape).
             AndroidView(
                 factory = { context ->
                     EmojiPickerView(context).apply {
@@ -121,7 +122,7 @@ fun EmojiPickerSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(400.dp)
+                    .heightIn(max = 400.dp)
             )
         }
     }

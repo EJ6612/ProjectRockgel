@@ -90,8 +90,7 @@ private const val ROUTE_EVENT_NEW = "calendar/event/new?$ARG_EVENT_DATE={$ARG_EV
 private const val ROUTE_EVENT_DETAIL = "calendar/event/detail/{$ARG_EVENT_ID}"
 private const val ROUTE_EVENT_EDIT = "calendar/event/edit/{$ARG_EVENT_ID}"
 
-private fun newEventRoute(date: LocalDate?) =
-    if (date == null) "calendar/event/new" else "calendar/event/new?$ARG_EVENT_DATE=$date"
+private fun newEventRoute(date: LocalDate) = "calendar/event/new?$ARG_EVENT_DATE=$date"
 
 private fun eventDetailRoute(eventId: String) = "calendar/event/detail/$eventId"
 private fun editEventRoute(eventId: String) = "calendar/event/edit/$eventId"
@@ -242,7 +241,6 @@ sealed interface PageToOpen {
  * The whole app: the bottom navigation strip and every screen.
  *
  * SRS requirements not built yet (TODO):
- * - 2.3.1.4 Filter button in the Schedule's top strip.
  * - 7 Backup and restore (.zip), including restoring during onboarding (5.3).
  *
  * @param pageToOpen a page to open, from a tapped reminder notification;

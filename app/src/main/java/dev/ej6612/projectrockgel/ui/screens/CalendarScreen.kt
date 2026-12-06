@@ -136,7 +136,7 @@ private const val MAX_ANIMATED_JUMP_DAYS = 7
 @Composable
 fun CalendarScreen(
     viewModel: CalendarViewModel,
-    onAddEvent: (day: LocalDate?) -> Unit,
+    onAddEvent: (day: LocalDate) -> Unit,
     onOpenEvent: (eventId: String) -> Unit,
     onOpenChecklist: (checklistId: String) -> Unit,
     onSetWeddingDate: () -> Unit
