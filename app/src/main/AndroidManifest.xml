@@ -14,7 +14,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!--
-        SRS 2.2.4.5: event reminders.
+        Reminders for events (SRS 2.2.4.5) and checklists.
         - SCHEDULE_EXACT_ALARM lets a reminder go off at the exact minute.
           Android 13+ asks the user first (the event editor offers a button);
           without it, reminders may arrive up to 10 minutes late.

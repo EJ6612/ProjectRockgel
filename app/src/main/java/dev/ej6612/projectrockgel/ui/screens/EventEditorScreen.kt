@@ -232,16 +232,20 @@ fun EventEditorScreen(
                         onSelectCustom = { openPicker = EventPicker.ReminderDate }
                     )
 
-                    // A custom reminder can be set for any time, so point out
-                    // one that can't help. Saving is still allowed.
+                    // Point out a reminder that can't help: one whose time has
+                    // passed (e.g. "1 hour before" an event starting in 20
+                    // minutes), or a custom one after the start. Saving is
+                    // still allowed.
                     val customAt = form.customReminderAt
-                    if (customAt != null && customAt.isBefore(LocalDateTime.now())) {
+                    val reminderAt = customAt
+                        ?: form.reminderMinutesBefore?.let { form.start.minusMinutes(it.toLong()) }
+                    if (reminderAt != null && reminderAt.isBefore(LocalDateTime.now())) {
                         WarningText("This reminder time has already passed, so it won't go off.")
                     } else if (customAt != null && customAt.isAfter(form.start)) {
                         WarningText("This reminder is after the event starts.")
                     }
 
-                    if (form.reminderMinutesBefore != null || customAt != null) {
+                    if (reminderAt != null) {
                         ReminderAccessWarning()
                     }
 

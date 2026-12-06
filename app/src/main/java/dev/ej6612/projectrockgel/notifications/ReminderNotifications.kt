@@ -159,7 +159,7 @@ object ReminderNotifications {
         if (!areAllowed(context)) return
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_event)
+            .setSmallIcon(R.drawable.ic_notification_reminder)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(contentIntent)

@@ -56,6 +56,7 @@ import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorLoadState
 import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 /**
@@ -189,8 +190,12 @@ fun ChecklistEditorScreen(
                             onReminderChange = viewModel::setReminder,
                             onRemove = viewModel::clearDate
                         )
-                        // Warn if the reminder can't show (or may be late).
                         if (checklistDate.remind) {
+                            // A reminder in the past never goes off.
+                            if (checklistDate.reminderDateTime.isBefore(LocalDateTime.now())) {
+                                HintText("This reminder time has already passed, so it won't go off.")
+                            }
+                            // Warn if the reminder can't show (or may be late).
                             ReminderAccessWarning()
                         }
                     }
