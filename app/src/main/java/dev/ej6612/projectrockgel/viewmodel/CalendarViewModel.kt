@@ -12,12 +12,26 @@ import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+
+/**
+ * What the calendar's filter hides (SRS 2.3.1.4). Everything is shown by
+ * default.
+ *
+ * @property hiddenCategoryIds categories whose events are hidden.
+ * @property showChecklistReminders false to hide checklist reminders.
+ */
+data class CalendarFilter(
+    val hiddenCategoryIds: Set<String> = emptySet(),
+    val showChecklistReminders: Boolean = true
+)
 
 /**
  * Everything the Calendar tab shows.
@@ -28,19 +42,33 @@ import java.time.LocalDate
  * @property weddingDate the wedding day, or null if not set yet.
  * @property checklistReminders every checklist date with its reminder on,
  *   shown on its day.
+ * @property filter what the user has chosen to hide.
  */
 data class CalendarUiState(
     val isLoading: Boolean = true,
     val events: List<Event> = emptyList(),
     val categories: List<Category> = emptyList(),
     val weddingDate: LocalDate? = null,
-    val checklistReminders: List<ChecklistReminder> = emptyList()
+    val checklistReminders: List<ChecklistReminder> = emptyList(),
+    val filter: CalendarFilter = CalendarFilter()
 ) {
     private val categoriesById: Map<String, Category> = categories.associateBy { it.id }
 
-    // Grouped by day once, so each day's page finds its own quickly.
+    /** The events the filter lets through, judged by the category they're drawn with. */
+    val visibleEvents: List<Event> =
+        events.filter { categoryFor(it).id !in filter.hiddenCategoryIds }
+
+    /**
+     * True if the filter hides anything. A hidden category that has since
+     * been deleted doesn't count (its events have moved to "Other").
+     */
+    val isFiltering: Boolean =
+        !filter.showChecklistReminders || filter.hiddenCategoryIds.any { it in categoriesById }
+
+    // The reminders the filter lets through, grouped by day once, so each
+    // day's page finds its own quickly.
     private val remindersByDate: Map<LocalDate, List<ChecklistReminder>> =
-        checklistReminders.groupBy { it.date }
+        if (filter.showChecklistReminders) checklistReminders.groupBy { it.date } else emptyMap()
 
     /**
      * The category to draw an event with. Falls back to "Other" if the
@@ -51,7 +79,7 @@ data class CalendarUiState(
             ?: categoriesById[Category.OTHER_ID]
             ?: Category.OTHER_DEFAULT
 
-    /** The checklist reminders due on [day]. */
+    /** The checklist reminders due on [day], or none if the filter hides them. */
     fun checklistRemindersOn(day: LocalDate): List<ChecklistReminder> =
         remindersByDate[day].orEmpty()
 }
@@ -80,20 +108,26 @@ class CalendarViewModel(
     preferencesRepository: UserPreferencesRepository
 ) : ViewModel() {
 
-    // Rebuilt whenever events, categories, checklist reminders, or the
-    // wedding date change. Which day is shown is up to the screen.
+    // The filter's choices. Kept while the app is open, and reset to show
+    // everything the next time it starts, so nothing stays hidden by surprise.
+    private val filter = MutableStateFlow(CalendarFilter())
+
+    // Rebuilt whenever events, categories, checklist reminders, the wedding
+    // date, or the filter change. Which day is shown is up to the screen.
     val uiState: StateFlow<CalendarUiState> = combine(
         eventDao.observeEvents(),
         categoryDao.observeCategories(),
         checklistDao.observeChecklistReminders(),
-        preferencesRepository.profile
-    ) { events, categories, checklistReminders, profile ->
+        preferencesRepository.profile,
+        filter
+    ) { events, categories, checklistReminders, profile, filter ->
         CalendarUiState(
             isLoading = false,
             events = events,
             categories = categories,
             weddingDate = profile.weddingDate,
-            checklistReminders = checklistReminders
+            checklistReminders = checklistReminders,
+            filter = filter
         )
     }.stateIn(
         scope = viewModelScope,
@@ -117,6 +151,28 @@ class CalendarViewModel(
                 ?: Category.OTHER_DEFAULT
             EventDetailState.Loaded(details, category)
         }
+    }
+
+    /** Shows or hides the events in one category (SRS 2.3.1.4). */
+    fun setCategoryShown(categoryId: String, shown: Boolean) {
+        filter.update {
+            val hidden = if (shown) {
+                it.hiddenCategoryIds - categoryId
+            } else {
+                it.hiddenCategoryIds + categoryId
+            }
+            it.copy(hiddenCategoryIds = hidden)
+        }
+    }
+
+    /** Shows or hides checklist reminders. */
+    fun setChecklistRemindersShown(shown: Boolean) {
+        filter.update { it.copy(showChecklistReminders = shown) }
+    }
+
+    /** Clears the filter, showing everything again. */
+    fun showEverything() {
+        filter.value = CalendarFilter()
     }
 
     /**
@@ -161,7 +217,9 @@ class CalendarViewModelFactory(
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(CalendarViewModel::class.java)) {
-            return CalendarViewModel(eventDao, categoryDao, checklistDao, preferencesRepository) as T
+            return CalendarViewModel(
+                eventDao, categoryDao, checklistDao, preferencesRepository
+            ) as T
         }
 
         throw IllegalArgumentException("Unknown ViewModel class")

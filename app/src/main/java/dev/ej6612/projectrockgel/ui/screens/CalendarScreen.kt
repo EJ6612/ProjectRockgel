@@ -25,10 +25,16 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -183,10 +189,8 @@ fun CalendarScreen(
                 .padding(innerPadding)
         ) {
             // Top strip: the wedding countdown on the left; the today,
-            // wedding day and category buttons on the right (SRS 2.3.1.4,
-            // 2.4.5.1).
-            // TODO: SRS 2.3.1.4 also asks for a filter button here; what it
-            //  filters still needs to be decided.
+            // wedding day, filter and category buttons on the right
+            // (SRS 2.3.1.4, 2.4.5.1).
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp)
@@ -216,6 +220,14 @@ fun CalendarScreen(
                 ) {
                     Icon(Icons.Outlined.Circle, contentDescription = "Go to wedding day")
                 }
+                // SRS 2.3.1.4: choose which categories (and whether
+                // checklist reminders) to show.
+                FilterButton(
+                    uiState = uiState,
+                    onSetCategoryShown = viewModel::setCategoryShown,
+                    onSetChecklistRemindersShown = viewModel::setChecklistRemindersShown,
+                    onShowEverything = viewModel::showEverything
+                )
                 // SRS 2.4.5.2: opens the floating categories window.
                 IconButton(onClick = { showCategories = true }) {
                     Icon(Icons.Filled.Category, contentDescription = "Categories")
@@ -268,6 +280,89 @@ fun CalendarScreen(
             onDismiss = { showDatePicker = false }
         )
     }
+}
+
+/**
+ * The filter button (SRS 2.3.1.4) and its menu: a tick box for each
+ * category and one for checklist reminders, so the user can hide what they
+ * don't need to see. The menu stays open while ticking, so several can be
+ * changed at once. A dot on the button shows when something is hidden.
+ */
+@Composable
+private fun FilterButton(
+    uiState: CalendarUiState,
+    onSetCategoryShown: (categoryId: String, shown: Boolean) -> Unit,
+    onSetChecklistRemindersShown: (Boolean) -> Unit,
+    onShowEverything: () -> Unit
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val filter = uiState.filter
+
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.semantics {
+                if (uiState.isFiltering) stateDescription = "Some items hidden"
+            }
+        ) {
+            BadgedBox(badge = { if (uiState.isFiltering) Badge() }) {
+                Icon(Icons.Filled.FilterList, contentDescription = "Filter")
+            }
+        }
+
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            Text(
+                text = "Show",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            uiState.categories.forEach { category ->
+                val shown = category.id !in filter.hiddenCategoryIds
+                FilterMenuItem(
+                    label = "${category.emoji} ${category.name}",
+                    checked = shown,
+                    onCheckedChange = { onSetCategoryShown(category.id, it) }
+                )
+            }
+
+            HorizontalDivider()
+
+            FilterMenuItem(
+                label = "Checklist reminders",
+                checked = filter.showChecklistReminders,
+                onCheckedChange = onSetChecklistRemindersShown
+            )
+
+            if (uiState.isFiltering) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Show everything") },
+                    onClick = {
+                        onShowEverything()
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** One tick box line in the filter menu. Tapping anywhere on it toggles it. */
+@Composable
+private fun FilterMenuItem(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    DropdownMenuItem(
+        text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        // The whole line is the tap target, so the box itself only shows the state.
+        leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
+        onClick = { onCheckedChange(!checked) },
+        modifier = Modifier.semantics { stateDescription = if (checked) "Shown" else "Hidden" }
+    )
 }
 
 /**
@@ -378,10 +473,10 @@ private fun DayPager(
         modifier = Modifier.fillMaxSize()
     ) { page ->
         val day = dateForPage(page)
-        // Only recalculated when the events or reminders change, not on
-        // every swipe.
-        val schedule = remember(uiState.events, uiState.checklistReminders, day) {
-            buildDaySchedule(uiState.events, day, uiState.checklistRemindersOn(day))
+        // Only what the filter lets through. Recalculated when the data or
+        // the filter change, not on every swipe.
+        val schedule = remember(uiState, day) {
+            buildDaySchedule(uiState.visibleEvents, day, uiState.checklistRemindersOn(day))
         }
 
         Column(Modifier.fillMaxSize()) {
