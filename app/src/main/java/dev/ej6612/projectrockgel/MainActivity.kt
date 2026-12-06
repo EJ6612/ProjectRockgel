@@ -1,5 +1,6 @@
 package dev.ej6612.projectrockgel
 
+import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,6 +26,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.ui.screens.BackupScreen
 import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistEditorScreen
@@ -41,6 +43,8 @@ import dev.ej6612.projectrockgel.ui.screens.VendorEditorScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
 import dev.ej6612.projectrockgel.ui.theme.ProjectRockgelTheme
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
+import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
+import dev.ej6612.projectrockgel.viewmodel.BackupViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
@@ -81,6 +85,7 @@ private fun vendorEditRoute(vendorId: String) = "vendors/edit/$vendorId"
 private const val ROUTE_PROFILE_EDIT = "profile/edit"
 private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
 private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
+private const val ROUTE_PROFILE_BACKUP = "profile/backup"
 
 // Calendar sub-screens. "date" is optional: the day a new event starts on,
 // as an ISO date such as 2027-04-17.
@@ -194,7 +199,15 @@ class MainActivity : ComponentActivity() {
                                 key = "onboarding",
                                 factory = ProfileEditViewModelFactory(preferencesRepository)
                             )
-                            OnboardingScreen(viewModel = onboardingViewModel)
+                            val restoreViewModel: BackupViewModel = viewModel(
+                                key = "onboarding_restore",
+                                // The profile is saved when onboarding finishes.
+                                factory = BackupViewModelFactory(application, restoreProfile = false)
+                            )
+                            OnboardingScreen(
+                                viewModel = onboardingViewModel,
+                                restoreViewModel = restoreViewModel
+                            )
                         }
                         true -> AppContent(
                             pageToOpen = pageToOpen,
@@ -239,9 +252,6 @@ sealed interface PageToOpen {
 
 /**
  * The whole app: the bottom navigation strip and every screen.
- *
- * SRS requirements not built yet (TODO):
- * - 7 Backup and restore (.zip), including restoring during onboarding (5.3).
  *
  * @param pageToOpen a page to open, from a tapped reminder notification;
  *   null for none.
@@ -667,6 +677,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 ProfileScreen(
                     viewModel = profileViewModel,
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
+                    onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
                     onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
                     onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) }
                 )
@@ -682,6 +693,17 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 ProfileEditScreen(
                     viewModel = editViewModel,
                     onClose = { navController.popBackStack() }
+                )
+            }
+
+            // Backup & restore (SRS 7).
+            composable(ROUTE_PROFILE_BACKUP) {
+                val backupViewModel: BackupViewModel = viewModel(
+                    factory = BackupViewModelFactory(context.applicationContext as Application)
+                )
+                BackupScreen(
+                    viewModel = backupViewModel,
+                    onBack = { navController.popBackStack() }
                 )
             }
 

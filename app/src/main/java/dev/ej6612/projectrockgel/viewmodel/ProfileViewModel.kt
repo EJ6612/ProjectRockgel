@@ -110,6 +110,14 @@ class ProfileEditViewModel(
         form = form.copy(partnerTwoName = name)
     }
 
+    /**
+     * Fills the form with details restored from a backup during onboarding
+     * (SRS 5.3). Saved like typed details, by [save].
+     */
+    fun fillFrom(profile: UserProfile) {
+        form = profile
+    }
+
     /** Sets the wedding day (SRS 5.2.3, 6.1.3). */
     fun setWeddingDate(date: LocalDate) {
         form = form.copy(weddingDate = date)

@@ -3,6 +3,7 @@ package dev.ej6612.projectrockgel.data.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -18,7 +19,7 @@ import java.time.LocalDate
 
 /*
  * Small key-value settings that don't belong in Room: the couple's profile
- * and app preferences such as the theme.
+ * and app preferences such as the theme and backup settings.
  *
  * Stored with Jetpack DataStore in the app's private storage
  * (files/datastore/user_preferences.preferences_pb), so nothing leaves the
@@ -48,6 +49,27 @@ data class UserProfile(
                 weddingDate != null
 }
 
+/** How often automatic backups run (SRS 7.1). */
+enum class AutoBackupFrequency { Off, Daily, Weekly }
+
+/**
+ * Backup settings (SRS 7.1).
+ *
+ * @property encrypt whether new backups are encrypted with the recovery code.
+ *   On unless the user turns it off.
+ * @property autoBackupFolder the folder automatic backups go to, as a
+ *   Storage Access Framework tree URI; null if none was chosen.
+ * @property lastAutoBackupAt when the last automatic backup finished, ISO-8601 in UTC.
+ * @property lastAutoBackupFailed true if the most recent automatic backup failed.
+ */
+data class BackupPreferences(
+    val encrypt: Boolean = true,
+    val autoBackupFolder: String? = null,
+    val autoBackupFrequency: AutoBackupFrequency = AutoBackupFrequency.Off,
+    val lastAutoBackupAt: String? = null,
+    val lastAutoBackupFailed: Boolean = false
+)
+
 /**
  * Reads and writes the profile and app settings.
  *
@@ -74,6 +96,14 @@ class UserPreferencesRepository private constructor(
 
         // Saved as the ThemeMode name, e.g. "Dark".
         val THEME_MODE = stringPreferencesKey("theme_mode")
+
+        // Backups (SRS 7.1). See BackupPreferences.
+        val BACKUP_ENCRYPT = booleanPreferencesKey("backup_encrypt")
+        val AUTO_BACKUP_FOLDER = stringPreferencesKey("auto_backup_folder")
+        // Saved as the AutoBackupFrequency name, e.g. "Weekly".
+        val AUTO_BACKUP_FREQUENCY = stringPreferencesKey("auto_backup_frequency")
+        val LAST_AUTO_BACKUP_AT = stringPreferencesKey("last_auto_backup_at")
+        val LAST_AUTO_BACKUP_FAILED = booleanPreferencesKey("last_auto_backup_failed")
     }
 
     // If the file can't be read (e.g. it is corrupted), fall back to defaults
@@ -106,6 +136,21 @@ class UserPreferencesRepository private constructor(
         }
         .distinctUntilChanged()
 
+    /** Backup settings (SRS 7.1). */
+    val backupPreferences: Flow<BackupPreferences> = preferences
+        .map { prefs ->
+            val frequencyName = prefs[Keys.AUTO_BACKUP_FREQUENCY]
+            BackupPreferences(
+                encrypt = prefs[Keys.BACKUP_ENCRYPT] ?: true,
+                autoBackupFolder = prefs[Keys.AUTO_BACKUP_FOLDER],
+                autoBackupFrequency = AutoBackupFrequency.entries
+                    .firstOrNull { it.name == frequencyName } ?: AutoBackupFrequency.Off,
+                lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP_AT],
+                lastAutoBackupFailed = prefs[Keys.LAST_AUTO_BACKUP_FAILED] ?: false
+            )
+        }
+        .distinctUntilChanged()
+
     /** Saves the whole profile, replacing what was there before. */
     suspend fun updateProfile(profile: UserProfile) {
         dataStore.edit { prefs ->
@@ -125,6 +170,35 @@ class UserPreferencesRepository private constructor(
     suspend fun setThemeMode(mode: ThemeMode) {
         dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    /** Turns backup encryption on or off. */
+    suspend fun setBackupEncrypt(encrypt: Boolean) {
+        dataStore.edit { prefs -> prefs[Keys.BACKUP_ENCRYPT] = encrypt }
+    }
+
+    /** Sets the automatic backup folder (a tree URI), or clears it with null. */
+    suspend fun setAutoBackupFolder(folderUri: String?) {
+        dataStore.edit { prefs ->
+            if (folderUri != null) prefs[Keys.AUTO_BACKUP_FOLDER] = folderUri
+            else prefs.remove(Keys.AUTO_BACKUP_FOLDER)
+        }
+    }
+
+    suspend fun setAutoBackupFrequency(frequency: AutoBackupFrequency) {
+        dataStore.edit { prefs -> prefs[Keys.AUTO_BACKUP_FREQUENCY] = frequency.name }
+    }
+
+    /** Records how the latest automatic backup went. */
+    suspend fun recordAutoBackup(succeededAt: String?) {
+        dataStore.edit { prefs ->
+            if (succeededAt != null) {
+                prefs[Keys.LAST_AUTO_BACKUP_AT] = succeededAt
+                prefs[Keys.LAST_AUTO_BACKUP_FAILED] = false
+            } else {
+                prefs[Keys.LAST_AUTO_BACKUP_FAILED] = true
+            }
         }
     }
 

@@ -44,6 +44,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun vendorDao(): VendorDao
     abstract fun eventDao(): EventDao
     abstract fun categoryDao(): CategoryDao
+    abstract fun backupDao(): BackupDao
 
     companion object {
         @Volatile

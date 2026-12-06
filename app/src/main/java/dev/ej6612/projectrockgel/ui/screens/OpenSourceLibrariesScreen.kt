@@ -75,6 +75,11 @@ private val OpenSourceLibraries = listOf(
         url = "https://developer.android.com/jetpack/androidx/releases/room"
     ),
     OpenSourceLibrary(
+        name = "AndroidX WorkManager",
+        license = "Apache License 2.0",
+        url = "https://developer.android.com/jetpack/androidx/releases/work"
+    ),
+    OpenSourceLibrary(
         name = "Kotlin Standard Library",
         license = "Apache License 2.0",
         url = "https://github.com/JetBrains/kotlin"
