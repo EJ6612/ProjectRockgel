@@ -14,7 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Card
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -52,11 +52,9 @@ fun ChecklistsScreen(
 
     Scaffold(
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onAddChecklist,
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("Add checklist") }
-            )
+            FloatingActionButton(onClick = onAddChecklist) {
+                Icon(Icons.Filled.Add, contentDescription = "Add checklist")
+            }
         }
     ) { innerPadding ->
         Column(
@@ -79,7 +77,7 @@ fun ChecklistsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "No checklists yet.\nTap \"Add checklist\" to create your first one.",
+                        text = "No checklists yet.\nTap + to create your first one.",
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

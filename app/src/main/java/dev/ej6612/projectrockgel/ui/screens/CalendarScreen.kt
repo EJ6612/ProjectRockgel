@@ -35,7 +35,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -176,11 +176,9 @@ fun CalendarScreen(
         floatingActionButton = {
             // SRS 2.3.1.2 and 2.3.2.4: floating "create new event" button
             // (SRS 2.2.1: add a new event), starting on the day being shown.
-            ExtendedFloatingActionButton(
-                onClick = { onAddEvent(shownDate) },
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("Add event") }
-            )
+            FloatingActionButton(onClick = { onAddEvent(shownDate) }) {
+                Icon(Icons.Filled.Add, contentDescription = "Add event")
+            }
         }
     ) { innerPadding ->
         Column(
@@ -547,7 +545,7 @@ private fun DayTimeline(
             .fillMaxSize()
             .verticalScroll(scrollState)
             // Extra space at the bottom so late-evening events can be
-            // scrolled above the floating "Add event" button.
+            // scrolled above the floating "+" (add event) button.
             .padding(bottom = 88.dp)
     ) {
         Box(
