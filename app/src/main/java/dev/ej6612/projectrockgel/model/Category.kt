@@ -6,7 +6,7 @@ import androidx.room.PrimaryKey
 import java.util.UUID
 
 /**
- * A category for schedule events, e.g. "Ceremony 💒" in pink (SRS 2.4).
+ * A category for schedule events, e.g. "Ceremony 💍" in pink (SRS 2.4).
  * Event blocks are drawn in their category's colour with its emoji.
  *
  * @property color ARGB colour, as produced by Compose's Color.toArgb().
@@ -36,5 +36,23 @@ data class Category(
             color = 0xFF9E9E9E.toInt(), // Grey
             emoji = "📌"
         )
+
+        /**
+         * Ready-made categories the app starts with, besides "Other". Unlike
+         * "Other", the user can edit or delete them like their own. Fixed IDs
+         * so adding them twice is harmless.
+         */
+        val STARTERS: List<Category> = listOf(
+            starter("photoshoot", "Photoshoot", 0xFF7986CB, "📷"), // Indigo
+            starter("ceremony", "Ceremony", 0xFFF06292, "💍"), // Pink
+            starter("reception", "Reception", 0xFFFFD54F, "🎈"), // Amber
+            starter("meal", "Meal", 0xFFFFB74D, "🍽️"), // Orange
+            starter("dancing", "Dancing", 0xFFBA68C8, "💃"), // Purple
+            starter("travel", "Travel", 0xFF64B5F6, "🚗"), // Blue
+            starter("cleaning", "Cleaning", 0xFF4DB6AC, "🧹") // Teal
+        )
+
+        private fun starter(id: String, name: String, color: Long, emoji: String) =
+            Category(id = "starter_$id", name = name, color = color.toInt(), emoji = emoji)
     }
 }
