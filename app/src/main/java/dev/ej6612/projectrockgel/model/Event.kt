@@ -21,6 +21,9 @@ import java.util.UUID
  *   events to "Other" (see CategoryDao.deleteCategory) instead.
  * @property reminderMinutesBefore when to remind the user, in minutes before
  *   [start] (0 = at the start time), or null for no reminder (SRS 2.2.4.5).
+ * @property customReminderAt a custom reminder date and time the user picked
+ *   instead. It stays put if the event moves. When set,
+ *   [reminderMinutesBefore] is null; only one of the two is used.
  */
 @Entity(
     tableName = "events",
@@ -34,6 +37,8 @@ data class Event(
     @ColumnInfo(name = "end_time") val end: LocalDateTime,
     @ColumnInfo(name = "category_id") val categoryId: String = Category.OTHER_ID,
     @ColumnInfo(name = "reminder_minutes_before") val reminderMinutesBefore: Int? = null,
+    // Added in database version 6.
+    @ColumnInfo(name = "custom_reminder_at") val customReminderAt: LocalDateTime? = null,
     @ColumnInfo(name = "location") val location: String = "",
     @ColumnInfo(name = "notes") val notes: String = ""
 )

@@ -29,10 +29,11 @@ import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
         Event::class,
         EventVendorCrossRef::class,
         EventChecklistCrossRef::class,
-        // Added in version 4 (several dates per checklist).
+        // Added in version 4 (several dates per checklist); version 5 adds
+        // a time and a reminder to each date; version 7 keeps one per checklist.
         ChecklistDate::class
     ],
-    version = 4,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(DateConverters::class)
@@ -56,7 +57,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "checklists_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     // Fresh installs skip the migrations, so the built-in
                     // "Other" category is also added when the database is
                     // first created.
@@ -255,6 +256,43 @@ abstract class AppDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
                 db.execSQL("UPDATE checklists SET date = NULL")
+            }
+        }
+
+        // Version 5 gives each checklist date an optional time and a reminder
+        // switch. Existing dates get no time and no reminder.
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE checklist_dates ADD COLUMN time TEXT")
+                // "DEFAULT 0" must match ChecklistDate.remind's defaultValue.
+                db.execSQL(
+                    "ALTER TABLE checklist_dates ADD COLUMN remind INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
+        // Version 6 lets an event's reminder be a custom date and time.
+        // Existing events keep their reminders as they were.
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE events ADD COLUMN custom_reminder_at TEXT")
+            }
+        }
+
+        // Version 7: a checklist has at most one date. Keep each checklist's
+        // earliest date (with its time and reminder) and remove the rest.
+        // Dates are ISO text, so comparing them as text compares the days.
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    DELETE FROM checklist_dates WHERE EXISTS (
+                        SELECT 1 FROM checklist_dates AS earlier
+                        WHERE earlier.checklist_id = checklist_dates.checklist_id
+                        AND earlier.date < checklist_dates.date
+                    )
+                    """.trimIndent()
+                )
             }
         }
     }

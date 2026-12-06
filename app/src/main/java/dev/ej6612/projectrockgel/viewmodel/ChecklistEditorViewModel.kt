@@ -12,11 +12,13 @@ import dev.ej6612.projectrockgel.data.local.dao.VendorDao
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.Vendor
 import dev.ej6612.projectrockgel.model.checklists.Checklist
+import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * The editable values on the add/edit checklist screen (SRS 4.2.4).
@@ -24,8 +26,9 @@ import java.time.LocalDate
  */
 data class ChecklistForm(
     val title: String = "",
-    // Kept sorted, earliest first.
-    val dates: List<LocalDate> = emptyList(),
+    // The checklist's one date (optional), with its optional time and
+    // reminder switch. The checklistId inside is filled in when saving.
+    val date: ChecklistDate? = null,
     val linkedEventIds: Set<String> = emptySet(),
     val linkedVendorIds: Set<String> = emptySet()
 ) {
@@ -93,7 +96,7 @@ class ChecklistEditorViewModel(
 
                     val loadedForm = ChecklistForm(
                         title = details.checklist.title,
-                        dates = details.sortedDates,
+                        date = details.date,
                         linkedEventIds = details.events.map { it.id }.toSet(),
                         linkedVendorIds = details.vendors.map { it.id }.toSet()
                     )
@@ -110,13 +113,31 @@ class ChecklistEditorViewModel(
         form = form.copy(title = title)
     }
 
-    /** Assigns a date (SRS 4.2.4.3). Duplicates are ignored; the list stays sorted. */
-    fun addDate(date: LocalDate) {
-        form = form.copy(dates = (form.dates + date).distinct().sorted())
+    /**
+     * Sets the checklist's date (SRS 4.2.4.3). Changing an existing date
+     * keeps its time and reminder setting.
+     */
+    fun setDate(date: LocalDate) {
+        val current = form.date
+        form = form.copy(
+            date = current?.copy(date = date)
+                ?: ChecklistDate(checklistId = checklistId.orEmpty(), date = date)
+        )
     }
 
-    fun removeDate(date: LocalDate) {
-        form = form.copy(dates = form.dates - date)
+    /** Removes the date, with its time and reminder. */
+    fun clearDate() {
+        form = form.copy(date = null)
+    }
+
+    /** Sets the date's time, or clears it with null (the reminder is then at 00:00). */
+    fun setTime(time: LocalTime?) {
+        form = form.copy(date = form.date?.copy(time = time))
+    }
+
+    /** Turns the date's reminder on or off. */
+    fun setReminder(remind: Boolean) {
+        form = form.copy(date = form.date?.copy(remind = remind))
     }
 
     fun toggleEventLink(eventId: String) {
@@ -146,7 +167,7 @@ class ChecklistEditorViewModel(
         viewModelScope.launch {
             checklistDao.saveChecklistWithDetails(
                 checklist = checklist,
-                dates = current.dates.toSet(),
+                dates = listOfNotNull(current.date),
                 vendorIds = current.linkedVendorIds,
                 eventIds = current.linkedEventIds
             )

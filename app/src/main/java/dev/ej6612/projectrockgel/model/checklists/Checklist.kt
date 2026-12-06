@@ -9,7 +9,7 @@ import java.util.UUID
 /**
  * A checklist, e.g. "Pack for the honeymoon" (SRS 4.2).
  *
- * Its items, assigned dates, and links are stored in their own tables:
+ * Its items, date, and links are stored in their own tables:
  * ChecklistItem, ChecklistDate, VendorChecklistCrossRef and
  * EventChecklistCrossRef. ChecklistWithDetails loads them all together.
  */

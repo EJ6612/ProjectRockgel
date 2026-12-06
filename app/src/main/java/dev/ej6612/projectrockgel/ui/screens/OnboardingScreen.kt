@@ -1,8 +1,6 @@
 package dev.ej6612.projectrockgel.ui.screens
 
 import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -50,8 +48,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import dev.ej6612.projectrockgel.R
+import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 
 /** The pages of onboarding, in the order the user sees them. */
@@ -119,7 +117,7 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
             onPrimary = {
                 if (!viewModel.form.isComplete) {
                     showErrors = true
-                } else if (needsNotificationPermission(context)) {
+                } else if (ReminderNotifications.needsPermission(context)) {
                     step = OnboardingStep.Notifications
                 } else {
                     finish()
@@ -147,7 +145,7 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
             primaryLabel = "Allow notifications",
             primaryEnabled = !viewModel.isSaving,
             onPrimary = {
-                // Only reached on Android 13+, see needsNotificationPermission.
+                // Only reached on Android 13+, see ReminderNotifications.needsPermission.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else {
@@ -159,15 +157,6 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
         )
     }
 }
-
-/**
- * True when the app must ask before showing notifications (SRS 1.3.1):
- * Android 13 and later, and only if access hasn't been given already.
- */
-private fun needsNotificationPermission(context: Context): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
 
 /**
  * The layout every onboarding page shares: an optional [header] picture, a title and a

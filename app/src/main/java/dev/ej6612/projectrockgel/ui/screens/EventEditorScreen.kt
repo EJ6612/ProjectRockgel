@@ -49,19 +49,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.model.Category
+import dev.ej6612.projectrockgel.notifications.ReminderScheduler
 import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
 import dev.ej6612.projectrockgel.ui.calendar.EventTimePickerDialog
 import dev.ej6612.projectrockgel.ui.calendar.ReminderChoices
+import dev.ej6612.projectrockgel.ui.calendar.eventReminderLabel
 import dev.ej6612.projectrockgel.ui.calendar.formatEditorDate
-import dev.ej6612.projectrockgel.ui.calendar.reminderLabel
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.EventEditorLoadState
 import dev.ej6612.projectrockgel.viewmodel.EventEditorViewModel
-import dev.ej6612.projectrockgel.viewmodel.EventForm
+import java.time.LocalDate
 import java.time.LocalDateTime
 
-/** Which date or time picker pop-up is open on the event editor, if any. */
-private enum class EventPicker { StartDate, StartTime, EndDate, EndTime }
+/**
+ * Which date or time picker pop-up is open on the event editor, if any.
+ * A custom reminder is picked in two steps: its date, then its time.
+ */
+private enum class EventPicker { StartDate, StartTime, EndDate, EndTime, ReminderDate, ReminderTime }
 
 /**
  * The dedicated screen for adding a new event or editing an existing one
@@ -89,6 +93,10 @@ fun EventEditorScreen(
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var openPicker by rememberSaveable { mutableStateOf<EventPicker?>(null) }
+
+    // A custom reminder's day, chosen in its first step and kept until its
+    // time is picked. An ISO date string so it survives rotation.
+    var customReminderDate by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Errors only appear after the user tries to save.
     var showErrors by rememberSaveable { mutableStateOf(false) }
@@ -215,15 +223,31 @@ fun EventEditorScreen(
                         )
                     }
 
-                    // SRS 2.2.4.5: Notification setting.
-                    // TODO: Schedule the reminder notification once
-                    //  notifications are set up (SRS 1.3).
+                    // SRS 2.2.4.5: Notification setting. The reminder itself
+                    // is scheduled once the event is saved (ReminderScheduler).
                     ReminderPicker(
                         minutesBefore = form.reminderMinutesBefore,
-                        onSelect = { minutes ->
-                            viewModel.updateForm { it.copy(reminderMinutesBefore = minutes) }
-                        }
+                        customReminderAt = form.customReminderAt,
+                        onSelectPreset = viewModel::setPresetReminder,
+                        onSelectCustom = { openPicker = EventPicker.ReminderDate }
                     )
+
+                    // Point out a reminder that can't help: one whose time has
+                    // passed (e.g. "1 hour before" an event starting in 20
+                    // minutes), or a custom one after the start. Saving is
+                    // still allowed.
+                    val customAt = form.customReminderAt
+                    val reminderAt = customAt
+                        ?: form.reminderMinutesBefore?.let { form.start.minusMinutes(it.toLong()) }
+                    if (reminderAt != null && reminderAt.isBefore(LocalDateTime.now())) {
+                        WarningText("This reminder time has already passed, so it won't go off.")
+                    } else if (customAt != null && customAt.isAfter(form.start)) {
+                        WarningText("This reminder is after the event starts.")
+                    }
+
+                    if (reminderAt != null) {
+                        ReminderAccessWarning()
+                    }
 
                     // SRS 2.2.4.6: Location.
                     OutlinedTextField(
@@ -328,6 +352,37 @@ fun EventEditorScreen(
             initialTime = form.end.toLocalTime(),
             onTimeSelected = viewModel::setEndTime,
             onDismiss = { openPicker = null }
+        )
+
+        // Custom reminder, step 1: the day. Starts on the current custom
+        // reminder's day, or the event's day.
+        EventPicker.ReminderDate -> EventDatePickerDialog(
+            initialDate = form.customReminderAt?.toLocalDate() ?: form.start.toLocalDate(),
+            onDateSelected = { date ->
+                customReminderDate = date.toString()
+                openPicker = EventPicker.ReminderTime
+            },
+            // The dialog also calls this after a date is picked; only close
+            // if it wasn't, i.e. the user cancelled.
+            onDismiss = {
+                if (openPicker == EventPicker.ReminderDate) openPicker = null
+            }
+        )
+
+        // Custom reminder, step 2: the time. Starts on the current custom
+        // reminder's time, or an hour before the event.
+        EventPicker.ReminderTime -> EventTimePickerDialog(
+            initialTime = form.customReminderAt?.toLocalTime()
+                ?: form.start.minusHours(1).toLocalTime(),
+            onTimeSelected = { time ->
+                customReminderDate?.let { LocalDate.parse(it) }?.let { date ->
+                    viewModel.setCustomReminder(date.atTime(time))
+                }
+            },
+            onDismiss = {
+                openPicker = null
+                customReminderDate = null
+            }
         )
 
         null -> Unit
@@ -451,20 +506,29 @@ private fun DateTimeRow(
     }
 }
 
-/** "Reminder: 15 minutes before", opening a menu of choices when tapped. */
+/**
+ * "Reminder: 15 minutes before", opening a menu of choices when tapped: the
+ * presets, or "Custom…" to pick a date and time ([onSelectCustom]).
+ */
 @Composable
 private fun ReminderPicker(
     minutesBefore: Int?,
-    onSelect: (Int?) -> Unit
+    customReminderAt: LocalDateTime?,
+    onSelectPreset: (Int?) -> Unit,
+    onSelectCustom: () -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val timeFormatter = rememberCalendarTimeFormatter()
 
     Box {
         OutlinedButton(
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Reminder: ${reminderLabel(minutesBefore)}")
+            Text(
+                "Reminder: " +
+                        eventReminderLabel(minutesBefore, customReminderAt, timeFormatter)
+            )
         }
 
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -472,11 +536,19 @@ private fun ReminderPicker(
                 DropdownMenuItem(
                     text = { Text(label) },
                     onClick = {
-                        onSelect(minutes)
+                        onSelectPreset(minutes)
                         expanded = false
                     }
                 )
             }
+            // Opens a date picker, then a time picker.
+            DropdownMenuItem(
+                text = { Text("Custom…") },
+                onClick = {
+                    onSelectCustom()
+                    expanded = false
+                }
+            )
         }
     }
 }

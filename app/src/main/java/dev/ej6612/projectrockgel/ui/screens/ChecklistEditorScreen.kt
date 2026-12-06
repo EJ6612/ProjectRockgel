@@ -1,9 +1,11 @@
 package dev.ej6612.projectrockgel.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -15,6 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -22,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,16 +47,21 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
+import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
 import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
+import dev.ej6612.projectrockgel.ui.calendar.EventTimePickerDialog
 import dev.ej6612.projectrockgel.ui.calendar.formatDayButtonLabel
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorLoadState
 import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 
 /**
  * The dedicated screen for adding a new checklist or editing an existing one
- * (SRS 4.2.1, 4.2.3, 4.2.4): title, assigned dates, and linked events and
+ * (SRS 4.2.1, 4.2.3, 4.2.4): title, date, and linked events and
  * vendors. Items are added on the checklist's own page.
  *
  * Works like the other editors: nothing is saved until Save is tapped, and
@@ -76,6 +87,8 @@ fun ChecklistEditorScreen(
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
+
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
 
     // The title error only appears after the user tries to save.
     var showTitleError by rememberSaveable { mutableStateOf(false) }
@@ -163,29 +176,40 @@ fun ChecklistEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // SRS 4.2.4.3: Assigned dates.
-                    ChecklistEditorSectionHeader("Dates")
-                    if (form.dates.isEmpty()) {
-                        HintText("No dates assigned.")
+                    // SRS 4.2.4.3: the checklist's date (optional, at most
+                    // one), with an optional time and a reminder switch.
+                    ChecklistEditorSectionHeader("Date")
+                    val checklistDate = form.date
+                    if (checklistDate == null) {
+                        HintText("No date set.")
                     } else {
-                        form.dates.forEach { date ->
-                            val label = formatDayButtonLabel(date)
-                            ListItem(
-                                headlineContent = { Text(label) },
-                                trailingContent = {
-                                    IconButton(onClick = { viewModel.removeDate(date) }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Remove $label")
-                                    }
-                                }
-                            )
+                        ChecklistDateRow(
+                            checklistDate = checklistDate,
+                            timeFormatter = timeFormatter,
+                            onPickTime = { showTimePicker = true },
+                            onReminderChange = viewModel::setReminder,
+                            onRemove = viewModel::clearDate
+                        )
+                        if (checklistDate.remind) {
+                            // A reminder in the past never goes off.
+                            if (checklistDate.reminderDateTime.isBefore(LocalDateTime.now())) {
+                                HintText("This reminder time has already passed, so it won't go off.")
+                            }
+                            // Warn if the reminder can't show (or may be late).
+                            ReminderAccessWarning()
                         }
                     }
                     OutlinedButton(
                         onClick = { showDatePicker = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Text("Add date", modifier = Modifier.padding(start = 8.dp))
+                        if (checklistDate == null) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Text("Add date", modifier = Modifier.padding(start = 8.dp))
+                        } else {
+                            Icon(Icons.Filled.Edit, contentDescription = null)
+                            Text("Change date", modifier = Modifier.padding(start = 8.dp))
+                        }
                     }
 
                     // SRS 4.2.4.4: Linked events.
@@ -243,10 +267,21 @@ fun ChecklistEditorScreen(
 
     if (showDatePicker) {
         EventDatePickerDialog(
-            // Start the calendar on the last assigned date, or today.
-            initialDate = form.dates.lastOrNull() ?: LocalDate.now(),
-            onDateSelected = viewModel::addDate,
+            // Start the calendar on the current date, or today.
+            initialDate = form.date?.date ?: LocalDate.now(),
+            onDateSelected = viewModel::setDate,
             onDismiss = { showDatePicker = false }
+        )
+    }
+
+    // The time picker for the date. "No time" clears its time.
+    val pickingFor = form.date
+    if (showTimePicker && pickingFor != null) {
+        EventTimePickerDialog(
+            initialTime = pickingFor.time ?: DEFAULT_PICKER_TIME,
+            onTimeSelected = viewModel::setTime,
+            onDismiss = { showTimePicker = false },
+            onClear = { viewModel.setTime(null) }
         )
     }
 
@@ -320,5 +355,73 @@ private fun ChecklistEditorSectionHeader(text: String) {
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(top = 8.dp)
+    )
+}
+
+// Where the time picker starts for a date that has no time yet.
+private val DEFAULT_PICKER_TIME: LocalTime = LocalTime.of(9, 0)
+
+/**
+ * The checklist's date in the editor, e.g.
+ * "Sat, Apr 17 / 3:00 PM · Reminder on".
+ *
+ * Tapping the row picks its time (optional). The bell turns its reminder
+ * on or off: the reminder goes off at the time, or at 00:00 that day if no
+ * time is set. The cross removes the date, with its time and reminder.
+ */
+@Composable
+private fun ChecklistDateRow(
+    checklistDate: ChecklistDate,
+    timeFormatter: CalendarTimeFormatter,
+    onPickTime: () -> Unit,
+    onReminderChange: (Boolean) -> Unit,
+    onRemove: () -> Unit
+) {
+    val label = formatDayButtonLabel(checklistDate.date)
+    val timeText = checklistDate.time?.let(timeFormatter::formatTime)
+
+    // e.g. "3:00 PM · Reminder on", or "No time · Reminder at 00:00".
+    val details = buildList {
+        add(timeText ?: "No time")
+        if (checklistDate.remind) {
+            add(
+                if (timeText != null) {
+                    "Reminder on"
+                } else {
+                    "Reminder at ${timeFormatter.formatTime(LocalTime.MIDNIGHT)}"
+                }
+            )
+        }
+    }.joinToString(" · ")
+
+    ListItem(
+        headlineContent = { Text(label) },
+        supportingContent = { Text(details) },
+        modifier = Modifier.clickable(
+            // Read out by TalkBack, e.g. "Double tap to set time".
+            onClickLabel = if (timeText == null) "Set time" else "Change time",
+            onClick = onPickTime
+        ),
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // A toggle: TalkBack also reads whether it is on or off.
+                IconToggleButton(
+                    checked = checklistDate.remind,
+                    onCheckedChange = onReminderChange
+                ) {
+                    Icon(
+                        imageVector = if (checklistDate.remind) {
+                            Icons.Filled.Notifications
+                        } else {
+                            Icons.Outlined.NotificationsNone
+                        },
+                        contentDescription = "Reminder for $label"
+                    )
+                }
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Filled.Close, contentDescription = "Remove $label")
+                }
+            }
+        }
     )
 }

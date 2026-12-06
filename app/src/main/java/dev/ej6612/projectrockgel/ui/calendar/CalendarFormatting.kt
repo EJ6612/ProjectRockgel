@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import dev.ej6612.projectrockgel.model.Event
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
@@ -104,7 +105,20 @@ val ReminderChoices: List<Pair<Int?, String>> = listOf(
     24 * 60 to "1 day before"
 )
 
-/** The label for a reminder setting, e.g. "15 minutes before". */
+/**
+ * The label for an event's reminder: a preset like "15 minutes before", or
+ * a custom date and time like "Sat, Apr 17, 2027, 2:00 PM".
+ */
+fun eventReminderLabel(
+    minutesBefore: Int?,
+    customReminderAt: LocalDateTime?,
+    timeFormatter: CalendarTimeFormatter
+): String =
+    customReminderAt?.let {
+        "${formatEditorDate(it.toLocalDate())}, ${timeFormatter.formatTime(it.toLocalTime())}"
+    } ?: reminderLabel(minutesBefore)
+
+/** The label for a preset reminder setting, e.g. "15 minutes before". */
 fun reminderLabel(minutesBefore: Int?): String =
     ReminderChoices.firstOrNull { it.first == minutesBefore }?.second
         ?: "$minutesBefore minutes before"

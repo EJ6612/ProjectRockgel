@@ -28,7 +28,7 @@ sealed interface ChecklistDetailState {
  * done to items: add, tick, rename, reorder, and delete (SRS 4.3).
  *
  * Item changes are saved straight away, like ticking a box on paper.
- * Changing a checklist's title, dates, or links goes through the edit screen
+ * Changing a checklist's title, date, or links goes through the edit screen
  * instead (see [ChecklistEditorViewModel]).
  */
 class ChecklistsViewModel(
