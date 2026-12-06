@@ -1,12 +1,17 @@
 package dev.ej6612.projectrockgel.ui.screens
 
+import android.text.format.DateFormat
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -31,6 +37,8 @@ import dev.ej6612.projectrockgel.data.preferences.UserProfile
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * The couple's basic information as a form: both partners' names and the
@@ -55,6 +63,10 @@ fun ProfileFormFields(
 ) {
     // Saveable so the date picker survives screen rotation.
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
+
+    // Which date ranges are opened to show their days, by each range's first
+    // day as an ISO string (e.g. "2026-12-14"). Strings so it survives rotation.
+    var expandedRuns by rememberSaveable { mutableStateOf(listOf<String>()) }
 
     Column(modifier = modifier) {
         // SRS 5.2.1 / 6.1.1 and 5.2.2 / 6.1.2: both partners' names.
@@ -92,17 +104,21 @@ fun ProfileFormFields(
                 }
             )
         } else {
-            // One row per run of back-to-back days (e.g. "Dec 14 – 16, 2026"),
-            // each with a remove button that removes the whole run.
+            // One row per run of back-to-back days (e.g. "Dec 14 – 16, 2026").
             groupConsecutiveDays(form.weddingDates).forEach { days ->
-                val formatted = formatWeddingDays(days)
-                ListItem(
-                    headlineContent = { Text(formatted) },
-                    trailingContent = {
-                        IconButton(onClick = { onRemoveWeddingDays(days) }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Remove $formatted")
+                WeddingDaysRow(
+                    days = days,
+                    // A run is remembered as open by its first day.
+                    expanded = days.start.toString() in expandedRuns,
+                    onToggleExpanded = {
+                        val key = days.start.toString()
+                        expandedRuns = if (key in expandedRuns) {
+                            expandedRuns - key
+                        } else {
+                            expandedRuns + key
                         }
-                    }
+                    },
+                    onRemoveDays = onRemoveWeddingDays
                 )
             }
         }
@@ -124,6 +140,89 @@ fun ProfileFormFields(
             onDismiss = { showDatePicker = false }
         )
     }
+}
+
+/**
+ * One wedding date row in the form.
+ *
+ * A single day is a plain row with a remove button. A range of back-to-back
+ * days (e.g. "Dec 14 – 16, 2026") can also be tapped to open it, listing
+ * each of its days with its own remove button, so one day can be taken out
+ * of the middle. The range's own remove button removes all of its days.
+ *
+ * @param onRemoveDays removes the given days; a single day is passed as day..day.
+ */
+@Composable
+private fun WeddingDaysRow(
+    days: ClosedRange<LocalDate>,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onRemoveDays: (ClosedRange<LocalDate>) -> Unit
+) {
+    val formatted = formatWeddingDays(days)
+    val isRange = days.start != days.endInclusive
+
+    ListItem(
+        headlineContent = { Text(formatted) },
+        // Only ranges open; tapping a single day does nothing.
+        modifier = if (isRange) {
+            Modifier.clickable(
+                // Read out by TalkBack, e.g. "Double tap to show days".
+                onClickLabel = if (expanded) "Hide days" else "Show days",
+                onClick = onToggleExpanded
+            )
+        } else {
+            Modifier
+        },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isRange) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        // Decorative: the row's click label says what tapping does.
+                        contentDescription = null
+                    )
+                }
+                IconButton(onClick = { onRemoveDays(days) }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Remove $formatted")
+                }
+            }
+        }
+    )
+
+    // The range's days, one per row, indented under it.
+    if (isRange && expanded) {
+        var day = days.start
+        while (!day.isAfter(days.endInclusive)) {
+            val thisDay = day
+            val dayLabel = formatSingleDay(thisDay)
+            ListItem(
+                headlineContent = {
+                    Text(
+                        text = dayLabel,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                trailingContent = {
+                    IconButton(onClick = { onRemoveDays(thisDay..thisDay) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Remove $dayLabel")
+                    }
+                },
+                modifier = Modifier.padding(start = 24.dp)
+            )
+            day = day.plusDays(1)
+        }
+    }
+}
+
+/**
+ * One day with its weekday, in the user's language, e.g. "Mon, Dec 14".
+ * The year is left out: the range above already shows it.
+ */
+private fun formatSingleDay(date: LocalDate): String {
+    // Android picks the right order and punctuation for the language.
+    val pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd")
+    return date.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
 }
 
 /** A single-line name field that shows "Required" when [showError] is true. */
