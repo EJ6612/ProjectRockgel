@@ -133,7 +133,7 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
                 form = viewModel.form,
                 onPartnerOneNameChange = viewModel::updatePartnerOneName,
                 onPartnerTwoNameChange = viewModel::updatePartnerTwoName,
-                onAddWeddingDate = viewModel::addWeddingDate,
+                onAddWeddingDates = viewModel::addWeddingDates,
                 onRemoveWeddingDate = viewModel::removeWeddingDate,
                 showErrors = showErrors,
                 modifier = Modifier.padding(top = 16.dp)

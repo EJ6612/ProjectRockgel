@@ -110,9 +110,12 @@ class ProfileEditViewModel(
         form = form.copy(partnerTwoName = name)
     }
 
-    /** Adds a wedding day. Duplicates are ignored and the list stays sorted. */
-    fun addWeddingDate(date: LocalDate) {
-        form = form.copy(weddingDates = (form.weddingDates + date).distinct().sorted())
+    /**
+     * Adds wedding days, e.g. every day of a range picked in the calendar.
+     * Days already in the list are ignored and the list stays sorted.
+     */
+    fun addWeddingDates(dates: List<LocalDate>) {
+        form = form.copy(weddingDates = (form.weddingDates + dates).distinct().sorted())
     }
 
     fun removeWeddingDate(date: LocalDate) {

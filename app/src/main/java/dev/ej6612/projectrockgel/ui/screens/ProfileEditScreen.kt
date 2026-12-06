@@ -116,7 +116,7 @@ fun ProfileEditScreen(
                     form = form,
                     onPartnerOneNameChange = viewModel::updatePartnerOneName,
                     onPartnerTwoNameChange = viewModel::updatePartnerTwoName,
-                    onAddWeddingDate = viewModel::addWeddingDate,
+                    onAddWeddingDates = viewModel::addWeddingDates,
                     onRemoveWeddingDate = viewModel::removeWeddingDate,
                     showErrors = showErrors
                 )

@@ -7,8 +7,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -18,7 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +48,7 @@ fun ProfileFormFields(
     form: UserProfile,
     onPartnerOneNameChange: (String) -> Unit,
     onPartnerTwoNameChange: (String) -> Unit,
-    onAddWeddingDate: (LocalDate) -> Unit,
+    onAddWeddingDates: (List<LocalDate>) -> Unit,
     onRemoveWeddingDate: (LocalDate) -> Unit,
     showErrors: Boolean,
     modifier: Modifier = Modifier
@@ -113,13 +113,13 @@ fun ProfileFormFields(
                 .padding(top = 8.dp)
         ) {
             Icon(Icons.Filled.Add, contentDescription = null)
-            Text("Add date", modifier = Modifier.padding(start = 8.dp))
+            Text("Add dates", modifier = Modifier.padding(start = 8.dp))
         }
     }
 
     if (showDatePicker) {
-        WeddingDatePickerDialog(
-            onDateSelected = onAddWeddingDate,
+        WeddingDatesPickerDialog(
+            onDatesSelected = onAddWeddingDates,
             onDismiss = { showDatePicker = false }
         )
     }
@@ -151,30 +151,50 @@ private fun NameField(
     )
 }
 
+// The most days one pick can add. A wedding rarely runs longer, and it stops
+// a mis-tap (e.g. a range across two months) from filling the Schedule with
+// dozens of day buttons. Longer weddings can still be added in parts.
+private const val MAX_DAYS_PER_PICK = 14
+
 /**
- * A calendar pop-up for picking one wedding day. Tapping "Add" passes the
- * chosen day to [onDateSelected], then closes the dialog.
+ * A calendar pop-up for picking wedding days. The user taps the first and
+ * last day, and "Add" passes every day from one to the other, inclusive, to
+ * [onDatesSelected], then closes the dialog. Tapping a single day (or the
+ * same day twice) adds just that day.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WeddingDatePickerDialog(
-    onDateSelected: (LocalDate) -> Unit,
+private fun WeddingDatesPickerDialog(
+    onDatesSelected: (List<LocalDate>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val pickerState = rememberDatePickerState()
+    val pickerState = rememberDateRangePickerState()
+
+    // The chosen days so far; empty until the first day is tapped.
+    val start = pickerState.selectedStartDateMillis?.let(::utcMillisToLocalDate)
+    val end = pickerState.selectedEndDateMillis?.let(::utcMillisToLocalDate) ?: start
+    val pickedDays = if (start != null && end != null) {
+        // A plain loop: LocalDate.datesUntil isn't available on older Android.
+        generateSequence(start) { day -> day.plusDays(1) }
+            .takeWhile { day -> !day.isAfter(end) }
+            // Stop early: a long range only needs to be known to be too long.
+            .take(MAX_DAYS_PER_PICK + 1)
+            .toList()
+    } else {
+        emptyList()
+    }
+    val tooManyDays = pickedDays.size > MAX_DAYS_PER_PICK
 
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(
                 onClick = {
-                    pickerState.selectedDateMillis?.let { millis ->
-                        onDateSelected(utcMillisToLocalDate(millis))
-                    }
+                    onDatesSelected(pickedDays)
                     onDismiss()
                 },
-                // Can't add until a day has been tapped.
-                enabled = pickerState.selectedDateMillis != null
+                // Can't add until a day has been tapped, or if too many are chosen.
+                enabled = pickedDays.isNotEmpty() && !tooManyDays
             ) {
                 Text("Add")
             }
@@ -185,7 +205,28 @@ private fun WeddingDatePickerDialog(
             }
         }
     ) {
-        DatePicker(state = pickerState)
+        DateRangePicker(
+            state = pickerState,
+            title = {
+                Text(
+                    text = if (tooManyDays) {
+                        "Pick $MAX_DAYS_PER_PICK days or fewer"
+                    } else {
+                        "Tap the first and last day"
+                    },
+                    color = if (tooManyDays) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    // Lines up with the picker's own headline below.
+                    modifier = Modifier.padding(start = 64.dp, end = 12.dp, top = 16.dp)
+                )
+            },
+            // The calendar scrolls through months, so it takes the dialog's
+            // remaining height rather than growing without limit.
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
