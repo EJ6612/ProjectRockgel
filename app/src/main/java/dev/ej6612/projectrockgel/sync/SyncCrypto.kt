@@ -36,6 +36,9 @@ object SyncCrypto {
     /** No sync message is larger than this; anything bigger is refused. */
     const val MAX_FRAME_BYTES = 32 * 1024 * 1024
 
+    /** The largest message accepted before the other phone has proved itself. */
+    const val MAX_UNTRUSTED_FRAME_BYTES = 4 * 1024
+
     private val random = SecureRandom()
 
     /** Makes a new pairing secret: 24 random characters, 120 bits. */
@@ -52,26 +55,21 @@ object SyncCrypto {
 
     /**
      * A short label both paired phones advertise on the network, so they can
-     * find each other among other phones. Made from the pairing secret, so it
-     * says nothing to anyone else (other than that the same pair is around).
+     * find each other among other phones. Made from the pairing secret and
+     * the current hour (UTC), so it means nothing to anyone else, and changes
+     * every hour: someone on the same network can't recognise the pair's
+     * phones from one day, or one network, to the next.
+     *
+     * @param hour hours since 1970, see [currentHour].
      */
-    fun discoveryTag(masterKey: ByteArray): String =
-        hmac(masterKey, "discovery".toByteArray()).copyOf(8).toHex()
+    fun discoveryTag(masterKey: ByteArray, hour: Long): String =
+        hmac(masterKey, "discovery".toByteArray() + ByteBuffer.allocate(8).putLong(hour).array())
+            .copyOf(8).toHex()
+
+    /** Hours since 1970 (UTC). */
+    fun currentHour(nowMillis: Long = System.currentTimeMillis()): Long = nowMillis / 3_600_000L
 
     fun newNonce(): ByteArray = ByteArray(NONCE_BYTES).also(random::nextBytes)
-
-    /**
-     * The keys for one connection. Both phones' random nonces go in, so the
-     * keys are different every time and old messages can't be replayed.
-     *
-     * @return the key for messages from the phone that connected (the
-     *   client) to the one that answered (the server), and the other way.
-     */
-    fun sessionKeys(masterKey: ByteArray, clientNonce: ByteArray, serverNonce: ByteArray): Pair<ByteArray, ByteArray> {
-        val salt = clientNonce + serverNonce
-        return hkdf(masterKey, salt, "client to server".toByteArray(), 32) to
-                hkdf(masterKey, salt, "server to client".toByteArray(), 32)
-    }
 
     fun hmac(key: ByteArray, data: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run {
@@ -101,6 +99,17 @@ object SyncCrypto {
     /**
      * Opens an encrypted channel over a connection that has just been made.
      *
+     * Each phone sends MAGIC, a random nonce and a new P-256 public key (the
+     * client first). The session keys mix the pairing secret's master key
+     * with a fresh ECDH secret, so:
+     * - only a phone with the pairing secret can read or send messages (the
+     *   first message from a phone without it fails to decrypt), and
+     * - recorded traffic stays unreadable even if the pairing secret is
+     *   stolen later (forward secrecy), because the ECDH keys are thrown away.
+     *
+     * Nothing here proves the other phone has the secret yet: treat it as a
+     * stranger until its first message decrypts.
+     *
      * @param isClient true on the phone that connected, false on the one that answered.
      * @throws IOException if the other side isn't speaking this protocol.
      */
@@ -108,31 +117,38 @@ object SyncCrypto {
         val dataIn = DataInputStream(input)
         val dataOut = DataOutputStream(output)
         val myNonce = newNonce()
+        val myKeys = Ecdh.newKeyPair()
+        val myPublic = myKeys.public.encoded
 
-        // Each side sends MAGIC + its nonce. The client goes first.
         fun send() {
             dataOut.write(MAGIC)
             dataOut.write(myNonce)
+            Ecdh.writeBlock(dataOut, myPublic)
             dataOut.flush()
         }
-        fun receive(): ByteArray {
+        fun receive(): Pair<ByteArray, ByteArray> {
             val magic = ByteArray(MAGIC.size).also(dataIn::readFully)
             if (!magic.contentEquals(MAGIC)) throw IOException("Not a sync connection")
-            return ByteArray(NONCE_BYTES).also(dataIn::readFully)
+            val nonce = ByteArray(NONCE_BYTES).also(dataIn::readFully)
+            return nonce to Ecdh.readBlock(dataIn)
         }
 
-        val theirNonce: ByteArray
-        if (isClient) {
-            send(); theirNonce = receive()
+        val (theirNonce, theirPublic) = if (isClient) {
+            send(); receive()
         } else {
-            theirNonce = receive(); send()
+            receive().also { send() }
         }
 
-        val (clientToServer, serverToClient) = if (isClient) {
-            sessionKeys(masterKey, myNonce, theirNonce)
+        val shared = Ecdh.agree(myKeys.private, theirPublic)
+        val transcript = if (isClient) {
+            Ecdh.transcript(myNonce, theirNonce, myPublic, theirPublic)
         } else {
-            sessionKeys(masterKey, theirNonce, myNonce)
+            Ecdh.transcript(theirNonce, myNonce, theirPublic, myPublic)
         }
+        val ikm = masterKey + shared
+        val clientToServer = hkdf(ikm, transcript, "client to server".toByteArray(), 32)
+        val serverToClient = hkdf(ikm, transcript, "server to client".toByteArray(), 32)
+
         return if (isClient) {
             SecureChannel(dataIn, dataOut, sendKey = clientToServer, receiveKey = serverToClient)
         } else {
@@ -176,12 +192,16 @@ class SecureChannel internal constructor(
     }
 
     /**
+     * @param maxBytes the largest message accepted. Keep it small until the
+     *   other phone has proved itself (its first message decrypted).
      * @throws NotPairedException if the message can't be decrypted.
      * @throws EOFException if the other phone closed the connection.
      */
-    fun receive(): ByteArray {
+    fun receive(maxBytes: Int = SyncCrypto.MAX_FRAME_BYTES): ByteArray {
         val size = input.readInt()
-        if (size < 16 || size > SyncCrypto.MAX_FRAME_BYTES) throw IOException("Bad message size")
+        // Checked before any memory is set aside, so a stranger can't make
+        // the phone allocate a large buffer.
+        if (size < 16 || size > maxBytes) throw IOException("Bad message size")
         val sealed = ByteArray(size).also(input::readFully)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, receiveKey, GCMParameterSpec(128, nonce(receiveCounter++)))

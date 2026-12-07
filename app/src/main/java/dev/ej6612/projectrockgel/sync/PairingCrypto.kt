@@ -5,13 +5,7 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.security.KeyFactory
-import java.security.KeyPairGenerator
 import java.security.MessageDigest
-import java.security.PublicKey
-import java.security.spec.ECGenParameterSpec
-import java.security.spec.X509EncodedKeySpec
-import javax.crypto.KeyAgreement
 
 /**
  * Pairing two phones (see docs/sync-protocol.md): the phones agree on a key
@@ -32,7 +26,6 @@ object PairingCrypto {
 
     /** Written first on a pairing connection. */
     val MAGIC = "RGP1".toByteArray(Charsets.US_ASCII)
-    private const val MAX_KEY_BYTES = 256
 
     /**
      * The result of the pairing handshake.
@@ -53,9 +46,7 @@ object PairingCrypto {
         val dataIn = DataInputStream(input)
         val dataOut = DataOutputStream(output)
 
-        val keyPair = KeyPairGenerator.getInstance("EC").apply {
-            initialize(ECGenParameterSpec("secp256r1"))
-        }.generateKeyPair()
+        val keyPair = Ecdh.newKeyPair()
         val myKey = keyPair.public.encoded // X.509 SubjectPublicKeyInfo (DER)
         val myNonce = SyncCrypto.newNonce()
 
@@ -70,11 +61,11 @@ object PairingCrypto {
             // 1. The server's commitment.
             val commitment = ByteArray(32).also(dataIn::readFully)
             // 2. Our key and nonce.
-            writeBlock(dataOut, myKey)
+            Ecdh.writeBlock(dataOut, myKey)
             dataOut.write(myNonce)
             dataOut.flush()
             // 3. The server's key and nonce, which must match its commitment.
-            serverKey = readBlock(dataIn)
+            serverKey = Ecdh.readBlock(dataIn)
             serverNonce = ByteArray(SyncCrypto.NONCE_BYTES).also(dataIn::readFully)
             if (!MessageDigest.isEqual(commitment, commit(serverKey, serverNonce))) {
                 throw IOException("The other phone's key doesn't match its commitment")
@@ -86,9 +77,9 @@ object PairingCrypto {
             if (!magic.contentEquals(MAGIC)) throw IOException("Not a pairing connection")
             dataOut.write(commit(myKey, myNonce))
             dataOut.flush()
-            clientKey = readBlock(dataIn)
+            clientKey = Ecdh.readBlock(dataIn)
             clientNonce = ByteArray(SyncCrypto.NONCE_BYTES).also(dataIn::readFully)
-            writeBlock(dataOut, myKey)
+            Ecdh.writeBlock(dataOut, myKey)
             dataOut.write(myNonce)
             dataOut.flush()
             serverKey = myKey
@@ -96,17 +87,10 @@ object PairingCrypto {
         }
 
         val theirKey = if (isClient) serverKey else clientKey
-        val shared = KeyAgreement.getInstance("ECDH").run {
-            init(keyPair.private)
-            doPhase(decodePublicKey(theirKey), true)
-            generateSecret()
-        }
+        val shared = Ecdh.agree(keyPair.private, theirKey)
 
         // Everything both phones saw, in a fixed order.
-        val transcript = MessageDigest.getInstance("SHA-256").run {
-            update(clientKey); update(serverKey); update(clientNonce); update(serverNonce)
-            digest()
-        }
+        val transcript = Ecdh.transcript(clientKey, serverKey, clientNonce, serverNonce)
         val code = comparisonCode(shared, transcript)
         val clientToServer = SyncCrypto.hkdf(shared, transcript, "pairing client to server".toByteArray(), 32)
         val serverToClient = SyncCrypto.hkdf(shared, transcript, "pairing server to client".toByteArray(), 32)
@@ -132,24 +116,5 @@ object PairingCrypto {
         val number = ((mac[0].toLong() and 0xFF) shl 24) or ((mac[1].toLong() and 0xFF) shl 16) or
                 ((mac[2].toLong() and 0xFF) shl 8) or (mac[3].toLong() and 0xFF)
         return "%06d".format(number % 1_000_000)
-    }
-
-    private fun decodePublicKey(encoded: ByteArray): PublicKey =
-        try {
-            KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(encoded))
-        } catch (e: Exception) {
-            throw IOException("Bad key", e)
-        }
-
-    // A 2-byte length, then the bytes.
-    private fun writeBlock(out: DataOutputStream, bytes: ByteArray) {
-        out.writeShort(bytes.size)
-        out.write(bytes)
-    }
-
-    private fun readBlock(input: DataInputStream): ByteArray {
-        val size = input.readUnsignedShort()
-        if (size == 0 || size > MAX_KEY_BYTES) throw IOException("Bad key size")
-        return ByteArray(size).also(input::readFully)
     }
 }

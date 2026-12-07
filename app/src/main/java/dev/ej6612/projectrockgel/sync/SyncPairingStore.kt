@@ -66,11 +66,14 @@ class SyncPairingStore(context: Context) {
         _pairing.value = load()
     }
 
-    /** Records a finished sync. */
+    /**
+     * Records a finished sync. Two syncs can overlap (both phones connect at
+     * once), so the change number only ever moves forward.
+     */
     @Synchronized
     fun recordSync(receivedUpToSeq: Long, at: Long) {
         preferences.edit {
-            putLong(KEY_RECEIVED_SEQ, receivedUpToSeq)
+            putLong(KEY_RECEIVED_SEQ, maxOf(receivedUpToSeq, preferences.getLong(KEY_RECEIVED_SEQ, 0L)))
             putLong(KEY_LAST_SYNC_AT, at)
         }
         _pairing.value = load()

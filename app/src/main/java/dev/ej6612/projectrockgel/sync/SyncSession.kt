@@ -18,18 +18,23 @@ class SyncSession(
     private val store: SyncPairingStore,
     private val deviceName: String
 ) {
-    /** @return how many rows changed on this phone. */
-    suspend fun run(channel: SecureChannel, isClient: Boolean): Int {
+    /**
+     * @param onTrusted called once the other phone has proved it has the
+     *   pairing secret (its first message decrypted), e.g. to allow longer waits.
+     * @return how many rows changed on this phone.
+     */
+    suspend fun run(channel: SecureChannel, isClient: Boolean, onTrusted: () -> Unit = {}): Int {
         val pairing = store.pairing.value ?: throw IOException("Not paired")
         val myId = engine.deviceId()
         val myHello = SyncHello(deviceId = myId, deviceName = deviceName, sinceSeq = pairing.lastReceivedSeq)
 
         val peerHello: SyncHello
+        // Until its Hello decrypts, the other phone could be anyone: only a small message is accepted.
         if (isClient) {
             channel.send(myHello.encode())
-            peerHello = channel.receive().decodeHello()
+            peerHello = channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decodeHello()
         } else {
-            peerHello = channel.receive().decodeHello()
+            peerHello = channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decodeHello()
             channel.send(myHello.encode())
         }
 
@@ -38,6 +43,8 @@ class SyncSession(
         if (peerHello.deviceId != pairing.partnerDeviceId) {
             throw IOException("A different phone has this pairing secret")
         }
+        onTrusted()
+
         // The partner renamed their phone.
         if (pairing.partnerName != peerHello.deviceName) store.setPartnerName(peerHello.deviceName)
 

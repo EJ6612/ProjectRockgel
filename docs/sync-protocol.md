@@ -72,10 +72,20 @@ All keys come from HKDF-SHA256 (RFC 5869):
 
 ```
 master        = HKDF(ikm = ASCII(pairing secret), salt = "rockgel-sync-v1", info = "master", 32)
-discoveryTag  = hex(HMAC-SHA256(master, "discovery")[0..8])            # 16 hex characters
-c2s, s2c      = HKDF(ikm = master, salt = clientNonce || serverNonce,
+discoveryTag  = hex(HMAC-SHA256(master, "discovery" || hour)[0..8])    # 16 hex characters
+transcript    = SHA-256(clientNonce || serverNonce || clientKey || serverKey)
+shared        = ECDH(own ephemeral private key, other ephemeral public key)
+c2s, s2c      = HKDF(ikm = master || shared, salt = transcript,
                      info = "client to server" | "server to client", 32)
 ```
+
+`hour` is the number of whole hours since 1970-01-01 UTC, as an 8-byte big-endian integer.
+`clientKey` and `serverKey` are the connection's ephemeral P-256 public keys (X.509
+SubjectPublicKeyInfo encoding).
+
+Mixing in a fresh ECDH secret on every connection gives forward secrecy: someone who records the
+traffic and later learns the pairing secret still can't decrypt it. Mixing in `master` means only
+the partner can complete the connection.
 
 The client is the phone that opened the connection. It sends with `c2s` and receives with
 `s2c`; the server does the reverse.
@@ -87,19 +97,24 @@ with two TXT attributes:
 
 | Attribute | Value |
 | --- | --- |
-| `t` | The pair's `discoveryTag`. |
+| `t` | The pair's `discoveryTag` for the current hour. |
 | `i` | A random value that changes each time the app opens, so a phone can skip its own service. |
 
-When a phone finds a service whose `t` matches its own tag (and whose `i` isn't its own), it
-connects to it. Both phones may connect to each other at once; each processes one sync at a time.
+The tag changes every hour, and each phone registers again just after the hour starts. Someone
+watching the network therefore can't follow a phone from one day to the next by its tag.
+
+When a phone finds a service whose `t` matches its tag for the previous, current or next hour
+(allowing for clocks that differ a little) and whose `i` isn't its own, it connects to it. Both
+phones may connect to each other at once; the two syncs then run side by side.
 
 On Android 17 and later the app must hold `ACCESS_LOCAL_NETWORK`, which it asks for before
 pairing.
 
 ## Connection
 
-1. The client sends `"RGS1"` (ASCII) followed by a random 16-byte `clientNonce`.
-2. The server replies with `"RGS1"` followed by a random 16-byte `serverNonce`.
+1. The client sends `"RGS1"` (ASCII), a random 16-byte `clientNonce`, then `clientKey` as a block
+   (2-byte big-endian length, then the bytes; at most 256 bytes).
+2. The server replies with `"RGS1"`, a random 16-byte `serverNonce`, then `serverKey` as a block.
 3. From here on, every message is a frame:
 
    ```
@@ -111,6 +126,18 @@ pairing.
      direction has its own counter.
    - A frame that fails to decrypt means the other phone has a different pairing secret (or the
      data was changed). The connection is then closed.
+
+**Until the other phone proves itself** (its first frame decrypts and its `hello` names the
+partner), anyone on the network could be on the other end, so the server limits what it gives
+them:
+
+- At most 2 incoming connections are handled at once; more are closed straight away.
+- Each read waits at most 5 seconds (30 seconds once the partner is proven).
+- The first frame may be at most 4 KiB. The length is checked before any memory is set aside.
+- A stranger's failed attempt doesn't change the sync status shown to the user.
+
+Pairing connections follow the same rules until the `PairingHello` arrives; then reads may wait
+up to 2 minutes while the two people compare codes, and frames stay at most 4 KiB.
 
 ## Messages
 
@@ -207,8 +234,6 @@ The connection is a plain byte stream, so a relay server can sit in the middle:
   pass bytes through.
 - Pairing would still happen on the same Wi-Fi, so the comparison code keeps a relay from
   standing in the middle.
-- The relay only ever sees `"RGS1"`, the nonces and encrypted frames.
-
-The handshake has no forward secrecy: anyone who records the traffic and later learns the
-pairing secret could decrypt it. A relay version should add an ephemeral key exchange (X25519) and
-raise `protocol`.
+- The relay only ever sees `"RGS1"`, the nonces, the ephemeral public keys and encrypted frames.
+  Because each connection has its own ECDH secret, recorded traffic stays private even if the
+  pairing secret leaks later.

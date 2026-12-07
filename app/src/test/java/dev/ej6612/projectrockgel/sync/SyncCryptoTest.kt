@@ -36,9 +36,39 @@ class SyncCryptoTest {
             SyncCrypto.masterKey(dev.ej6612.projectrockgel.backup.BackupCrypto.formatRecoveryCode(code).lowercase())
         )
         assertNotEquals(
-            SyncCrypto.discoveryTag(SyncCrypto.masterKey(code)),
-            SyncCrypto.discoveryTag(SyncCrypto.masterKey(SyncCrypto.newPairingCode()))
+            SyncCrypto.discoveryTag(SyncCrypto.masterKey(code), 0),
+            SyncCrypto.discoveryTag(SyncCrypto.masterKey(SyncCrypto.newPairingCode()), 0)
         )
+    }
+
+    @Test
+    fun discoveryTag_changesEveryHour() {
+        val key = SyncCrypto.masterKey(SyncCrypto.newPairingCode())
+        val hour = SyncCrypto.currentHour()
+        assertEquals(SyncCrypto.discoveryTag(key, hour), SyncCrypto.discoveryTag(key, hour))
+        assertNotEquals(SyncCrypto.discoveryTag(key, hour), SyncCrypto.discoveryTag(key, hour + 1))
+        assertEquals(16, SyncCrypto.discoveryTag(key, hour).length)
+        assertEquals(1L, SyncCrypto.currentHour(3_600_000L + 59_999L))
+    }
+
+    @Test
+    fun receive_refusesFramesOverTheLimitBeforeReadingThem() {
+        val key = SyncCrypto.masterKey(SyncCrypto.newPairingCode())
+        val link = Link()
+        var serverError: Throwable? = null
+
+        val server = thread {
+            try {
+                val channel = SyncCrypto.handshake(link.clientToServer, link.serverOut, key, isClient = false)
+                channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES)
+            } catch (e: Throwable) {
+                serverError = e
+            }
+        }
+        val client = SyncCrypto.handshake(link.serverToClient, link.clientOut, key, isClient = true)
+        client.send(ByteArray(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES + 1))
+        server.join()
+        assertTrue(serverError is java.io.IOException)
     }
 
     /** Two ends of a connection, as two pipes. */

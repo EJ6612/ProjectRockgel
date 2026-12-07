@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,8 +24,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import java.io.IOException
@@ -90,9 +89,6 @@ class SyncManager private constructor(context: Context) {
     private val pairingTransport =
         LanTransport(appContext, LanTransport.PAIRING_SERVICE, ::handlePairingIncoming, ::handlePairingFound)
 
-    // One sync at a time; both phones may connect to each other at once.
-    private val syncLock = Mutex()
-
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
@@ -110,8 +106,11 @@ class SyncManager private constructor(context: Context) {
     // Used from several threads (network callbacks, incoming connections).
     @Volatile private var visible = false
     @Volatile private var partnerAddress: InetSocketAddress? = null
-    // The pair's discovery tag while looking for the partner.
-    @Volatile private var discoveryTag: String? = null
+    // The pair's master key while looking for the partner, to check the
+    // discovery tags other phones announce.
+    @Volatile private var masterKey: ByteArray? = null
+    // Announces a new discovery tag every hour.
+    private var tagJob: Job? = null
     private var watchJob: Job? = null
 
     // What this phone had sent at the end of the last sync, so a sync is only
@@ -189,6 +188,8 @@ class SyncManager private constructor(context: Context) {
             transport.stop()
             watchJob?.cancel()
             watchJob = null
+            tagJob?.cancel()
+            tagJob = null
             partnerAddress = null
             _status.value = SyncStatus(SyncPhase.Off)
             return
@@ -199,16 +200,25 @@ class SyncManager private constructor(context: Context) {
             return
         }
         if (force) transport.stop()
-        val tag = SyncCrypto.discoveryTag(SyncCrypto.masterKey(pairing.secret))
-        discoveryTag = tag
+        val key = SyncCrypto.masterKey(pairing.secret)
+        masterKey = key
         try {
-            transport.start(mapOf(ATTR_TAG to tag))
+            transport.start(mapOf(ATTR_TAG to SyncCrypto.discoveryTag(key, SyncCrypto.currentHour())))
         } catch (e: IOException) {
             _status.value = SyncStatus(SyncPhase.Failed, "Couldn't use the network.")
             return
         }
         if (_status.value.phase != SyncPhase.Connected) _status.value = SyncStatus(SyncPhase.Searching)
         if (watchJob == null) watchJob = scope.launch { watchLocalChanges() }
+        if (tagJob == null) {
+            tagJob = scope.launch {
+                while (true) {
+                    // Just after the next hour starts, announce the new tag.
+                    delay(HOUR_MS - System.currentTimeMillis() % HOUR_MS + 1_000)
+                    restart()
+                }
+            }
+        }
     }
 
     /** Syncs a moment after anything changes here (edits made close together go in one sync). */
@@ -225,60 +235,74 @@ class SyncManager private constructor(context: Context) {
             }
     }
 
-    // Another phone is syncing on this network: is it the partner?
+    // Another phone is syncing on this network: is it the partner? The hour
+    // before and after are accepted too, in case the clocks differ a little.
     private fun handleSyncFound(attributes: Map<String, String>, address: InetSocketAddress) {
-        if (attributes[ATTR_TAG] != discoveryTag) return
+        val key = masterKey ?: return
+        val hour = SyncCrypto.currentHour()
+        val theirs = attributes[ATTR_TAG] ?: return
+        if ((hour - 1..hour + 1).none { SyncCrypto.discoveryTag(key, it) == theirs }) return
         partnerAddress = address
         scope.launch { syncWith(address) }
     }
 
-    /** Connects to the partner and syncs. */
+    /**
+     * Connects to the partner and syncs.
+     *
+     * No lock is held while waiting on the network: both phones may connect
+     * to each other at once, and the two syncs then run side by side (saving
+     * is one database transaction at a time anyway). A lock here could leave
+     * each phone waiting for the other.
+     */
     private suspend fun syncWith(address: InetSocketAddress) {
         val pairing = pairingStore.pairing.value ?: return
-        syncLock.withLock {
-            _status.value = SyncStatus(SyncPhase.Syncing)
+        _status.value = SyncStatus(SyncPhase.Syncing)
+        try {
+            transport.connect(address).use { socket ->
+                val channel = SyncCrypto.handshake(
+                    socket.getInputStream(), socket.getOutputStream(),
+                    SyncCrypto.masterKey(pairing.secret), isClient = true
+                )
+                session.run(channel, isClient = true, onTrusted = {
+                    socket.soTimeout = LanTransport.READ_TIMEOUT_MS
+                })
+            }
+            markSynced()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed(e)
+        }
+    }
+
+    /**
+     * Another phone connected. Runs on its own thread; LanTransport closes
+     * the socket afterwards. It is treated as a stranger, with short waits
+     * and small messages, until its first message proves it has the pairing
+     * secret.
+     */
+    private fun handleIncoming(socket: Socket) {
+        val pairing = pairingStore.pairing.value ?: return
+        var trusted = false
+        runBlocking {
             try {
-                transport.connect(address).use { socket ->
-                    val channel = SyncCrypto.handshake(
-                        socket.getInputStream(), socket.getOutputStream(),
-                        SyncCrypto.masterKey(pairing.secret), isClient = true
-                    )
-                    session.run(channel, isClient = true)
-                }
+                val channel = SyncCrypto.handshake(
+                    socket.getInputStream(), socket.getOutputStream(),
+                    SyncCrypto.masterKey(pairing.secret), isClient = false
+                )
+                session.run(channel, isClient = false, onTrusted = {
+                    trusted = true
+                    socket.soTimeout = LanTransport.READ_TIMEOUT_MS
+                    _status.value = SyncStatus(SyncPhase.Syncing)
+                })
+                // Changes made here later go to the partner once this
+                // phone's own discovery has found it too.
                 markSynced()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failed(e)
-            }
-        }
-    }
-
-    /** The partner connected to this phone. Runs on its own thread. */
-    private fun handleIncoming(socket: Socket) {
-        val pairing = pairingStore.pairing.value
-        if (pairing == null) {
-            runCatching { socket.close() }
-            return
-        }
-        runBlocking {
-            syncLock.withLock {
-                _status.value = SyncStatus(SyncPhase.Syncing)
-                try {
-                    socket.use {
-                        it.soTimeout = LanTransport.READ_TIMEOUT_MS
-                        val channel = SyncCrypto.handshake(
-                            it.getInputStream(), it.getOutputStream(),
-                            SyncCrypto.masterKey(pairing.secret), isClient = false
-                        )
-                        session.run(channel, isClient = false)
-                    }
-                    // Changes made here later go to the partner once this
-                    // phone's own discovery has found it too.
-                    markSynced()
-                } catch (e: Exception) {
-                    failed(e)
-                }
+                // A stranger's failed attempt isn't worth telling the user about.
+                if (trusted) failed(e)
             }
         }
     }
@@ -292,7 +316,7 @@ class SyncManager private constructor(context: Context) {
         if (!pairingBusy.compareAndSet(false, true)) return
         scope.launch {
             try {
-                pairOver(pairingTransport.connect(address, PAIRING_TIMEOUT_MS), isClient = true)
+                pairOver(pairingTransport.connect(address), isClient = true)
             } catch (e: IOException) {
                 pairingFailed()
             } finally {
@@ -307,7 +331,6 @@ class SyncManager private constructor(context: Context) {
             return
         }
         try {
-            socket.soTimeout = PAIRING_TIMEOUT_MS
             runBlocking { pairOver(socket, isClient = false) }
         } finally {
             pairingBusy.set(false)
@@ -324,8 +347,10 @@ class SyncManager private constructor(context: Context) {
 
                 // Names, so the screen can say which phone it is pairing with.
                 channel.send(PairingHello(myId, deviceName()).encode(PairingHello.serializer()))
-                val partner = channel.receive().decode(PairingHello.serializer())
+                val partner = channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingHello.serializer())
                 if (partner.deviceId == myId) throw IOException("Connected to itself")
+                // Now people need time to compare the codes.
+                it.soTimeout = PAIRING_TIMEOUT_MS
 
                 // The user compares the codes on both phones.
                 val answer = CompletableDeferred<Boolean>()
@@ -343,7 +368,7 @@ class SyncManager private constructor(context: Context) {
                 }
 
                 _pairingState.value = PairingState.WaitingForPartner(partner.deviceName)
-                if (!channel.receive().decode(PairingAnswer.serializer()).match) {
+                if (!channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingAnswer.serializer()).match) {
                     pairingTransport.stop()
                     _pairingState.value = PairingState.Failed("Your partner's phone didn't confirm the code.")
                     return
@@ -355,7 +380,7 @@ class SyncManager private constructor(context: Context) {
                         channel.send(PairingSecret(it).encode(PairingSecret.serializer()))
                     }
                 } else {
-                    channel.receive().decode(PairingSecret.serializer()).secret
+                    channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingSecret.serializer()).secret
                 }
                 if (!BackupCrypto.isValidRecoveryCode(secret)) throw IOException("Bad secret")
 
@@ -429,6 +454,7 @@ class SyncManager private constructor(context: Context) {
         const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
         private const val CHANGE_DELAY_MS = 2_000L
+        private const val HOUR_MS = 3_600_000L
         // How long pairing waits for the people to compare codes.
         private const val PAIRING_TIMEOUT_MS = 120_000
         // The announcement attribute holding the pair's discovery tag.

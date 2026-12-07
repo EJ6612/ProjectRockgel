@@ -10,6 +10,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -41,6 +42,7 @@ class LanTransport(
         .joinToString("") { "%02x".format(it) }
 
     private var serverSocket: ServerSocket? = null
+    private val active = AtomicInteger(0)
     private var registration: NsdManager.RegistrationListener? = null
     private var discovery: NsdManager.DiscoveryListener? = null
     private var attributes: Map<String, String>? = null
@@ -61,7 +63,26 @@ class LanTransport(
                 } catch (e: IOException) {
                     break // closed by stop()
                 }
-                thread(name = "sync-incoming", isDaemon = true) { onIncoming(socket) }
+                // A cap on connections being handled at once, so a stranger
+                // on the network can't use up the phone by opening many.
+                if (active.incrementAndGet() > MAX_INCOMING) {
+                    active.decrementAndGet()
+                    runCatching { socket.close() }
+                    continue
+                }
+                thread(name = "sync-incoming", isDaemon = true) {
+                    try {
+                        // Short until the other phone proves itself; the
+                        // handler can allow longer once it has.
+                        socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+                        onIncoming(socket)
+                    } catch (e: Exception) {
+                        // Never let one bad connection crash the app.
+                    } finally {
+                        runCatching { socket.close() }
+                        active.decrementAndGet()
+                    }
+                }
             }
         }
 
@@ -105,7 +126,7 @@ class LanTransport(
     }
 
     /** Opens a connection to the phone at [address]. */
-    fun connect(address: InetSocketAddress, readTimeoutMs: Int = READ_TIMEOUT_MS): Socket =
+    fun connect(address: InetSocketAddress, readTimeoutMs: Int = HANDSHAKE_TIMEOUT_MS): Socket =
         Socket().apply {
             connect(address, CONNECT_TIMEOUT_MS)
             soTimeout = readTimeoutMs
@@ -138,6 +159,10 @@ class LanTransport(
         /** Each phone's random instance ID, see [instanceId]. */
         const val ATTR_INSTANCE = "i"
         private const val CONNECT_TIMEOUT_MS = 5_000
+        /** How long to wait for a phone that hasn't proved itself yet. */
+        const val HANDSHAKE_TIMEOUT_MS = 5_000
+        /** How long to wait once it has. */
         const val READ_TIMEOUT_MS = 30_000
+        private const val MAX_INCOMING = 2
     }
 }
