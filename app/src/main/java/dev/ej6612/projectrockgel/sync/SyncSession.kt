@@ -35,14 +35,11 @@ class SyncSession(
 
         if (peerHello.protocol != SYNC_PROTOCOL_VERSION) throw IOException("Different sync version")
         if (peerHello.deviceId == myId) throw IOException("Connected to itself")
-        val knownPartner = pairing.partnerDeviceId
-        if (knownPartner != null && knownPartner != peerHello.deviceId) {
-            throw IOException("A different phone has this pairing code")
+        if (peerHello.deviceId != pairing.partnerDeviceId) {
+            throw IOException("A different phone has this pairing secret")
         }
-        // Remember the partner the first time, or a new name for it.
-        if (knownPartner == null || pairing.partnerName != peerHello.deviceName) {
-            store.setPartner(peerHello.deviceId, peerHello.deviceName)
-        }
+        // The partner renamed their phone.
+        if (pairing.partnerName != peerHello.deviceName) store.setPartnerName(peerHello.deviceName)
 
         val mine = engine.collectChanges(peerHello.sinceSeq, peerHello.deviceId)
         val theirs: SyncChangeSet

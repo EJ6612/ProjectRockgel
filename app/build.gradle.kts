@@ -56,8 +56,6 @@ dependencies {
     implementation(libs.androidx.emoji2.emojipicker)
     // Runs automatic backups on a schedule (SRS 7.1).
     implementation(libs.androidx.work.runtime.ktx)
-    // Shows and scans the QR code that pairs partners' phones for sync.
-    implementation(libs.zxing.android.embedded)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

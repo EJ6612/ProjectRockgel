@@ -13,41 +13,44 @@ import java.security.SecureRandom
 import kotlin.concurrent.thread
 
 /**
- * Finds the partner's phone on the same Wi-Fi network and connects to it
- * directly. Nothing goes through the internet.
+ * Finds other phones running the app on the same Wi-Fi network and connects
+ * to them directly. Nothing goes through the internet.
  *
- * Both phones listen for connections on a free port and announce it on the
+ * The phone listens for connections on a free port and announces it on the
  * local network with Android's network service discovery (mDNS / DNS-SD,
- * the same system as Apple's Bonjour). Each announcement carries the pair's
- * discovery tag (SyncCrypto.discoveryTag), so the phones recognise each
- * other and ignore everyone else.
+ * the same system as Apple's Bonjour), with a few attributes that say who
+ * it is looking for. Used for syncing ([SYNC_SERVICE]: the attribute is the
+ * pair's discovery tag) and for pairing ([PAIRING_SERVICE]).
  *
+ * @param serviceType [SYNC_SERVICE] or [PAIRING_SERVICE].
  * @param onIncoming called on a background thread for each phone that connects.
- * @param onPartnerFound called when the partner's phone is found (or found again).
+ * @param onFound called with another phone's attributes and address when it
+ *   is found (this phone's own announcement is skipped).
  */
 class LanTransport(
     context: Context,
+    private val serviceType: String,
     private val onIncoming: (Socket) -> Unit,
-    private val onPartnerFound: (InetSocketAddress) -> Unit
+    private val onFound: (attributes: Map<String, String>, address: InetSocketAddress) -> Unit
 ) {
     private val nsd = context.applicationContext.getSystemService(NsdManager::class.java)
 
     // Random each time, so this phone can skip its own announcement
     // without announcing anything that identifies it.
-    private val instanceId = ByteArray(6).also(SecureRandom()::nextBytes)
+    val instanceId: String = ByteArray(6).also(SecureRandom()::nextBytes)
         .joinToString("") { "%02x".format(it) }
 
     private var serverSocket: ServerSocket? = null
     private var registration: NsdManager.RegistrationListener? = null
     private var discovery: NsdManager.DiscoveryListener? = null
-    private var tag: String? = null
+    private var attributes: Map<String, String>? = null
 
-    /** Starts listening and looking for the partner with discovery [tag]. */
+    /** Starts listening, announcing [attributes], and looking for other phones. */
     @Synchronized
-    fun start(tag: String) {
-        if (this.tag == tag && serverSocket != null) return
+    fun start(attributes: Map<String, String>) {
+        if (this.attributes == attributes && serverSocket != null) return
         stop()
-        this.tag = tag
+        this.attributes = attributes
 
         val server = ServerSocket(0)
         serverSocket = server
@@ -64,9 +67,9 @@ class LanTransport(
 
         val info = NsdServiceInfo().apply {
             serviceName = SERVICE_NAME
-            serviceType = SERVICE_TYPE
+            serviceType = this@LanTransport.serviceType
             port = server.localPort
-            setAttribute(ATTR_TAG, tag)
+            attributes.forEach { (key, value) -> setAttribute(key, value) }
             setAttribute(ATTR_INSTANCE, instanceId)
         }
         val registrationListener = object : NsdManager.RegistrationListener {
@@ -87,7 +90,7 @@ class LanTransport(
             override fun onServiceFound(info: NsdServiceInfo) = resolve(info)
         }
         discovery = discoveryListener
-        nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
+        nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
     }
 
     @Synchronized
@@ -98,41 +101,42 @@ class LanTransport(
         discovery = null
         runCatching { serverSocket?.close() }
         serverSocket = null
-        tag = null
+        attributes = null
     }
 
-    /** Opens a connection to the partner's phone at [address]. */
-    fun connect(address: InetSocketAddress): Socket =
+    /** Opens a connection to the phone at [address]. */
+    fun connect(address: InetSocketAddress, readTimeoutMs: Int = READ_TIMEOUT_MS): Socket =
         Socket().apply {
             connect(address, CONNECT_TIMEOUT_MS)
-            soTimeout = READ_TIMEOUT_MS
+            soTimeout = readTimeoutMs
         }
 
-    // Looks up a found phone's address and checks it is the partner.
+    // Looks up a found phone's address and attributes.
     @Suppress("DEPRECATION") // resolveService still works, and is simpler for one partner.
     private fun resolve(found: NsdServiceInfo) {
         nsd.resolveService(found, object : NsdManager.ResolveListener {
             override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
             override fun onServiceResolved(info: NsdServiceInfo) {
-                val attributes = info.attributes
-                val theirTag = attributes[ATTR_TAG]?.decodeToString()
-                val theirInstance = attributes[ATTR_INSTANCE]?.decodeToString()
-                if (theirTag != tag || theirInstance == instanceId) return
+                val theirs = info.attributes.mapValues { (_, value) -> value?.decodeToString().orEmpty() }
+                if (theirs[ATTR_INSTANCE] == instanceId) return
                 val host: InetAddress = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     info.hostAddresses.firstOrNull()
                 } else {
                     info.host
                 } ?: return
-                onPartnerFound(InetSocketAddress(host, info.port))
+                onFound(theirs, InetSocketAddress(host, info.port))
             }
         })
     }
 
     companion object {
-        const val SERVICE_TYPE = "_rockgel-sync._tcp."
+        /** Paired phones syncing. */
+        const val SYNC_SERVICE = "_rockgel-sync._tcp."
+        /** Phones on the pairing screen. */
+        const val PAIRING_SERVICE = "_rockgel-pair._tcp."
         private const val SERVICE_NAME = "Rockgel"
-        private const val ATTR_TAG = "t"
-        private const val ATTR_INSTANCE = "i"
+        /** Each phone's random instance ID, see [instanceId]. */
+        const val ATTR_INSTANCE = "i"
         private const val CONNECT_TIMEOUT_MS = 5_000
         const val READ_TIMEOUT_MS = 30_000
     }

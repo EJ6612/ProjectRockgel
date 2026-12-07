@@ -71,3 +71,17 @@ data class SyncChange(
 
 @Serializable
 data class SyncProfile(val profile: BackupProfile, val updatedAt: Long)
+
+// ---- Pairing (inside PairingCrypto's channel) ----
+
+/** Sent by both phones once the pairing handshake is done. */
+@Serializable
+data class PairingHello(val deviceId: String, val deviceName: String)
+
+/** Whether the user said both phones show the same comparison code. */
+@Serializable
+data class PairingAnswer(val match: Boolean)
+
+/** Sent by the client once both users said the codes match: the secret to sync with. */
+@Serializable
+data class PairingSecret(val secret: String)

@@ -6,30 +6,72 @@ in `app/src/main/java/dev/ej6612/projectrockgel/sync/`.
 
 ## Overview
 
-- **Pairing:** two phones share one random **pairing code**, which only ever passes from one
-  phone to the other by QR code or by typing it in.
+- **Pairing:** the phones agree on a key over the network, and both partners confirm that their
+  phones show the same 6-digit comparison code. The phones then share a long random **pairing
+  secret**, which they use for every later sync.
 - **Transport today:** the phones find each other on the same Wi-Fi with DNS-SD (mDNS), then
   connect directly over TCP. No server is involved.
 - **Encryption:** every message is encrypted and authenticated with keys derived from the
-  pairing code. A future relay server could carry the same byte stream (see
+  pairing secret. A future relay server could carry the same byte stream (see
   [Relay servers](#relay-servers-future)) without being able to read it.
 - **Merging:** each row is merged on its own, and the most recent change wins.
 
 ## Pairing
 
-The pairing code has the same alphabet and length as a backup recovery code (see
-`backup-format.md`): 24 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. It is shown in groups
-of four and normalized (upper case, no spaces or dashes) before use.
+Both phones must be on the same Wi-Fi with the pairing screen open. The pairing works like
+Bluetooth's numeric comparison.
 
-The QR code holds `rockgel-pair:1:<CODE>`. The phone that made the code learns the partner's
-device ID from the partner's first connection. A phone is paired with one partner at a time.
+**Finding each other.** Each phone listens on a free TCP port and registers a DNS-SD service of
+type `_rockgel-pair._tcp`, with a TXT attribute `i` holding a random value. When a phone finds
+another phone's service, the one with the lower `i` (compared as text) connects. The other one
+waits for the connection.
+
+**Handshake.** Each phone generates a new P-256 (secp256r1) key pair and a random 16-byte nonce.
+Keys are sent as X.509 SubjectPublicKeyInfo DER, each preceded by a 2-byte big-endian length (at
+most 256).
+
+1. Client to server: `"RGP1"` (ASCII).
+2. Server to client: `commitment = SHA-256(serverKey || serverNonce)` (32 bytes).
+3. Client to server: `clientKey` and `clientNonce`.
+4. Server to client: `serverKey` and `serverNonce`.
+5. The client checks the commitment, and stops if it doesn't match.
+
+Because the server commits to its key before it sees the client's, a phone in the middle gets
+exactly one guess at the comparison code: a 1-in-1,000,000 chance.
+
+**Keys.** Both phones then work out the same values:
+
+```
+shared     = ECDH(own private key, other public key)                 # 32 bytes
+transcript = SHA-256(clientKey || serverKey || clientNonce || serverNonce)
+code       = (first 4 bytes of HMAC-SHA256(shared, "comparison code" || transcript), unsigned
+              big-endian) mod 1,000,000, written as 6 digits with leading zeros
+c2s, s2c   = HKDF(ikm = shared, salt = transcript,
+                  info = "pairing client to server" | "pairing server to client", 32)
+```
+
+From here on, messages are frames as in [Connection](#connection), with the associated data
+`"RGP1"`.
+
+**Messages.** All messages are JSON, sent inside the encrypted channel:
+
+1. Both phones send `{"deviceId": "…", "deviceName": "Pixel 8"}`.
+2. Both show `code` and the other phone's name. Each user taps **They match** or **No**.
+3. Both send `{"match": true}` (or `false`), then read the other's answer.
+4. If both answered `true`, the client sends `{"secret": "<24 characters>"}`.
+   - The secret uses the backup recovery code's alphabet: 120 random bits.
+   - Both phones store it with the partner's `deviceId` and `deviceName`.
+   - Pairing is then finished.
+
+A phone is paired with one partner at a time. If either answer is `false`, or anything fails,
+nothing is stored.
 
 ## Keys
 
 All keys come from HKDF-SHA256 (RFC 5869):
 
 ```
-master        = HKDF(ikm = ASCII(normalized code), salt = "rockgel-sync-v1", info = "master", 32)
+master        = HKDF(ikm = ASCII(pairing secret), salt = "rockgel-sync-v1", info = "master", 32)
 discoveryTag  = hex(HMAC-SHA256(master, "discovery")[0..8])            # 16 hex characters
 c2s, s2c      = HKDF(ikm = master, salt = clientNonce || serverNonce,
                      info = "client to server" | "server to client", 32)
@@ -67,7 +109,7 @@ pairing.
    - `length` covers the ciphertext and its 16-byte tag. It is at most 32 MiB.
    - `nonce` is 12 bytes: four zero bytes, then a 64-bit big-endian counter starting at 0. Each
      direction has its own counter.
-   - A frame that fails to decrypt means the other phone has a different pairing code (or the
+   - A frame that fails to decrypt means the other phone has a different pairing secret (or the
      data was changed). The connection is then closed.
 
 ## Messages
@@ -163,8 +205,10 @@ The connection is a plain byte stream, so a relay server can sit in the middle:
 - Both phones would connect to the relay.
 - The relay would match them by a value derived from `master`, such as another HMAC label, and
   pass bytes through.
+- Pairing would still happen on the same Wi-Fi, so the comparison code keeps a relay from
+  standing in the middle.
 - The relay only ever sees `"RGS1"`, the nonces and encrypted frames.
 
 The handshake has no forward secrecy: anyone who records the traffic and later learns the
-pairing code could decrypt it. A relay version should add an ephemeral key exchange (X25519) and
+pairing secret could decrypt it. A relay version should add an ephemeral key exchange (X25519) and
 raise `protocol`.

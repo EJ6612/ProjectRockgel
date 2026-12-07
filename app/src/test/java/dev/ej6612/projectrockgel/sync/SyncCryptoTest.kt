@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
@@ -94,10 +95,30 @@ class SyncCryptoTest {
     }
 
     @Test
-    fun parsePairingCode_acceptsQrAndTypedForms() {
-        val code = SyncCrypto.newPairingCode()
-        assertEquals(code, SyncManager.parsePairingCode(SyncManager.qrPayload(code)))
-        assertEquals(code, SyncManager.parsePairingCode(code.lowercase().chunked(4).joinToString("-")))
-        assertNull(SyncManager.parsePairingCode("https://example.com"))
+    fun pairing_bothPhonesShowTheSameCode_andCanTalk() {
+        val link = Link()
+        var serverResult: PairingCrypto.Result? = null
+        var serverGot: String? = null
+
+        val server = thread {
+            serverResult = PairingCrypto.handshake(link.clientToServer, link.serverOut, isClient = false)
+            serverGot = serverResult!!.channel.receive().decodeToString()
+        }
+        val client = PairingCrypto.handshake(link.serverToClient, link.clientOut, isClient = true)
+        client.channel.send("hello".toByteArray())
+        server.join()
+
+        assertEquals(6, client.comparisonCode.length)
+        assertTrue(client.comparisonCode.all { it.isDigit() })
+        assertEquals(client.comparisonCode, serverResult?.comparisonCode)
+        assertEquals("hello", serverGot)
+    }
+
+    @Test
+    fun comparisonCode_isSixDigitsWithLeadingZeros() {
+        repeat(200) {
+            val code = PairingCrypto.comparisonCode(SyncCrypto.newNonce(), SyncCrypto.newNonce())
+            assertTrue(code, code.length == 6 && code.all { it.isDigit() })
+        }
     }
 }

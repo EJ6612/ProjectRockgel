@@ -18,11 +18,11 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * The cryptography of partner sync. See docs/sync-protocol.md.
  *
- * The two phones share one random **pairing code**, passed from one to the
- * other by QR code (or typed in) and never sent over the network. Every
- * connection derives fresh keys from it, so only the two paired phones can
- * read or send sync messages, whatever network carries them: today the
- * local Wi-Fi, later possibly a relay server that only sees encrypted data.
+ * The two phones share one random **pairing secret**, agreed during pairing
+ * (see PairingCrypto) and kept on each phone. Every connection derives
+ * fresh keys from it, so only the two paired phones can read or send sync
+ * messages, whatever network carries them: today the local Wi-Fi, later
+ * possibly a relay server that only sees encrypted data.
  *
  * Uses only standard methods (HMAC-SHA256, HKDF, AES-256-GCM) that every
  * platform has built in.
@@ -38,16 +38,13 @@ object SyncCrypto {
 
     private val random = SecureRandom()
 
-    /**
-     * Makes a new pairing code. The same alphabet and length as a backup
-     * recovery code, so it can also be typed in by hand.
-     */
+    /** Makes a new pairing secret: 24 random characters, 120 bits. */
     fun newPairingCode(): String = BackupCrypto.generateRecoveryCode()
 
-    /** The 32-byte master key from a pairing code (in any typed form). */
-    fun masterKey(pairingCode: String): ByteArray =
+    /** The 32-byte master key from a pairing secret. */
+    fun masterKey(secret: String): ByteArray =
         hkdf(
-            secret = BackupCrypto.normalizeRecoveryCode(pairingCode).toByteArray(Charsets.US_ASCII),
+            secret = BackupCrypto.normalizeRecoveryCode(secret).toByteArray(Charsets.US_ASCII),
             salt = "rockgel-sync-v1".toByteArray(),
             info = "master".toByteArray(),
             length = 32
@@ -55,7 +52,7 @@ object SyncCrypto {
 
     /**
      * A short label both paired phones advertise on the network, so they can
-     * find each other among other phones. Made from the pairing code, so it
+     * find each other among other phones. Made from the pairing secret, so it
      * says nothing to anyone else (other than that the same pair is around).
      */
     fun discoveryTag(masterKey: ByteArray): String =
@@ -144,7 +141,7 @@ object SyncCrypto {
     }
 }
 
-/** The other phone doesn't have the same pairing code, or a message was changed. */
+/** The other phone doesn't have the same pairing secret, or a message was changed. */
 class NotPairedException : IOException("The other phone isn't paired with this one")
 
 /**
@@ -159,7 +156,9 @@ class SecureChannel internal constructor(
     private val input: DataInputStream,
     private val output: DataOutputStream,
     sendKey: ByteArray,
-    receiveKey: ByteArray
+    receiveKey: ByteArray,
+    /** Checked with every message: the protocol's MAGIC, so sync and pairing messages can't be swapped. */
+    private val aad: ByteArray = SyncCrypto.MAGIC
 ) {
     private val sendKey = SecretKeySpec(sendKey, "AES")
     private val receiveKey = SecretKeySpec(receiveKey, "AES")
@@ -169,7 +168,7 @@ class SecureChannel internal constructor(
     fun send(message: ByteArray) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, sendKey, GCMParameterSpec(128, nonce(sendCounter++)))
-        cipher.updateAAD(SyncCrypto.MAGIC)
+        cipher.updateAAD(aad)
         val sealed = cipher.doFinal(message)
         output.writeInt(sealed.size)
         output.write(sealed)
@@ -186,7 +185,7 @@ class SecureChannel internal constructor(
         val sealed = ByteArray(size).also(input::readFully)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, receiveKey, GCMParameterSpec(128, nonce(receiveCounter++)))
-        cipher.updateAAD(SyncCrypto.MAGIC)
+        cipher.updateAAD(aad)
         return try {
             cipher.doFinal(sealed)
         } catch (_: AEADBadTagException) {

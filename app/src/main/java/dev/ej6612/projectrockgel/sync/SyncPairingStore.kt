@@ -10,26 +10,23 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * This phone's partner sync pairing.
  *
- * @property pairingCode the shared secret, from the QR code.
- * @property partnerDeviceId the partner phone's sync ID; null until it has
- *   connected once (the phone that showed the QR code learns it then).
+ * @property secret the shared secret agreed during pairing.
+ * @property partnerDeviceId the partner phone's sync ID.
  * @property partnerName the partner phone's name, e.g. "Pixel 8".
  * @property lastReceivedSeq the partner's latest change number received;
  *   the next sync asks only for changes after it.
  * @property lastSyncAt when the last sync finished, milliseconds since 1970; 0 if never.
- * @property madeHere true on the phone that made the code (and shows the QR code).
  */
 data class SyncPairing(
-    val pairingCode: String,
-    val partnerDeviceId: String?,
-    val partnerName: String?,
+    val secret: String,
+    val partnerDeviceId: String,
+    val partnerName: String,
     val lastReceivedSeq: Long,
-    val lastSyncAt: Long,
-    val madeHere: Boolean
+    val lastSyncAt: Long
 )
 
 /**
- * Keeps the pairing. The code is stored encrypted with a Keystore key
+ * Keeps the pairing. The secret is stored encrypted with a Keystore key
  * ([KeystoreSecrets]); the rest isn't secret.
  */
 class SyncPairingStore(context: Context) {
@@ -43,34 +40,29 @@ class SyncPairingStore(context: Context) {
     /** The pairing, or null if this phone isn't paired. */
     val pairing: StateFlow<SyncPairing?> = _pairing.asStateFlow()
 
-    /**
-     * Starts a new pairing with [code], replacing any old one.
-     * @param madeHere true if this phone made the code, false if it was scanned or typed.
-     */
+    /** Saves a new pairing, replacing any old one. */
     @Synchronized
-    fun pair(code: String, madeHere: Boolean) {
-        secrets.put(KEY_CODE, code)
+    fun pair(secret: String, partnerDeviceId: String, partnerName: String) {
+        secrets.put(KEY_SECRET, secret)
         preferences.edit {
             clear()
-            putBoolean(KEY_MADE_HERE, madeHere)
+            putString(KEY_PARTNER_ID, partnerDeviceId)
+            putString(KEY_PARTNER_NAME, partnerName)
         }
         _pairing.value = load()
     }
 
     @Synchronized
     fun unpair() {
-        secrets.remove(KEY_CODE)
+        secrets.remove(KEY_SECRET)
         preferences.edit { clear() }
         _pairing.value = null
     }
 
-    /** Records the partner phone, the first time it connects. */
+    /** Records a new name for the partner's phone. */
     @Synchronized
-    fun setPartner(deviceId: String, name: String) {
-        preferences.edit {
-            putString(KEY_PARTNER_ID, deviceId)
-            putString(KEY_PARTNER_NAME, name)
-        }
+    fun setPartnerName(name: String) {
+        preferences.edit { putString(KEY_PARTNER_NAME, name) }
         _pairing.value = load()
     }
 
@@ -85,23 +77,22 @@ class SyncPairingStore(context: Context) {
     }
 
     private fun load(): SyncPairing? {
-        val code = secrets.get(KEY_CODE) ?: return null
+        val secret = secrets.get(KEY_SECRET) ?: return null
+        val partnerId = preferences.getString(KEY_PARTNER_ID, null) ?: return null
         return SyncPairing(
-            pairingCode = code,
-            partnerDeviceId = preferences.getString(KEY_PARTNER_ID, null),
-            partnerName = preferences.getString(KEY_PARTNER_NAME, null),
+            secret = secret,
+            partnerDeviceId = partnerId,
+            partnerName = preferences.getString(KEY_PARTNER_NAME, null).orEmpty(),
             lastReceivedSeq = preferences.getLong(KEY_RECEIVED_SEQ, 0L),
-            lastSyncAt = preferences.getLong(KEY_LAST_SYNC_AT, 0L),
-            madeHere = preferences.getBoolean(KEY_MADE_HERE, false)
+            lastSyncAt = preferences.getLong(KEY_LAST_SYNC_AT, 0L)
         )
     }
 
     private companion object {
-        const val KEY_CODE = "pairing_code"
+        const val KEY_SECRET = "pairing_secret"
         const val KEY_PARTNER_ID = "partner_device_id"
         const val KEY_PARTNER_NAME = "partner_name"
         const val KEY_RECEIVED_SEQ = "last_received_seq"
         const val KEY_LAST_SYNC_AT = "last_sync_at"
-        const val KEY_MADE_HERE = "made_here"
     }
 }

@@ -1,40 +1,32 @@
 package dev.ej6612.projectrockgel.ui.screens
 
-import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,17 +34,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.zxing.BarcodeFormat
-import com.journeyapps.barcodescanner.BarcodeEncoder
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
-import dev.ej6612.projectrockgel.backup.BackupCrypto
+import dev.ej6612.projectrockgel.sync.PairingState
 import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.sync.SyncPairing
 import dev.ej6612.projectrockgel.sync.SyncPhase
@@ -67,27 +56,26 @@ import java.time.format.FormatStyle
  * Partner sync: pairs this phone with the partner's, then keeps both up to
  * date whenever they are on the same Wi-Fi with the app open.
  *
- * Pairing: one phone shows a QR code, the other scans it (or types the code
- * under it). The code is the secret that encrypts every sync; it never goes
- * over the network.
+ * Pairing: both partners tap Pair on the same Wi-Fi. The phones find each
+ * other and both show a 6-digit code; if the codes match, the partners
+ * confirm on both phones. See PairingCrypto.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
     val pairing by viewModel.pairing.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val pairingState by viewModel.pairingState.collectAsStateWithLifecycle()
 
     var confirmUnpair by rememberSaveable { mutableStateOf(false) }
-    var typingCode by rememberSaveable { mutableStateOf(false) }
 
     // What to do once the local network permission is answered (Android 17+).
     var afterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { granted ->
         viewModel.permissionChanged()
-        afterPermission?.invoke()
+        if (granted) afterPermission?.invoke()
         afterPermission = null
     }
     // Runs [action], asking for the local network permission first if needed.
@@ -97,18 +85,6 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
         } else {
             afterPermission = action
             permissionLauncher.launch(SyncManager.LOCAL_NETWORK_PERMISSION)
-        }
-    }
-
-    // The QR scanner. It asks for the camera itself.
-    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        result.contents?.let(viewModel::pairWith)
-    }
-
-    LaunchedEffect(viewModel.message) {
-        viewModel.message?.let {
-            snackbarHostState.showSnackbar(it)
-            viewModel.messageShown()
         }
     }
 
@@ -123,7 +99,6 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
                 }
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -133,36 +108,38 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            val current = pairing
-            when {
-                current == null -> NotPaired(
-                    onShowCode = { withPermission(viewModel::showPairingCode) },
-                    onScan = {
-                        withPermission {
-                            scanLauncher.launch(
-                                ScanOptions()
-                                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                    .setPrompt("Scan the code on your partner's phone")
-                                    .setBeepEnabled(false)
-                                    .setOrientationLocked(false)
-                            )
-                        }
-                    },
-                    onType = { withPermission { typingCode = true } }
+            when (val state = pairingState) {
+                PairingState.Idle, is PairingState.Paired, is PairingState.Failed -> {
+                    val current = pairing
+                    if (current == null) {
+                        NotPaired(
+                            problem = (state as? PairingState.Failed)?.message,
+                            onPair = { withPermission(viewModel::startPairing) }
+                        )
+                    } else {
+                        Paired(
+                            pairing = current,
+                            status = status,
+                            onSyncNow = viewModel::syncNow,
+                            onPairAgain = { withPermission(viewModel::startPairing) },
+                            onUnpair = { confirmUnpair = true }
+                        )
+                    }
+                }
+
+                PairingState.Searching -> Searching(onCancel = viewModel::cancelPairing)
+
+                is PairingState.Compare -> Compare(
+                    code = state.code,
+                    partnerName = state.partnerName,
+                    onAnswer = viewModel::answerComparison
                 )
 
-                current.partnerDeviceId == null -> WaitingForPartner(
-                    pairing = current,
-                    status = status,
-                    onCancel = viewModel::unpair
-                )
-
-                else -> Paired(
-                    pairing = current,
-                    status = status,
-                    onSyncNow = viewModel::syncNow,
-                    onUnpair = { confirmUnpair = true }
-                )
+                is PairingState.WaitingForPartner -> {
+                    Text("Now confirm on ${state.partnerName}.", style = MaterialTheme.typography.titleMedium)
+                    CircularProgressIndicator()
+                    TextButton(onClick = viewModel::cancelPairing) { Text("Cancel") }
+                }
             }
 
             if (status.phase == SyncPhase.NeedsPermission) {
@@ -179,13 +156,23 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
 
             Text(
                 "Your plans go straight from one phone to the other over your Wi-Fi, " +
-                        "encrypted with your pairing code. They never go to a server. Both " +
-                        "phones need to be on the same Wi-Fi network with the app open. " +
-                        "If you both change the same thing, the most recent change is kept.",
+                        "encrypted. They never go to a server. Both phones need to be on the " +
+                        "same Wi-Fi network with the app open. If you both change the same " +
+                        "thing, the most recent change is kept.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+
+    // A pairing that just finished: say so once.
+    (pairingState as? PairingState.Paired)?.let { paired ->
+        AlertDialog(
+            onDismissRequest = viewModel::pairingResultShown,
+            title = { Text("Paired") },
+            text = { Text("This phone now syncs with ${paired.partnerName}.") },
+            confirmButton = { TextButton(onClick = viewModel::pairingResultShown) { Text("OK") } }
+        )
     }
 
     if (confirmUnpair) {
@@ -204,110 +191,89 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
             }
         )
     }
-
-    if (typingCode) {
-        TypeCodeDialog(
-            onSubmit = { code ->
-                typingCode = false
-                viewModel.pairWith(code)
-            },
-            onDismiss = { typingCode = false }
-        )
-    }
 }
 
 @Composable
-private fun NotPaired(onShowCode: () -> Unit, onScan: () -> Unit, onType: () -> Unit) {
+private fun NotPaired(problem: String?, onPair: () -> Unit) {
     Text(
         "Pair with your partner's phone to plan together. Everything you both add, " +
                 "change or tick off is shared between your phones.",
         style = MaterialTheme.typography.bodyMedium
     )
     Text(
-        "On one phone, tap Show pairing code. On the other, tap Scan partner's code.",
+        "Connect both phones to the same Wi-Fi, open this screen on both, and tap Pair on both.",
         style = MaterialTheme.typography.bodyMedium
     )
-    Button(onClick = onShowCode, modifier = Modifier.fillMaxWidth()) {
-        Text("Show pairing code")
+    if (problem != null) {
+        Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
     }
-    OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
-        Text("Scan partner's code")
-    }
-    TextButton(onClick = onType, modifier = Modifier.fillMaxWidth()) {
-        Text("Type a code instead")
-    }
+    Button(onClick = onPair, modifier = Modifier.fillMaxWidth()) { Text("Pair") }
 }
 
-/** The QR code (and the same code as text), until the partner's phone connects. */
 @Composable
-private fun WaitingForPartner(pairing: SyncPairing, status: SyncStatus, onCancel: () -> Unit) {
-    val payload = SyncViewModel.qrPayload(pairing)
-    val qr: Bitmap? = remember(payload) {
-        runCatching { BarcodeEncoder().encodeBitmap(payload, BarcodeFormat.QR_CODE, 600, 600) }.getOrNull()
+private fun Searching(onCancel: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        Text("Looking for your partner's phone…", style = MaterialTheme.typography.titleMedium)
     }
-
-    // The phone that scanned the code just waits.
-    if (!pairing.madeHere) {
-        Text(
-            if (status.phase == SyncPhase.Failed) status.problem.orEmpty()
-            else "Connecting to your partner's phone… Make sure it is on the same Wi-Fi with " +
-                    "this screen open.",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        TextButton(onClick = onCancel) { Text("Cancel") }
-        return
-    }
-
     Text(
-        "Scan this code with your partner's phone (Profile, Partner sync, Scan partner's code).",
+        "On your partner's phone, open Profile, Partner sync, and tap Pair. Both phones " +
+                "need to be on the same Wi-Fi.",
         style = MaterialTheme.typography.bodyMedium
-    )
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (qr != null) {
-            // Always dark on white, so scanners can read it in dark mode too.
-            Box(
-                Modifier
-                    .background(Color.White, RoundedCornerShape(12.dp))
-                    .padding(12.dp)
-            ) {
-                Image(
-                    bitmap = qr.asImageBitmap(),
-                    contentDescription = "Pairing QR code",
-                    modifier = Modifier.size(240.dp)
-                )
-            }
-        }
-        Text(
-            text = BackupCrypto.formatRecoveryCode(pairing.pairingCode),
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = 12.dp)
-        )
-    }
-    Text(
-        if (status.phase == SyncPhase.Failed) status.problem.orEmpty()
-        else "Waiting for your partner's phone…",
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (status.phase == SyncPhase.Failed) MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Text(
-        "Keep this code private: anyone with it can sync with your plans.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     TextButton(onClick = onCancel) { Text("Cancel") }
 }
 
+/** The 6-digit code both phones show, and the question. */
 @Composable
-private fun Paired(pairing: SyncPairing, status: SyncStatus, onSyncNow: () -> Unit, onUnpair: () -> Unit) {
+private fun Compare(code: String, partnerName: String, onAnswer: (Boolean) -> Unit) {
+    Text("Found $partnerName", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "Check that both phones show this code:",
+        style = MaterialTheme.typography.bodyMedium
+    )
+    // "482 913", read out digit by digit by screen readers.
+    val shown = code.chunked(3).joinToString(" ")
+    Text(
+        text = shown,
+        style = MaterialTheme.typography.displayMedium,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .semantics { contentDescription = code.toList().joinToString(" ") }
+    )
+    Text(
+        "If the codes are different, tap No: another phone may be trying to pair.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { onAnswer(false) }, modifier = Modifier.weight(1f)) { Text("No") }
+        Button(onClick = { onAnswer(true) }, modifier = Modifier.weight(1f)) { Text("They match") }
+    }
+}
+
+@Composable
+private fun Paired(
+    pairing: SyncPairing,
+    status: SyncStatus,
+    onSyncNow: () -> Unit,
+    onPairAgain: () -> Unit,
+    onUnpair: () -> Unit
+) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Paired with", style = MaterialTheme.typography.labelLarge)
-            Text(pairing.partnerName ?: "Your partner's phone", style = MaterialTheme.typography.titleLarge)
-            Text(statusText(status, pairing.lastSyncAt), style = MaterialTheme.typography.bodyMedium,
+            Text(pairing.partnerName.ifBlank { "Your partner's phone" }, style = MaterialTheme.typography.titleLarge)
+            Text(
+                statusText(status, pairing.lastSyncAt),
+                style = MaterialTheme.typography.bodyMedium,
                 color = if (status.phase == SyncPhase.Failed) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurfaceVariant)
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
     Button(
@@ -317,7 +283,11 @@ private fun Paired(pairing: SyncPairing, status: SyncStatus, onSyncNow: () -> Un
     ) {
         Text(if (status.phase == SyncPhase.Syncing) "Syncing…" else "Sync now")
     }
-    TextButton(onClick = onUnpair) { Text("Stop syncing") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // e.g. after the partner reinstalled the app or got a new phone.
+        TextButton(onClick = onPairAgain) { Text("Pair again") }
+        TextButton(onClick = onUnpair) { Text("Stop syncing") }
+    }
 }
 
 private fun statusText(status: SyncStatus, lastSyncAt: Long): String {
@@ -333,39 +303,6 @@ private fun statusText(status: SyncStatus, lastSyncAt: Long): String {
         SyncPhase.Connected -> "Up to date. $last"
         SyncPhase.Searching -> "Looking for your partner's phone on this Wi-Fi. $last"
         SyncPhase.Failed -> "${status.problem.orEmpty()} $last"
-        SyncPhase.NeedsPermission -> last
-        SyncPhase.Off -> last
+        SyncPhase.NeedsPermission, SyncPhase.Off -> last
     }
-}
-
-/** Typing the code shown under the partner's QR code. */
-@Composable
-private fun TypeCodeDialog(onSubmit: (String) -> Unit, onDismiss: () -> Unit) {
-    var typed by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Enter pairing code") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Type the code shown under the QR code on your partner's phone.")
-                OutlinedTextField(
-                    value = typed,
-                    onValueChange = { typed = it },
-                    singleLine = true,
-                    placeholder = { Text("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX") },
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Characters,
-                        autoCorrectEnabled = false
-                    )
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onSubmit(typed) },
-                enabled = BackupCrypto.isValidRecoveryCode(typed)
-            ) { Text("Pair") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
 }

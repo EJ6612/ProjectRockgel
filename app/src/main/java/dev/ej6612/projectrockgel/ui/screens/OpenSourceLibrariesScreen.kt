@@ -80,11 +80,6 @@ private val OpenSourceLibraries = listOf(
         url = "https://developer.android.com/jetpack/androidx/releases/work"
     ),
     OpenSourceLibrary(
-        name = "ZXing Android Embedded (QR codes)",
-        license = "Apache License 2.0",
-        url = "https://github.com/journeyapps/zxing-android-embedded"
-    ),
-    OpenSourceLibrary(
         name = "Kotlin Standard Library",
         license = "Apache License 2.0",
         url = "https://github.com/JetBrains/kotlin"

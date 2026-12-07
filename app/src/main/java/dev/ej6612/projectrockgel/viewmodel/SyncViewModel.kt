@@ -1,11 +1,9 @@
 package dev.ej6612.projectrockgel.viewmodel
 
 import android.app.Application
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import dev.ej6612.projectrockgel.sync.PairingState
 import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.sync.SyncPairing
 import dev.ej6612.projectrockgel.sync.SyncStatus
@@ -18,39 +16,24 @@ class SyncViewModel(application: Application) : ViewModel() {
 
     val status: StateFlow<SyncStatus> = manager.status
     val pairing: StateFlow<SyncPairing?> = manager.pairing
-
-    /** A short message to show once, or null. */
-    var message by mutableStateOf<String?>(null)
-        private set
-
-    fun messageShown() {
-        message = null
-    }
+    val pairingState: StateFlow<PairingState> = manager.pairingState
 
     fun hasNetworkPermission() = manager.hasNetworkPermission()
 
     /** Call after the user answers the local network permission request. */
     fun permissionChanged() = manager.onAppVisible()
 
-    /** Makes a new pairing code to show as a QR code. */
-    fun showPairingCode() {
-        manager.startPairing()
-    }
-
-    /** Pairs with a scanned or typed code. */
-    fun pairWith(scannedOrTyped: String) {
-        if (!manager.pairWith(scannedOrTyped)) {
-            message = "That isn't a pairing code from this app."
-        }
-    }
+    fun startPairing() = manager.startPairing()
+    fun answerComparison(match: Boolean) = manager.answerComparison(match)
+    fun cancelPairing() = manager.cancelPairing()
+    fun pairingResultShown() = manager.pairingResultShown()
 
     fun syncNow() = manager.syncNow()
-
     fun unpair() = manager.unpair()
 
-    companion object {
-        /** What the QR code shows for [pairing]. */
-        fun qrPayload(pairing: SyncPairing) = SyncManager.qrPayload(pairing.pairingCode)
+    // Leaving the screen stops pairing; syncing carries on.
+    override fun onCleared() {
+        manager.cancelPairing()
     }
 }
 

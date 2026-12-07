@@ -8,6 +8,7 @@ import androidx.core.content.ContextCompat
 import dev.ej6612.projectrockgel.backup.BackupCrypto
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -24,9 +25,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 
 /** What partner sync is doing, for the Partner sync screen. */
@@ -46,6 +50,24 @@ enum class SyncPhase {
 
 data class SyncStatus(val phase: SyncPhase = SyncPhase.Off, val problem: String? = null)
 
+/** Where pairing is up to, for the Partner sync screen. */
+sealed interface PairingState {
+    data object Idle : PairingState
+
+    /** Looking for another phone on the pairing screen, on this Wi-Fi. */
+    data object Searching : PairingState
+
+    /** Both phones show [code]; the user says whether they match. */
+    data class Compare(val code: String, val partnerName: String) : PairingState
+
+    /** This user said the codes match; waiting for the partner to say so too. */
+    data class WaitingForPartner(val partnerName: String) : PairingState
+
+    data class Paired(val partnerName: String) : PairingState
+
+    data class Failed(val message: String) : PairingState
+}
+
 /**
  * Runs partner sync while the app is open: finds the partner's phone on the
  * same Wi-Fi, syncs when it is found, and again a moment after anything
@@ -64,7 +86,9 @@ class SyncManager private constructor(context: Context) {
     private val engine = SyncEngine(database, preferences)
     private val pairingStore = SyncPairingStore(appContext)
     private val session = SyncSession(engine, pairingStore, deviceName())
-    private val transport = LanTransport(appContext, ::handleIncoming, ::handlePartnerFound)
+    private val transport = LanTransport(appContext, LanTransport.SYNC_SERVICE, ::handleIncoming, ::handleSyncFound)
+    private val pairingTransport =
+        LanTransport(appContext, LanTransport.PAIRING_SERVICE, ::handlePairingIncoming, ::handlePairingFound)
 
     // One sync at a time; both phones may connect to each other at once.
     private val syncLock = Mutex()
@@ -75,9 +99,19 @@ class SyncManager private constructor(context: Context) {
     /** The pairing, or null if not paired. */
     val pairing: StateFlow<SyncPairing?> = pairingStore.pairing
 
+    private val _pairingState = MutableStateFlow<PairingState>(PairingState.Idle)
+    val pairingState: StateFlow<PairingState> = _pairingState.asStateFlow()
+
+    // Only one pairing conversation at a time.
+    private val pairingBusy = AtomicBoolean(false)
+    // Completed when the user answers whether the codes match.
+    @Volatile private var userAnswer: CompletableDeferred<Boolean>? = null
+
     // Used from several threads (network callbacks, incoming connections).
     @Volatile private var visible = false
     @Volatile private var partnerAddress: InetSocketAddress? = null
+    // The pair's discovery tag while looking for the partner.
+    @Volatile private var discoveryTag: String? = null
     private var watchJob: Job? = null
 
     // What this phone had sent at the end of the last sync, so a sync is only
@@ -98,32 +132,41 @@ class SyncManager private constructor(context: Context) {
 
     fun onAppHidden() {
         visible = false
+        cancelPairing()
         restart()
     }
 
     /**
-     * Shows-QR side of pairing: makes and saves a new pairing code.
-     * @return what the QR code holds.
+     * Starts looking for the partner's phone to pair with. Both partners
+     * open the pairing screen on the same Wi-Fi; the phones find each other
+     * and show a comparison code.
      */
-    fun startPairing(): String {
-        val code = SyncCrypto.newPairingCode()
-        pairingStore.pair(code, madeHere = true)
-        resetProgress()
-        restart()
-        return qrPayload(code)
+    fun startPairing() {
+        if (!hasNetworkPermission()) return
+        _pairingState.value = PairingState.Searching
+        try {
+            pairingTransport.stop() // a fresh announcement, so the other phone sees it again
+            pairingTransport.start(emptyMap())
+        } catch (e: IOException) {
+            _pairingState.value = PairingState.Failed("Couldn't use the network.")
+        }
     }
 
-    /**
-     * Scanning side of pairing: saves the code from the partner's QR code
-     * (or typed in).
-     * @return false if [scannedOrTyped] isn't a pairing code.
-     */
-    fun pairWith(scannedOrTyped: String): Boolean {
-        val code = parsePairingCode(scannedOrTyped) ?: return false
-        pairingStore.pair(code, madeHere = false)
-        resetProgress()
-        restart()
-        return true
+    /** The user's answer: do both phones show the same code? */
+    fun answerComparison(match: Boolean) {
+        userAnswer?.complete(match)
+    }
+
+    /** Stops pairing. */
+    fun cancelPairing() {
+        pairingTransport.stop()
+        userAnswer?.complete(false)
+        if (_pairingState.value !is PairingState.Paired) _pairingState.value = PairingState.Idle
+    }
+
+    /** Call once the screen has shown the result of pairing. */
+    fun pairingResultShown() {
+        _pairingState.value = PairingState.Idle
     }
 
     fun unpair() {
@@ -156,9 +199,10 @@ class SyncManager private constructor(context: Context) {
             return
         }
         if (force) transport.stop()
-        val masterKey = SyncCrypto.masterKey(pairing.pairingCode)
+        val tag = SyncCrypto.discoveryTag(SyncCrypto.masterKey(pairing.secret))
+        discoveryTag = tag
         try {
-            transport.start(SyncCrypto.discoveryTag(masterKey))
+            transport.start(mapOf(ATTR_TAG to tag))
         } catch (e: IOException) {
             _status.value = SyncStatus(SyncPhase.Failed, "Couldn't use the network.")
             return
@@ -181,7 +225,9 @@ class SyncManager private constructor(context: Context) {
             }
     }
 
-    private fun handlePartnerFound(address: InetSocketAddress) {
+    // Another phone is syncing on this network: is it the partner?
+    private fun handleSyncFound(attributes: Map<String, String>, address: InetSocketAddress) {
+        if (attributes[ATTR_TAG] != discoveryTag) return
         partnerAddress = address
         scope.launch { syncWith(address) }
     }
@@ -195,7 +241,7 @@ class SyncManager private constructor(context: Context) {
                 transport.connect(address).use { socket ->
                     val channel = SyncCrypto.handshake(
                         socket.getInputStream(), socket.getOutputStream(),
-                        SyncCrypto.masterKey(pairing.pairingCode), isClient = true
+                        SyncCrypto.masterKey(pairing.secret), isClient = true
                     )
                     session.run(channel, isClient = true)
                 }
@@ -223,7 +269,7 @@ class SyncManager private constructor(context: Context) {
                         it.soTimeout = LanTransport.READ_TIMEOUT_MS
                         val channel = SyncCrypto.handshake(
                             it.getInputStream(), it.getOutputStream(),
-                            SyncCrypto.masterKey(pairing.pairingCode), isClient = false
+                            SyncCrypto.masterKey(pairing.secret), isClient = false
                         )
                         session.run(channel, isClient = false)
                     }
@@ -237,6 +283,118 @@ class SyncManager private constructor(context: Context) {
         }
     }
 
+    // ---- Pairing ----
+
+    // Both phones find each other; the one with the lower instance ID connects.
+    private fun handlePairingFound(attributes: Map<String, String>, address: InetSocketAddress) {
+        val theirs = attributes[LanTransport.ATTR_INSTANCE] ?: return
+        if (pairingTransport.instanceId >= theirs) return
+        if (!pairingBusy.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                pairOver(pairingTransport.connect(address, PAIRING_TIMEOUT_MS), isClient = true)
+            } catch (e: IOException) {
+                pairingFailed()
+            } finally {
+                pairingBusy.set(false)
+            }
+        }
+    }
+
+    private fun handlePairingIncoming(socket: Socket) {
+        if (!pairingBusy.compareAndSet(false, true)) {
+            runCatching { socket.close() }
+            return
+        }
+        try {
+            socket.soTimeout = PAIRING_TIMEOUT_MS
+            runBlocking { pairOver(socket, isClient = false) }
+        } finally {
+            pairingBusy.set(false)
+        }
+    }
+
+    /** The pairing conversation, once connected. See docs/sync-protocol.md. */
+    private suspend fun pairOver(socket: Socket, isClient: Boolean) {
+        try {
+            socket.use {
+                val handshake = PairingCrypto.handshake(it.getInputStream(), it.getOutputStream(), isClient)
+                val channel = handshake.channel
+                val myId = engine.deviceId()
+
+                // Names, so the screen can say which phone it is pairing with.
+                channel.send(PairingHello(myId, deviceName()).encode(PairingHello.serializer()))
+                val partner = channel.receive().decode(PairingHello.serializer())
+                if (partner.deviceId == myId) throw IOException("Connected to itself")
+
+                // The user compares the codes on both phones.
+                val answer = CompletableDeferred<Boolean>()
+                userAnswer = answer
+                _pairingState.value = PairingState.Compare(handshake.comparisonCode, partner.deviceName)
+                val match = answer.await()
+                userAnswer = null
+                channel.send(PairingAnswer(match).encode(PairingAnswer.serializer()))
+                if (!match) {
+                    pairingTransport.stop()
+                    _pairingState.value = PairingState.Failed(
+                        "Pairing cancelled. If the codes were different, try again on your own Wi-Fi."
+                    )
+                    return
+                }
+
+                _pairingState.value = PairingState.WaitingForPartner(partner.deviceName)
+                if (!channel.receive().decode(PairingAnswer.serializer()).match) {
+                    pairingTransport.stop()
+                    _pairingState.value = PairingState.Failed("Your partner's phone didn't confirm the code.")
+                    return
+                }
+
+                // Both confirmed: the client makes the long-term secret.
+                val secret = if (isClient) {
+                    SyncCrypto.newPairingCode().also {
+                        channel.send(PairingSecret(it).encode(PairingSecret.serializer()))
+                    }
+                } else {
+                    channel.receive().decode(PairingSecret.serializer()).secret
+                }
+                if (!BackupCrypto.isValidRecoveryCode(secret)) throw IOException("Bad secret")
+
+                pairingStore.pair(secret, partner.deviceId, partner.deviceName)
+                resetProgress()
+                pairingTransport.stop()
+                _pairingState.value = PairingState.Paired(partner.deviceName)
+                restart(force = true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            pairingFailed()
+        } finally {
+            userAnswer = null
+        }
+    }
+
+    private fun pairingFailed() {
+        pairingTransport.stop()
+        if (_pairingState.value is PairingState.Searching || _pairingState.value is PairingState.Compare ||
+            _pairingState.value is PairingState.WaitingForPartner
+        ) {
+            _pairingState.value = PairingState.Failed(
+                "Pairing didn't finish. Keep both phones on this screen, on the same Wi-Fi, and try again."
+            )
+        }
+    }
+
+    private fun <T> T.encode(serializer: KSerializer<T>): ByteArray =
+        syncJson.encodeToString(serializer, this).toByteArray()
+
+    private fun <T> ByteArray.decode(serializer: KSerializer<T>): T =
+        try {
+            syncJson.decodeFromString(serializer, decodeToString())
+        } catch (e: SerializationException) {
+            throw IOException("Bad pairing message", e)
+        }
+
     private suspend fun markSynced() {
         lastSyncedSeq = database.syncDao().latestSeq()
         lastSyncedProfileTime = preferences.timedProfile.first().second
@@ -247,13 +405,14 @@ class SyncManager private constructor(context: Context) {
         _status.value = SyncStatus(
             SyncPhase.Failed,
             when (e) {
-                is NotPairedException -> "The other phone has a different pairing code. Pair again."
+                is NotPairedException -> "Your partner's phone isn't paired with this one any more. Pair again."
                 else -> "Couldn't reach your partner's phone. Check you're both on the same Wi-Fi with the app open."
             }
         )
     }
 
     private fun resetProgress() {
+        _status.value = SyncStatus()
         partnerAddress = null
         lastSyncedSeq = -1L
         lastSyncedProfileTime = -1L
@@ -270,18 +429,10 @@ class SyncManager private constructor(context: Context) {
         const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
         private const val CHANGE_DELAY_MS = 2_000L
-        private const val QR_PREFIX = "rockgel-pair:1:"
-
-        /** What a pairing QR code holds. */
-        fun qrPayload(code: String) = QR_PREFIX + code
-
-        /** The code in a scanned QR code or typed text, or null if there isn't one. */
-        fun parsePairingCode(text: String): String? {
-            val candidate = text.trim().removePrefix(QR_PREFIX)
-            return if (BackupCrypto.isValidRecoveryCode(candidate)) {
-                BackupCrypto.normalizeRecoveryCode(candidate)
-            } else null
-        }
+        // How long pairing waits for the people to compare codes.
+        private const val PAIRING_TIMEOUT_MS = 120_000
+        // The announcement attribute holding the pair's discovery tag.
+        private const val ATTR_TAG = "t"
 
         @Volatile
         private var INSTANCE: SyncManager? = null
