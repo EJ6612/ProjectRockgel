@@ -3,9 +3,21 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        SRS 8.1.1 and 8.2.1: the app requests no INTERNET permission, so it
-        works fully offline and cannot send user data anywhere itself.
+        Partner sync: the two paired phones connect directly over the same
+        Wi-Fi network. Android needs INTERNET for any network connection,
+        even a local one; the app connects only to the paired phone, never to
+        a server (SRS 8.1, 8.2.1). Every feature still works offline.
+        ACCESS_LOCAL_NETWORK is asked for on Android 17+ before pairing.
     -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <!--
+        Scanning the partner's pairing QR code. Only used while the scanner
+        is open; pairing also works by typing the code.
+    -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!--
         SRS 1.3.1: lets the app ask for notification access, used for event
         reminders. Android 13+ shows the "Allow notifications?" pop-up during

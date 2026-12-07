@@ -26,6 +26,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.ui.screens.BackupScreen
 import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
@@ -38,6 +39,7 @@ import dev.ej6612.projectrockgel.ui.screens.OnboardingScreen
 import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
+import dev.ej6612.projectrockgel.ui.screens.SyncScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorEditorScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
@@ -57,6 +59,8 @@ import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
+import dev.ej6612.projectrockgel.viewmodel.SyncViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
@@ -86,6 +90,7 @@ private const val ROUTE_PROFILE_EDIT = "profile/edit"
 private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
 private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 private const val ROUTE_PROFILE_BACKUP = "profile/backup"
+private const val ROUTE_PROFILE_SYNC = "profile/sync"
 
 // Calendar sub-screens. "date" is optional: the day a new event starts on,
 // as an ISO date such as 2027-04-17.
@@ -217,6 +222,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // Partner sync only runs while the app is on screen.
+    override fun onStart() {
+        super.onStart()
+        SyncManager.getInstance(this).onAppVisible()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        SyncManager.getInstance(this).onAppHidden()
     }
 
     // A reminder was tapped while the app was already open (the activity is
@@ -678,6 +694,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                     viewModel = profileViewModel,
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
                     onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
+                    onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
                     onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
                     onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) }
                 )
@@ -703,6 +720,17 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
                 BackupScreen(
                     viewModel = backupViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // Partner sync over Wi-Fi.
+            composable(ROUTE_PROFILE_SYNC) {
+                val syncViewModel: SyncViewModel = viewModel(
+                    factory = SyncViewModelFactory(context.applicationContext as Application)
+                )
+                SyncScreen(
+                    viewModel = syncViewModel,
                     onBack = { navController.popBackStack() }
                 )
             }

@@ -25,7 +25,7 @@ import kotlin.coroutines.cancellation.CancellationException
  *
  * The folder can belong to any app that offers one through Android's file
  * picker, including cloud storage apps, which then upload the file
- * themselves. This app only ever writes a file; it has no internet access.
+ * themselves. This app only ever writes a file.
  *
  * Run by Android's WorkManager, which keeps the schedule across restarts.
  */

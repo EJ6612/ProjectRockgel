@@ -129,7 +129,7 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel, restoreViewModel: BackupVi
             header = { AppLogo() },
             title = "Welcome to ${stringResource(R.string.app_name)}",
             body = "Plan your wedding in one place: your schedule, vendors, and " +
-                    "checklists. Everything stays on this phone.",
+                    "checklists. Everything stays on your own phones.",
             primaryLabel = "Get started",
             onPrimary = { step = OnboardingStep.Details },
             primaryEnabled = restoreState == RestoreState.Idle,

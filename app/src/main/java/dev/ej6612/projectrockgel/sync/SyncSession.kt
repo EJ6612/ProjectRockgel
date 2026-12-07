@@ -1,0 +1,72 @@
+package dev.ej6612.projectrockgel.sync
+
+import java.io.IOException
+
+/**
+ * One sync between two paired phones, over an already-encrypted channel.
+ * Doesn't care how the phones are connected (local Wi-Fi today; a relay
+ * server could carry the same messages later).
+ *
+ * The phone that connected (the client) speaks first at each step, so the
+ * two never both wait to send:
+ * 1. Hello: who each phone is, and the last change it received from the other.
+ * 2. Changes: what changed since then, plus the profile.
+ * 3. Each phone saves the other's newer changes and remembers how far it got.
+ */
+class SyncSession(
+    private val engine: SyncEngine,
+    private val store: SyncPairingStore,
+    private val deviceName: String
+) {
+    /** @return how many rows changed on this phone. */
+    suspend fun run(channel: SecureChannel, isClient: Boolean): Int {
+        val pairing = store.pairing.value ?: throw IOException("Not paired")
+        val myId = engine.deviceId()
+        val myHello = SyncHello(deviceId = myId, deviceName = deviceName, sinceSeq = pairing.lastReceivedSeq)
+
+        val peerHello: SyncHello
+        if (isClient) {
+            channel.send(myHello.encode())
+            peerHello = channel.receive().decodeHello()
+        } else {
+            peerHello = channel.receive().decodeHello()
+            channel.send(myHello.encode())
+        }
+
+        if (peerHello.protocol != SYNC_PROTOCOL_VERSION) throw IOException("Different sync version")
+        if (peerHello.deviceId == myId) throw IOException("Connected to itself")
+        val knownPartner = pairing.partnerDeviceId
+        if (knownPartner != null && knownPartner != peerHello.deviceId) {
+            throw IOException("A different phone has this pairing code")
+        }
+        // Remember the partner the first time, or a new name for it.
+        if (knownPartner == null || pairing.partnerName != peerHello.deviceName) {
+            store.setPartner(peerHello.deviceId, peerHello.deviceName)
+        }
+
+        val mine = engine.collectChanges(peerHello.sinceSeq, peerHello.deviceId)
+        val theirs: SyncChangeSet
+        if (isClient) {
+            channel.send(mine.encode())
+            theirs = channel.receive().decodeChanges()
+        } else {
+            theirs = channel.receive().decodeChanges()
+            channel.send(mine.encode())
+        }
+
+        val applied = engine.applyChanges(theirs)
+        store.recordSync(receivedUpToSeq = theirs.upToSeq, at = System.currentTimeMillis())
+        return applied
+    }
+
+    private fun SyncHello.encode() = syncJson.encodeToString(SyncHello.serializer(), this).toByteArray()
+    private fun SyncChangeSet.encode() = syncJson.encodeToString(SyncChangeSet.serializer(), this).toByteArray()
+
+    private fun ByteArray.decodeHello(): SyncHello =
+        runCatching { syncJson.decodeFromString(SyncHello.serializer(), decodeToString()) }
+            .getOrElse { throw IOException("Bad hello", it) }
+
+    private fun ByteArray.decodeChanges(): SyncChangeSet =
+        runCatching { syncJson.decodeFromString(SyncChangeSet.serializer(), decodeToString()) }
+            .getOrElse { throw IOException("Bad changes", it) }
+}

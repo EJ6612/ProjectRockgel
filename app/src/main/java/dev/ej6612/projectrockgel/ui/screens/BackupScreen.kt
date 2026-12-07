@@ -78,7 +78,7 @@ import java.time.format.FormatStyle
  * - How to share a backup with someone else (SRS 7.4).
  *
  * Files only go where the user puts them, through Android's own file
- * picker; the app never connects to the internet (SRS 8.1, 8.2).
+ * picker; the app never sends them to a server (SRS 8.1, 8.2).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

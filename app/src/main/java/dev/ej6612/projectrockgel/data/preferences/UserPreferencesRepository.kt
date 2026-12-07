@@ -2,10 +2,12 @@ package dev.ej6612.projectrockgel.data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -97,6 +99,10 @@ class UserPreferencesRepository private constructor(
         // Saved as the ThemeMode name, e.g. "Dark".
         val THEME_MODE = stringPreferencesKey("theme_mode")
 
+        // When the profile was last changed, here or by the partner's phone,
+        // in milliseconds since 1970. Partner sync keeps the newer profile.
+        val PROFILE_UPDATED_AT = longPreferencesKey("profile_updated_at")
+
         // Backups (SRS 7.1). See BackupPreferences.
         val BACKUP_ENCRYPT = booleanPreferencesKey("backup_encrypt")
         val AUTO_BACKUP_FOLDER = stringPreferencesKey("auto_backup_folder")
@@ -114,17 +120,7 @@ class UserPreferencesRepository private constructor(
 
     /** The couple's profile. Empty values mean the user has not set them yet. */
     val profile: Flow<UserProfile> = preferences
-        .map { prefs ->
-            UserProfile(
-                partnerOneName = prefs[Keys.PARTNER_ONE_NAME].orEmpty(),
-                partnerTwoName = prefs[Keys.PARTNER_TWO_NAME].orEmpty(),
-                weddingDate = prefs[Keys.WEDDING_DATE]?.let(::parseDateOrNull)
-                    // Older versions: the earliest of the saved wedding days.
-                    ?: prefs[Keys.LEGACY_WEDDING_DATES].orEmpty()
-                        .mapNotNull(::parseDateOrNull)
-                        .minOrNull()
-            )
-        }
+        .map(::readProfile)
         // Only emit when the profile changes, not when the theme changes.
         .distinctUntilChanged()
 
@@ -151,20 +147,59 @@ class UserPreferencesRepository private constructor(
         }
         .distinctUntilChanged()
 
+    /**
+     * When the profile last changed, for partner sync; 0 if it never has.
+     * The profile and its time are read together, so they always match.
+     */
+    val timedProfile: Flow<Pair<UserProfile, Long>> = preferences
+        .map { prefs -> readProfile(prefs) to (prefs[Keys.PROFILE_UPDATED_AT] ?: 0L) }
+        .distinctUntilChanged()
+
     /** Saves the whole profile, replacing what was there before. */
     suspend fun updateProfile(profile: UserProfile) {
         dataStore.edit { prefs ->
-            prefs[Keys.PARTNER_ONE_NAME] = profile.partnerOneName.trim()
-            prefs[Keys.PARTNER_TWO_NAME] = profile.partnerTwoName.trim()
-            val weddingDate = profile.weddingDate
-            if (weddingDate != null) {
-                prefs[Keys.WEDDING_DATE] = weddingDate.toString()
-            } else {
-                prefs.remove(Keys.WEDDING_DATE)
-            }
-            prefs.remove(Keys.LEGACY_WEDDING_DATES)
+            // Later than the last change, even if the clock went backwards,
+            // so this edit counts as the newest.
+            val previous = prefs[Keys.PROFILE_UPDATED_AT] ?: 0L
+            prefs[Keys.PROFILE_UPDATED_AT] = maxOf(System.currentTimeMillis(), previous + 1)
+            writeProfile(prefs, profile)
         }
     }
+
+    /**
+     * Saves the partner's profile, from partner sync, if it is newer than
+     * this phone's. Keeps the partner's time, so both phones agree.
+     */
+    suspend fun applySyncedProfile(profile: UserProfile, updatedAt: Long) {
+        dataStore.edit { prefs ->
+            if (updatedAt > (prefs[Keys.PROFILE_UPDATED_AT] ?: 0L)) {
+                prefs[Keys.PROFILE_UPDATED_AT] = updatedAt
+                writeProfile(prefs, profile)
+            }
+        }
+    }
+
+    private fun writeProfile(prefs: MutablePreferences, profile: UserProfile) {
+        prefs[Keys.PARTNER_ONE_NAME] = profile.partnerOneName.trim()
+        prefs[Keys.PARTNER_TWO_NAME] = profile.partnerTwoName.trim()
+        val weddingDate = profile.weddingDate
+        if (weddingDate != null) {
+            prefs[Keys.WEDDING_DATE] = weddingDate.toString()
+        } else {
+            prefs.remove(Keys.WEDDING_DATE)
+        }
+        prefs.remove(Keys.LEGACY_WEDDING_DATES)
+    }
+
+    private fun readProfile(prefs: Preferences) = UserProfile(
+        partnerOneName = prefs[Keys.PARTNER_ONE_NAME].orEmpty(),
+        partnerTwoName = prefs[Keys.PARTNER_TWO_NAME].orEmpty(),
+        weddingDate = prefs[Keys.WEDDING_DATE]?.let(::parseDateOrNull)
+            // Older versions: the earliest of the saved wedding days.
+            ?: prefs[Keys.LEGACY_WEDDING_DATES].orEmpty()
+                .mapNotNull(::parseDateOrNull)
+                .minOrNull()
+    )
 
     /** Saves the chosen app theme. */
     suspend fun setThemeMode(mode: ThemeMode) {

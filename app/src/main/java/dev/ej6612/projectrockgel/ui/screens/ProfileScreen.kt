@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.Card
@@ -56,6 +57,7 @@ private object AboutInfo {
  *
  * @param onEditProfile opens the dedicated edit profile screen.
  * @param onOpenBackup opens the Backup & restore screen.
+ * @param onOpenSync opens the Partner sync screen.
  * @param onOpenLibraries opens the list of open-source libraries.
  * @param onOpenDiagnostics opens the "send diagnostics" screen.
  */
@@ -64,6 +66,7 @@ fun ProfileScreen(
     viewModel: ProfileViewModel,
     onEditProfile: () -> Unit,
     onOpenBackup: () -> Unit,
+    onOpenSync: () -> Unit,
     onOpenLibraries: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -76,6 +79,7 @@ fun ProfileScreen(
         onThemeModeChange = viewModel::setThemeMode,
         onEditProfile = onEditProfile,
         onOpenBackup = onOpenBackup,
+        onOpenSync = onOpenSync,
         onOpenLibraries = onOpenLibraries,
         onOpenDiagnostics = onOpenDiagnostics
     )
@@ -94,6 +98,7 @@ private fun ProfileContent(
     onThemeModeChange: (ThemeMode) -> Unit,
     onEditProfile: () -> Unit,
     onOpenBackup: () -> Unit,
+    onOpenSync: () -> Unit,
     onOpenLibraries: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -129,6 +134,15 @@ private fun ProfileContent(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
             },
             modifier = Modifier.clickable(onClick = onOpenBackup)
+        )
+        ListItem(
+            headlineContent = { Text("Partner sync") },
+            supportingContent = { Text("Share your plans with your partner's phone over Wi-Fi") },
+            leadingContent = { Icon(Icons.Filled.Sync, contentDescription = null) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenSync)
         )
 
         // SRS 6.3: About.
@@ -312,6 +326,7 @@ private fun ProfileContentPreview() {
         onThemeModeChange = {},
         onEditProfile = {},
         onOpenBackup = {},
+        onOpenSync = {},
         onOpenLibraries = {},
         onOpenDiagnostics = {}
     )

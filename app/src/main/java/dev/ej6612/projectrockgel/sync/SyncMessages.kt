@@ -1,0 +1,73 @@
+package dev.ej6612.projectrockgel.sync
+
+import dev.ej6612.projectrockgel.backup.BackupProfile
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+
+/*
+ * The messages two paired phones exchange, as JSON inside SecureChannel.
+ * See docs/sync-protocol.md; keep the two in step.
+ */
+
+/** The newest sync protocol this app speaks. */
+const val SYNC_PROTOCOL_VERSION = 1
+
+/** Lets a newer app add fields without breaking this one. */
+val syncJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+/**
+ * The first message each phone sends.
+ *
+ * @property deviceId the sender's sync ID.
+ * @property deviceName shown on the other phone, e.g. "Pixel 8".
+ * @property sinceSeq the sender wants the changes after this change number
+ *   of the receiver's (the last one it received from it), 0 for everything.
+ */
+@Serializable
+data class SyncHello(
+    val protocol: Int = SYNC_PROTOCOL_VERSION,
+    val deviceId: String,
+    val deviceName: String,
+    val sinceSeq: Long
+)
+
+/**
+ * Everything that changed on the sender since [SyncHello.sinceSeq].
+ *
+ * @property upToSeq the sender's latest change number; the receiver asks
+ *   for changes after it next time.
+ * @property profile the sender's profile, always sent (it is small).
+ */
+@Serializable
+data class SyncChangeSet(
+    val changes: List<SyncChange>,
+    val upToSeq: Long,
+    val profile: SyncProfile? = null
+)
+
+/**
+ * One row's latest state.
+ *
+ * @property table the table, e.g. "events" (see SyncTable).
+ * @property key the row's key, as SyncMeta.rowKey.
+ * @property updatedAt when it changed, milliseconds since 1970 (UTC).
+ * @property deviceId the phone that changed it.
+ * @property row the row, in the backup format's fields (docs/backup-format.md);
+ *   null if it was deleted.
+ */
+@Serializable
+data class SyncChange(
+    val table: String,
+    val key: String,
+    val updatedAt: Long,
+    val deviceId: String,
+    val deleted: Boolean = false,
+    val row: JsonObject? = null
+)
+
+@Serializable
+data class SyncProfile(val profile: BackupProfile, val updatedAt: Long)

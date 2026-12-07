@@ -24,7 +24,7 @@ import java.time.temporal.ChronoUnit
  *
  * Backups only go where the user sends them (a file they pick, or a folder
  * they chose for automatic backups), through Android's file picker. The app
- * itself never connects to the internet (SRS 8.1, 8.2).
+ * itself never sends them to a server (SRS 8.1, 8.2).
  */
 class BackupRepository(context: Context) {
 
