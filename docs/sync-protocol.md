@@ -55,12 +55,15 @@ From here on, messages are frames as in [Connection](#connection), with the asso
 
 **Messages.** All messages are JSON, sent inside the encrypted channel:
 
-1. Both phones send `{"deviceId": "…", "deviceName": "Pixel 8"}`.
-2. Both show `code` and the other phone's name. Each user taps **They match** or **No**.
+1. Both phones send `{"deviceId": "…", "deviceName": "Pixel 8", "userName": "Alex"}`. `userName` is
+   the profile's "your name" on the sender (empty if not set).
+2. Both show `code`, the other person's name and their phone's name ("Found Sam's phone, Pixel 8").
+   Each user taps **They match** or **No**.
 3. Both send `{"match": true}` (or `false`), then read the other's answer.
 4. If both answered `true`, the client sends `{"secret": "<24 characters>"}`.
    - The secret uses the backup recovery code's alphabet: 120 random bits.
-   - Both phones store it with the partner's `deviceId` and `deviceName`.
+   - Both phones store it with the partner's `deviceId`, `deviceName` and `userName`. The screen
+     then says "Paired with Sam".
    - Pairing is then finished.
 
 A phone is paired with one partner at a time. If either answer is `false`, or anything fails,
@@ -165,8 +168,10 @@ Each phone then saves the other's changes and closes the connection.
 **Hello**
 
 ```json
-{ "protocol": 1, "deviceId": "3f2a…", "deviceName": "Pixel 8", "sinceSeq": 42 }
+{ "protocol": 1, "deviceId": "3f2a…", "deviceName": "Pixel 8", "userName": "Alex", "sinceSeq": 42 }
 ```
+
+`userName` and `deviceName` update the names stored for the partner, in case either changed.
 
 `sinceSeq` is the highest change number the sender has received from the receiver; 0 asks for
 everything. A phone refuses a Hello if `protocol` differs from its own, if `deviceId` is its own,
@@ -225,7 +230,9 @@ The receiver saves changes in one transaction, with these rules:
 - The built-in "Other" category is never deleted.
 - Events whose category is missing move to "Other".
 
-The profile is kept if its `updatedAt` is later than the receiver's.
+The profile is kept if its `updatedAt` is later than the receiver's. Each phone's profile is from
+its own user's point of view: `partnerOneName` is "your name" and `partnerTwoName` is "your
+partner's name". So the receiver swaps the two names before saving the profile.
 
 **Clocks:** each phone stamps its own changes with the later of its clock and the row's previous
 `updatedAt` plus 1 ms. An edit therefore always beats the version it replaced, even when the

@@ -134,6 +134,8 @@ Values are written as follows:
 
 Notes on the fields:
 
+- `profile.partnerOneName` is the name of the person whose phone made the backup ("your name" in
+  the app), and `profile.partnerTwoName` is their partner's name.
 - `profile.weddingDate` may be `null`.
 - `settings.theme` is `"Light"`, `"Dark"` or `"System"`.
 - The category with id `"other"` is built in and always exists. A reader adds it if it's missing,

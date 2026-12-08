@@ -102,12 +102,12 @@ class ProfileEditViewModel(
         }
     }
 
-    fun updatePartnerOneName(name: String) {
-        form = form.copy(partnerOneName = name)
+    fun updateYourName(name: String) {
+        form = form.copy(yourName = name)
     }
 
-    fun updatePartnerTwoName(name: String) {
-        form = form.copy(partnerTwoName = name)
+    fun updatePartnerName(name: String) {
+        form = form.copy(partnerName = name)
     }
 
     /**

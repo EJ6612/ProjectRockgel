@@ -142,7 +142,7 @@ class BackupArchiveTest {
             "data.json" to """{"profile":{"partnerOneName":"Alex","future":"x"},"futureList":[]}"""
         )
         val data = BackupArchive.read(ByteArrayInputStream(zip)).decode(null)
-        assertEquals("Alex", data.profile.partnerOneName)
+        assertEquals("Alex", data.profile.yourName)
         assertEquals(emptyList<BackupEvent>(), data.events)
     }
 }

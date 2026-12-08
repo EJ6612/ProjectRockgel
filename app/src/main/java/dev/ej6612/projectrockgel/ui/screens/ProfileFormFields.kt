@@ -24,8 +24,8 @@ import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
 import java.time.LocalDate
 
 /**
- * The couple's basic information as a form: both partners' names and the
- * wedding date.
+ * The couple's basic information as a form: your name, your partner's name
+ * and the wedding date.
  *
  * Shared by onboarding (SRS 5.2) and the Edit profile screen (SRS 6.1), so the
  * two always ask for the same things in the same way. The caller owns the
@@ -37,8 +37,8 @@ import java.time.LocalDate
 @Composable
 fun ProfileFormFields(
     form: UserProfile,
-    onPartnerOneNameChange: (String) -> Unit,
-    onPartnerTwoNameChange: (String) -> Unit,
+    onYourNameChange: (String) -> Unit,
+    onPartnerNameChange: (String) -> Unit,
     onWeddingDateChange: (LocalDate) -> Unit,
     showErrors: Boolean,
     modifier: Modifier = Modifier
@@ -47,18 +47,19 @@ fun ProfileFormFields(
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier) {
-        // SRS 5.2.1 / 6.1.1 and 5.2.2 / 6.1.2: both partners' names.
+        // SRS 5.2.1 / 6.1.1 and 5.2.2 / 6.1.2: both names, yours first. Each
+        // partner's phone has its own "you"; partner sync swaps them.
         NameField(
-            label = "Partner #1 name",
-            value = form.partnerOneName,
-            onValueChange = onPartnerOneNameChange,
-            showError = showErrors && form.partnerOneName.isBlank()
+            label = "Your name",
+            value = form.yourName,
+            onValueChange = onYourNameChange,
+            showError = showErrors && form.yourName.isBlank()
         )
         NameField(
-            label = "Partner #2 name",
-            value = form.partnerTwoName,
-            onValueChange = onPartnerTwoNameChange,
-            showError = showErrors && form.partnerTwoName.isBlank()
+            label = "Your partner's name",
+            value = form.partnerName,
+            onValueChange = onPartnerNameChange,
+            showError = showErrors && form.partnerName.isBlank()
         )
 
         // SRS 5.2.3 / 6.1.3 and 2.1.1: the wedding date (one day).

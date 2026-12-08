@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.sync.PairingState
+import dev.ej6612.projectrockgel.sync.PartnerNames
 import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.sync.SyncPairing
 import dev.ej6612.projectrockgel.sync.SyncPhase
@@ -145,12 +146,12 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
 
                 is PairingState.Compare -> Compare(
                     code = state.code,
-                    partnerName = state.partnerName,
+                    partner = state.partner,
                     onAnswer = viewModel::answerComparison
                 )
 
                 is PairingState.WaitingForPartner -> {
-                    Text("Now confirm on ${state.partnerName}.", style = MaterialTheme.typography.titleMedium)
+                    Text("Now confirm on ${state.partner.phone}.", style = MaterialTheme.typography.titleMedium)
                     CircularProgressIndicator()
                     TextButton(onClick = viewModel::cancelPairing) { Text("Cancel") }
                 }
@@ -184,7 +185,7 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = viewModel::pairingResultShown,
             title = { Text("Paired") },
-            text = { Text("This phone now syncs with ${paired.partnerName}.") },
+            text = { Text("Paired with ${paired.partner.label}. Tap Sync now on both phones to share your plans.") },
             confirmButton = { TextButton(onClick = viewModel::pairingResultShown) { Text("OK") } }
         )
     }
@@ -240,8 +241,16 @@ private fun Searching(onCancel: () -> Unit) {
 
 /** The 6-digit code both phones show, and the question. */
 @Composable
-private fun Compare(code: String, partnerName: String, onAnswer: (Boolean) -> Unit) {
-    Text("Found $partnerName", style = MaterialTheme.typography.titleMedium)
+private fun Compare(code: String, partner: PartnerNames, onAnswer: (Boolean) -> Unit) {
+    Text("Found ${partner.phone}", style = MaterialTheme.typography.titleMedium)
+    // Which phone it is, e.g. "Pixel 8", in case two are nearby.
+    if (partner.name.isNotBlank() && partner.deviceName.isNotBlank()) {
+        Text(
+            partner.deviceName,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
     Text(
         "Check that both phones show this code:",
         style = MaterialTheme.typography.bodyMedium
@@ -279,11 +288,15 @@ private fun Paired(
     onPairAgain: () -> Unit,
     onUnpair: () -> Unit
 ) {
-    val partner = pairing.partnerName.ifBlank { "your partner's phone" }
+    val partner = pairing.partner
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Paired with", style = MaterialTheme.typography.labelLarge)
-            Text(pairing.partnerName.ifBlank { "Your partner's phone" }, style = MaterialTheme.typography.titleLarge)
+            Text(partner.label.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleLarge)
+            // Their phone, e.g. "Pixel 8", when the title is their name.
+            if (partner.name.isNotBlank() && partner.deviceName.isNotBlank()) {
+                Text(partner.deviceName, style = MaterialTheme.typography.bodyMedium)
+            }
             Text(
                 lastSyncedText(pairing.lastSyncAt),
                 style = MaterialTheme.typography.bodyMedium,
@@ -320,20 +333,20 @@ private fun Paired(
  * connecting, syncing, complete).
  */
 @Composable
-private fun SyncProgress(status: SyncStatus, partner: String) {
+private fun SyncProgress(status: SyncStatus, partner: PartnerNames) {
     val phase = status.phase
     val working = phase.inProgress
     if (!working && phase != SyncPhase.Done && phase != SyncPhase.Failed) return
 
     val message = when (phase) {
-        SyncPhase.Searching -> "Searching for $partner…"
-        SyncPhase.Found -> "Found $partner"
+        SyncPhase.Searching -> "Searching for ${partner.phone}…"
+        SyncPhase.Found -> "Found ${partner.phone}"
         SyncPhase.Connecting -> "Establishing a secure connection…"
         SyncPhase.Syncing -> "Syncing…"
         SyncPhase.Done -> when (val changes = status.changesReceived ?: 0) {
             0 -> "Sync complete. You're up to date."
-            1 -> "Sync complete. 1 change from $partner."
-            else -> "Sync complete. $changes changes from $partner."
+            1 -> "Sync complete. 1 change from ${partner.label}."
+            else -> "Sync complete. $changes changes from ${partner.label}."
         }
         SyncPhase.Failed -> status.problem ?: "Sync didn't finish."
         else -> ""

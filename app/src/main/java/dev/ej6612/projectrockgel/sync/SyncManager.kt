@@ -70,12 +70,12 @@ sealed interface PairingState {
     data object Searching : PairingState
 
     /** Both phones show [code]; the user says whether they match. */
-    data class Compare(val code: String, val partnerName: String) : PairingState
+    data class Compare(val code: String, val partner: PartnerNames) : PairingState
 
     /** This user said the codes match; waiting for the partner to say so too. */
-    data class WaitingForPartner(val partnerName: String) : PairingState
+    data class WaitingForPartner(val partner: PartnerNames) : PairingState
 
-    data class Paired(val partnerName: String) : PairingState
+    data class Paired(val partner: PartnerNames) : PairingState
 
     data class Failed(val message: String) : PairingState
 }
@@ -282,10 +282,10 @@ class SyncManager private constructor(context: Context) {
     }
 
     private fun notFoundMessage(): String =
-        "Couldn't find ${partnerLabel()}. Make sure you both tap Sync now while on the same Wi-Fi."
+        "Couldn't find ${partnerPhone()}. Make sure you both tap Sync now while on the same Wi-Fi."
 
-    private fun partnerLabel(): String =
-        pairingStore.pairing.value?.partnerName?.takeIf { it.isNotBlank() } ?: "your partner's phone"
+    private fun partnerPhone(): String =
+        pairingStore.pairing.value?.partner?.phone ?: "your partner's phone"
 
     /**
      * Shows a step of [run]. Ignored once the run has ended, and the steps
@@ -397,9 +397,9 @@ class SyncManager private constructor(context: Context) {
 
     private fun failureMessage(e: Exception): String =
         if (e is NotPairedException) {
-            "${partnerLabel().replaceFirstChar { it.uppercase() }} isn't paired with this one any more. Pair again."
+            "${partnerPhone().replaceFirstChar { it.uppercase() }} isn't paired with this one any more. Pair again."
         } else {
-            "The connection to ${partnerLabel()} was lost. Try again."
+            "The connection to ${partnerPhone()} was lost. Try again."
         }
 
     // ---- Pairing ----
@@ -441,16 +441,17 @@ class SyncManager private constructor(context: Context) {
                 val myId = engine.deviceId()
 
                 // Names, so the screen can say which phone it is pairing with.
-                channel.send(PairingHello(myId, deviceName()).encode(PairingHello.serializer()))
+                channel.send(PairingHello(myId, deviceName(), engine.yourName()).encode(PairingHello.serializer()))
                 val partner = channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingHello.serializer())
                 if (partner.deviceId == myId) throw IOException("Connected to itself")
+                val names = PartnerNames(partner.userName, partner.deviceName)
                 // Now people need time to compare the codes.
                 it.soTimeout = PAIRING_TIMEOUT_MS
 
                 // The user compares the codes on both phones.
                 val answer = CompletableDeferred<Boolean>()
                 userAnswer = answer
-                _pairingState.value = PairingState.Compare(handshake.comparisonCode, partner.deviceName)
+                _pairingState.value = PairingState.Compare(handshake.comparisonCode, names)
                 val match = answer.await()
                 userAnswer = null
                 channel.send(PairingAnswer(match).encode(PairingAnswer.serializer()))
@@ -462,7 +463,7 @@ class SyncManager private constructor(context: Context) {
                     return
                 }
 
-                _pairingState.value = PairingState.WaitingForPartner(partner.deviceName)
+                _pairingState.value = PairingState.WaitingForPartner(names)
                 if (!channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingAnswer.serializer()).match) {
                     pairingTransport.stop()
                     _pairingState.value = PairingState.Failed("Your partner's phone didn't confirm the code.")
@@ -479,10 +480,10 @@ class SyncManager private constructor(context: Context) {
                 }
                 if (!BackupCrypto.isValidRecoveryCode(secret)) throw IOException("Bad secret")
 
-                pairingStore.pair(secret, partner.deviceId, partner.deviceName)
+                pairingStore.pair(secret, partner.deviceId, names)
                 _status.value = SyncStatus()
                 pairingTransport.stop()
-                _pairingState.value = PairingState.Paired(partner.deviceName)
+                _pairingState.value = PairingState.Paired(names)
                 refresh()
             }
         } catch (e: CancellationException) {

@@ -8,11 +8,31 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
+ * Who the partner is, as their phone said when pairing or syncing.
+ *
+ * @property name the partner's own name, e.g. "Sam"; empty if they hadn't set it.
+ * @property deviceName their phone's name, e.g. "Pixel 8".
+ */
+data class PartnerNames(val name: String, val deviceName: String) {
+    /** e.g. "Sam"; their phone's name if their own name isn't known. */
+    val label: String
+        get() = name.ifBlank { deviceName.ifBlank { "your partner" } }
+
+    /** e.g. "Sam's phone". */
+    val phone: String
+        get() = when {
+            name.isNotBlank() -> "$name's phone"
+            deviceName.isNotBlank() -> deviceName
+            else -> "your partner's phone"
+        }
+}
+
+/**
  * This phone's partner sync pairing.
  *
  * @property secret the shared secret agreed during pairing.
  * @property partnerDeviceId the partner phone's sync ID.
- * @property partnerName the partner phone's name, e.g. "Pixel 8".
+ * @property partner the partner's name and their phone's.
  * @property lastReceivedSeq the partner's latest change number received;
  *   the next sync asks only for changes after it.
  * @property lastSyncAt when the last sync finished, milliseconds since 1970; 0 if never.
@@ -20,7 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class SyncPairing(
     val secret: String,
     val partnerDeviceId: String,
-    val partnerName: String,
+    val partner: PartnerNames,
     val lastReceivedSeq: Long,
     val lastSyncAt: Long
 )
@@ -42,12 +62,13 @@ class SyncPairingStore(context: Context) {
 
     /** Saves a new pairing, replacing any old one. */
     @Synchronized
-    fun pair(secret: String, partnerDeviceId: String, partnerName: String) {
+    fun pair(secret: String, partnerDeviceId: String, partner: PartnerNames) {
         secrets.put(KEY_SECRET, secret)
         preferences.edit {
             clear()
             putString(KEY_PARTNER_ID, partnerDeviceId)
-            putString(KEY_PARTNER_NAME, partnerName)
+            putString(KEY_PARTNER_NAME, partner.name)
+            putString(KEY_PARTNER_DEVICE_NAME, partner.deviceName)
         }
         _pairing.value = load()
     }
@@ -59,10 +80,13 @@ class SyncPairingStore(context: Context) {
         _pairing.value = null
     }
 
-    /** Records a new name for the partner's phone. */
+    /** Records new names for the partner or their phone. */
     @Synchronized
-    fun setPartnerName(name: String) {
-        preferences.edit { putString(KEY_PARTNER_NAME, name) }
+    fun setPartner(partner: PartnerNames) {
+        preferences.edit {
+            putString(KEY_PARTNER_NAME, partner.name)
+            putString(KEY_PARTNER_DEVICE_NAME, partner.deviceName)
+        }
         _pairing.value = load()
     }
 
@@ -85,7 +109,10 @@ class SyncPairingStore(context: Context) {
         return SyncPairing(
             secret = secret,
             partnerDeviceId = partnerId,
-            partnerName = preferences.getString(KEY_PARTNER_NAME, null).orEmpty(),
+            partner = PartnerNames(
+                name = preferences.getString(KEY_PARTNER_NAME, null).orEmpty(),
+                deviceName = preferences.getString(KEY_PARTNER_DEVICE_NAME, null).orEmpty()
+            ),
             lastReceivedSeq = preferences.getLong(KEY_RECEIVED_SEQ, 0L),
             lastSyncAt = preferences.getLong(KEY_LAST_SYNC_AT, 0L)
         )
@@ -94,7 +121,8 @@ class SyncPairingStore(context: Context) {
     private companion object {
         const val KEY_SECRET = "pairing_secret"
         const val KEY_PARTNER_ID = "partner_device_id"
-        const val KEY_PARTNER_NAME = "partner_name"
+        const val KEY_PARTNER_NAME = "partner_user_name"
+        const val KEY_PARTNER_DEVICE_NAME = "partner_device_name"
         const val KEY_RECEIVED_SEQ = "last_received_seq"
         const val KEY_LAST_SYNC_AT = "last_sync_at"
     }

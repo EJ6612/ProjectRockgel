@@ -114,8 +114,8 @@ fun ProfileEditScreen(
                 // SRS 6.1: the same fields onboarding asks for (SRS 5.2).
                 ProfileFormFields(
                     form = form,
-                    onPartnerOneNameChange = viewModel::updatePartnerOneName,
-                    onPartnerTwoNameChange = viewModel::updatePartnerTwoName,
+                    onYourNameChange = viewModel::updateYourName,
+                    onPartnerNameChange = viewModel::updatePartnerName,
                     onWeddingDateChange = viewModel::setWeddingDate,
                     showErrors = showErrors
                 )

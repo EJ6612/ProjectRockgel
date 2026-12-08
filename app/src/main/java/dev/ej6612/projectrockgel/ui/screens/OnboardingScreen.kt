@@ -161,8 +161,8 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel, restoreViewModel: BackupVi
             // SRS 5.2: the same fields as Edit profile.
             ProfileFormFields(
                 form = viewModel.form,
-                onPartnerOneNameChange = viewModel::updatePartnerOneName,
-                onPartnerTwoNameChange = viewModel::updatePartnerTwoName,
+                onYourNameChange = viewModel::updateYourName,
+                onPartnerNameChange = viewModel::updatePartnerName,
                 onWeddingDateChange = viewModel::setWeddingDate,
                 showErrors = showErrors,
                 modifier = Modifier.padding(top = 16.dp)

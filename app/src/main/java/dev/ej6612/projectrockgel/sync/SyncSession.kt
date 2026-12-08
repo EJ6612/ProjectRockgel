@@ -26,7 +26,12 @@ class SyncSession(
     suspend fun run(channel: SecureChannel, isClient: Boolean, onTrusted: () -> Unit = {}): Int {
         val pairing = store.pairing.value ?: throw IOException("Not paired")
         val myId = engine.deviceId()
-        val myHello = SyncHello(deviceId = myId, deviceName = deviceName, sinceSeq = pairing.lastReceivedSeq)
+        val myHello = SyncHello(
+            deviceId = myId,
+            deviceName = deviceName,
+            userName = engine.yourName(),
+            sinceSeq = pairing.lastReceivedSeq
+        )
 
         val peerHello: SyncHello
         // Until its Hello decrypts, the other phone could be anyone: only a small message is accepted.
@@ -45,8 +50,9 @@ class SyncSession(
         }
         onTrusted()
 
-        // The partner renamed their phone.
-        if (pairing.partnerName != peerHello.deviceName) store.setPartnerName(peerHello.deviceName)
+        // The partner changed their name or renamed their phone.
+        val partner = PartnerNames(peerHello.userName, peerHello.deviceName)
+        if (pairing.partner != partner) store.setPartner(partner)
 
         val mine = engine.collectChanges(peerHello.sinceSeq, peerHello.deviceId)
         val theirs: SyncChangeSet

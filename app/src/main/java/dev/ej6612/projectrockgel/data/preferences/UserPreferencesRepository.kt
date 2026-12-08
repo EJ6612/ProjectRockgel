@@ -35,19 +35,22 @@ private val Context.userPreferencesDataStore: DataStore<Preferences> by preferen
 )
 
 /**
- * The couple's basic information (SRS 5.2 and 6.1).
+ * The couple's basic information (SRS 5.2 and 6.1), as seen from this
+ * phone: its owner is "you".
  *
+ * @property yourName the name of the person using this phone.
+ * @property partnerName the other person's name.
  * @property weddingDate the wedding day, or null if not set yet.
  */
 data class UserProfile(
-    val partnerOneName: String = "",
-    val partnerTwoName: String = "",
+    val yourName: String = "",
+    val partnerName: String = "",
     val weddingDate: LocalDate? = null
 ) {
     // True once all the required information has been filled in.
     val isComplete: Boolean
-        get() = partnerOneName.isNotBlank() &&
-                partnerTwoName.isNotBlank() &&
+        get() = yourName.isNotBlank() &&
+                partnerName.isNotBlank() &&
                 weddingDate != null
 }
 
@@ -85,8 +88,10 @@ class UserPreferencesRepository private constructor(
     // Every value DataStore keeps for us, by name. Renaming a key loses the
     // value previously saved under the old name, so treat these as permanent.
     private object Keys {
-        val PARTNER_ONE_NAME = stringPreferencesKey("partner_one_name")
-        val PARTNER_TWO_NAME = stringPreferencesKey("partner_two_name")
+        // Saved as "partner one" and "partner two" before the app asked for
+        // "your name" and "your partner's name"; partner one is now you.
+        val YOUR_NAME = stringPreferencesKey("partner_one_name")
+        val PARTNER_NAME = stringPreferencesKey("partner_two_name")
 
         // Saved as an ISO-8601 string, e.g. "2027-04-17".
         val WEDDING_DATE = stringPreferencesKey("wedding_date")
@@ -180,8 +185,8 @@ class UserPreferencesRepository private constructor(
     }
 
     private fun writeProfile(prefs: MutablePreferences, profile: UserProfile) {
-        prefs[Keys.PARTNER_ONE_NAME] = profile.partnerOneName.trim()
-        prefs[Keys.PARTNER_TWO_NAME] = profile.partnerTwoName.trim()
+        prefs[Keys.YOUR_NAME] = profile.yourName.trim()
+        prefs[Keys.PARTNER_NAME] = profile.partnerName.trim()
         val weddingDate = profile.weddingDate
         if (weddingDate != null) {
             prefs[Keys.WEDDING_DATE] = weddingDate.toString()
@@ -192,8 +197,8 @@ class UserPreferencesRepository private constructor(
     }
 
     private fun readProfile(prefs: Preferences) = UserProfile(
-        partnerOneName = prefs[Keys.PARTNER_ONE_NAME].orEmpty(),
-        partnerTwoName = prefs[Keys.PARTNER_TWO_NAME].orEmpty(),
+        yourName = prefs[Keys.YOUR_NAME].orEmpty(),
+        partnerName = prefs[Keys.PARTNER_NAME].orEmpty(),
         weddingDate = prefs[Keys.WEDDING_DATE]?.let(::parseDateOrNull)
             // Older versions: the earliest of the saved wedding days.
             ?: prefs[Keys.LEGACY_WEDDING_DATES].orEmpty()

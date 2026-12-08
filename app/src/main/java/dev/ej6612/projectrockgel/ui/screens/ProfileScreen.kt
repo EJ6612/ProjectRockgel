@@ -193,7 +193,7 @@ private fun WeddingInfoCard(
             // Nothing is shown in the body until the profile has loaded.
             if (profile != null) {
                 // Show whichever names are set, joined with "&".
-                val names = listOf(profile.partnerOneName, profile.partnerTwoName)
+                val names = listOf(profile.yourName, profile.partnerName)
                     .filter { it.isNotBlank() }
                     .joinToString(" & ")
 
@@ -318,8 +318,8 @@ private fun SectionHeader(text: String) {
 private fun ProfileContentPreview() {
     ProfileContent(
         profile = UserProfile(
-            partnerOneName = "Alex",
-            partnerTwoName = "Sam",
+            yourName = "Alex",
+            partnerName = "Sam",
             weddingDate = LocalDate.of(2027, 4, 17)
         ),
         themeMode = ThemeMode.System,

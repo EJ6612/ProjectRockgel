@@ -24,6 +24,8 @@ val syncJson = Json {
  *
  * @property deviceId the sender's sync ID.
  * @property deviceName shown on the other phone, e.g. "Pixel 8".
+ * @property userName the name of the person using the sender, e.g. "Alex"
+ *   (their profile's "your name"); empty if not set.
  * @property sinceSeq the sender wants the changes after this change number
  *   of the receiver's (the last one it received from it), 0 for everything.
  */
@@ -32,6 +34,7 @@ data class SyncHello(
     val protocol: Int = SYNC_PROTOCOL_VERSION,
     val deviceId: String,
     val deviceName: String,
+    val userName: String = "",
     val sinceSeq: Long
 )
 
@@ -74,9 +77,12 @@ data class SyncProfile(val profile: BackupProfile, val updatedAt: Long)
 
 // ---- Pairing (inside PairingCrypto's channel) ----
 
-/** Sent by both phones once the pairing handshake is done. */
+/**
+ * Sent by both phones once the pairing handshake is done, so each can say
+ * who it is pairing with. [userName] as in [SyncHello].
+ */
 @Serializable
-data class PairingHello(val deviceId: String, val deviceName: String)
+data class PairingHello(val deviceId: String, val deviceName: String, val userName: String = "")
 
 /** Whether the user said both phones show the same comparison code. */
 @Serializable

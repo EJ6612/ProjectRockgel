@@ -10,6 +10,7 @@ import dev.ej6612.projectrockgel.model.Vendor
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -78,10 +79,15 @@ data class BackupData(
     val vendorChecklistLinks: List<BackupVendorChecklistLink> = emptyList()
 )
 
+/**
+ * @property yourName the name of the person whose phone made it. Saved as
+ *   "partnerOneName", its name before the app asked for "your name".
+ * @property partnerName the other person's name ("partnerTwoName").
+ */
 @Serializable
 data class BackupProfile(
-    val partnerOneName: String = "",
-    val partnerTwoName: String = "",
+    @SerialName("partnerOneName") val yourName: String = "",
+    @SerialName("partnerTwoName") val partnerName: String = "",
     val weddingDate: String? = null
 )
 
@@ -157,14 +163,14 @@ data class BackupVendorChecklistLink(val vendorId: String, val checklistId: Stri
 // restore reports as a damaged backup.
 
 fun UserProfile.toBackup() = BackupProfile(
-    partnerOneName = partnerOneName,
-    partnerTwoName = partnerTwoName,
+    yourName = yourName,
+    partnerName = partnerName,
     weddingDate = weddingDate?.toString()
 )
 
 fun BackupProfile.toProfile() = UserProfile(
-    partnerOneName = partnerOneName,
-    partnerTwoName = partnerTwoName,
+    yourName = yourName,
+    partnerName = partnerName,
     weddingDate = weddingDate?.let(LocalDate::parse)
 )
 

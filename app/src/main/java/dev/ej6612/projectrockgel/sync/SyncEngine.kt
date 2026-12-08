@@ -53,6 +53,9 @@ class SyncEngine(
 
     suspend fun deviceId(): String = dao.deviceId()
 
+    /** The name of the person using this phone (the profile's "your name"). */
+    suspend fun yourName(): String = preferences.timedProfile.first().first.yourName
+
     /** Everything that changed here after [sinceSeq], except what [peerId] itself sent. */
     suspend fun collectChanges(sinceSeq: Long, peerId: String): SyncChangeSet =
         database.withTransaction {
@@ -126,6 +129,8 @@ class SyncEngine(
 
         changeSet.profile?.let { synced ->
             runCatching { synced.profile.toProfile() }.getOrNull()
+                // The partner's "you" is this phone's "partner", and the other way round.
+                ?.let { theirs -> theirs.copy(yourName = theirs.partnerName, partnerName = theirs.yourName) }
                 ?.let { preferences.applySyncedProfile(it, synced.updatedAt) }
         }
         return applied
