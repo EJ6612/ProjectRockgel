@@ -24,7 +24,12 @@ Bluetooth's numeric comparison.
 **Finding each other.** Each phone listens on a free TCP port and registers a DNS-SD service of
 type `_rockgel-pair._tcp`, with a TXT attribute `i` holding a random value. When a phone finds
 another phone's service, the one with the lower `i` (compared as text) connects. The other one
-waits for the connection.
+waits for the connection. The connecting phone tries up to 5 times, 2 seconds apart, in case the
+other phone isn't listening yet. A phone handles one pairing conversation at a time.
+
+Until the codes are shown, the other end could be any device on the network, so a connection that
+fails then is ignored and the phone keeps looking. Once the codes are shown, a failure ends
+pairing with a message.
 
 **Handshake.** Each phone generates a new P-256 (secp256r1) key pair and a random 16-byte nonce.
 Keys are sent as X.509 SubjectPublicKeyInfo DER, each preceded by a 2-byte big-endian length (at
@@ -58,7 +63,8 @@ From here on, messages are frames as in [Connection](#connection), with the asso
 1. Both phones send `{"deviceId": "…", "deviceName": "Pixel 8", "userName": "Alex"}`. `userName` is
    the profile's "your name" on the sender (empty if not set).
 2. Both show `code`, the other person's name and their phone's name ("Found Sam's phone, Pixel 8").
-   Each user taps **They match** or **No**.
+   Each user taps **They match** or **No**. No answer within 2 minutes counts as **No** ("Pairing
+   timed out"). Cancelling, or leaving the screen or the app, closes the connection.
 3. Both send `{"match": true}` (or `false`), then read the other's answer.
 4. If both answered `true`, the client sends `{"secret": "<24 characters>"}`. The secret uses the
    backup recovery code's alphabet: 120 random bits.
@@ -126,7 +132,8 @@ connection every 2 seconds until the partner's phone answers. Both phones stop o
 finished. Nothing is announced on the network at any other time.
 
 If the user leaves the Partner sync screen (or the app) while a sync is running, it carries on in
-the background. A notification shows the current step until the sync ends. It is then replaced by
+the background. A notification shows the current step until the sync ends. It appears a second
+after leaving, so turning the phone (which briefly leaves and reopens the screen) doesn't flash it. It is then replaced by
 "Sync complete" (or "Sync didn't finish", with the reason). Coming back to the screen removes the
 notification. While the app is in the background, an expedited WorkManager job keeps it running
 until the sync ends.
@@ -201,8 +208,10 @@ are cut to 100 characters, here and in pairing, so a hello always fits in the 4 
 `userName` also replaces the partner name in the receiver's profile (see Names below).
 
 `sinceSeq` is the highest change number the sender has received from the receiver; 0 asks for
-everything. A phone refuses a Hello if `protocol` differs from its own, if `deviceId` is its own,
-or if `deviceId` isn't its known partner.
+everything. A phone refuses a Hello if `deviceId` is its own, if `deviceId` isn't its known
+partner, or if `protocol` differs from its own. The protocol is checked after the partner is
+proven, so a different version is reported as "Update the app on both phones" rather than as the
+partner not being found.
 
 **Changes**
 

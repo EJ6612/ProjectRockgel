@@ -43,12 +43,15 @@ class SyncSession(
             channel.send(myHello.encode())
         }
 
-        if (peerHello.protocol != SYNC_PROTOCOL_VERSION) throw IOException("Different sync version")
         if (peerHello.deviceId == myId) throw WrongPhoneException("Connected to itself")
         if (peerHello.deviceId != pairing.partnerDeviceId) {
             throw WrongPhoneException("A different phone has this pairing secret")
         }
+        // Its Hello decrypted and names the partner: it is the partner.
         onTrusted()
+        // Checked after trusting it, so the user is told to update rather
+        // than that the partner's phone couldn't be found.
+        if (peerHello.protocol != SYNC_PROTOCOL_VERSION) throw ProtocolVersionException()
 
         // The partner changed their name or renamed their phone. Their own
         // name also replaces the partner name typed on this phone.

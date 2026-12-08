@@ -163,6 +163,9 @@ class NotPairedException : IOException("The other phone isn't paired with this o
 /** The other phone has the pairing secret but isn't the partner (or is this phone itself). */
 class WrongPhoneException(message: String) : IOException(message)
 
+/** The partner's phone speaks a different sync protocol version: one of the apps needs updating. */
+class ProtocolVersionException : IOException("The partner's app speaks a different sync version")
+
 /**
  * Sends and receives whole messages, each encrypted with AES-256-GCM.
  *

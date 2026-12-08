@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import java.io.IOException
@@ -119,6 +120,8 @@ class SyncManager private constructor(context: Context) {
     private val pairingBusy = AtomicBoolean(false)
     // Completed when the user answers whether the codes match.
     @Volatile private var userAnswer: CompletableDeferred<Boolean>? = null
+    // The pairing conversation's connection, so cancelling can close it.
+    @Volatile private var pairingSocket: Socket? = null
 
     // Used from several threads (network callbacks, incoming connections).
     @Volatile private var visible = false
@@ -132,6 +135,8 @@ class SyncManager private constructor(context: Context) {
     @Volatile private var screenShown = false
     // True while the running sync's notification is shown (the user left the screen).
     @Volatile private var notifying = false
+    // Shows the notification a moment after the screen is left (see onSyncScreenShown).
+    private var leaveJob: Job? = null
 
     init {
         // Keeps the running sync's notification up to date with its steps.
@@ -200,16 +205,29 @@ class SyncManager private constructor(context: Context) {
     @Synchronized
     fun onSyncScreenShown(shown: Boolean) {
         screenShown = shown
+        leaveJob?.cancel()
+        leaveJob = null
         if (shown) {
             if (notifying) {
                 notifying = false
                 SyncNotifications.cancelRunning(appContext)
             }
         } else if (currentRun != null && !notifying) {
-            notifying = true
-            SyncNotifications.showRunning(appContext, runningTitle(), stepText(_status.value.phase))
-            SyncRunWorker.start(appContext)
+            // A moment later, so turning the phone (which briefly stops and
+            // restarts the screen) doesn't flash the notification.
+            leaveJob = scope.launch {
+                delay(LEAVE_GRACE_MS)
+                moveToBackground()
+            }
         }
+    }
+
+    @Synchronized
+    private fun moveToBackground() {
+        if (screenShown || currentRun == null || notifying) return
+        notifying = true
+        SyncNotifications.showRunning(appContext, runningTitle(), stepText(_status.value.phase))
+        SyncRunWorker.start(appContext)
     }
 
     /** Waits until no sync is running. */
@@ -238,11 +256,13 @@ class SyncManager private constructor(context: Context) {
         userAnswer?.complete(match)
     }
 
-    /** Stops pairing. */
+    /** Stops pairing, including a conversation under way. */
     fun cancelPairing() {
+        // First, so the conversation ending below doesn't show a message.
+        if (_pairingState.value !is PairingState.Paired) _pairingState.value = PairingState.Idle
         pairingTransport.stop()
         userAnswer?.complete(false)
-        if (_pairingState.value !is PairingState.Paired) _pairingState.value = PairingState.Idle
+        runCatching { pairingSocket?.close() }
     }
 
     /** Call once the screen has shown the result of pairing. */
@@ -304,11 +324,10 @@ class SyncManager private constructor(context: Context) {
             _status.value = SyncStatus(SyncPhase.Off)
             return
         }
-        if (!visible) {
-            // A running sync carries on in the background (see onSyncScreenShown).
-            if (currentRun == null) _status.value = SyncStatus(SyncPhase.Off)
-            return
-        }
+        // In the background, leave the status as it is: a running sync
+        // carries on (see onSyncScreenShown), and a result is still shown
+        // when the user comes back.
+        if (!visible) return
         // Keep showing a sync that is running or has just finished.
         val phase = _status.value.phase
         if (currentRun == null && phase != SyncPhase.Done && phase != SyncPhase.Failed) {
@@ -326,6 +345,7 @@ class SyncManager private constructor(context: Context) {
     private fun finishRun(run: SyncRun, result: SyncStatus): Boolean {
         if (run !== currentRun || !run.finished.compareAndSet(false, true)) return false
         currentRun = null
+        masterKey = null
         run.timeoutJob?.cancel()
         transport.stop()
         _status.value = result
@@ -348,6 +368,7 @@ class SyncManager private constructor(context: Context) {
         val run = currentRun ?: return false
         run.finished.set(true)
         currentRun = null
+        masterKey = null
         run.timeoutJob?.cancel()
         transport.stop()
         if (notifying) {
@@ -502,12 +523,11 @@ class SyncManager private constructor(context: Context) {
 
     private fun done(applied: Int) = SyncStatus(SyncPhase.Done, changesReceived = applied)
 
-    private fun failureMessage(e: Exception): String =
-        if (e is NotPairedException) {
-            "${partnerPhone().replaceFirstChar { it.uppercase() }} isn't paired with this one any more. Pair again."
-        } else {
-            "The connection to ${partnerPhone()} was lost. Try again."
-        }
+    private fun failureMessage(e: Exception): String = when (e) {
+        is ProtocolVersionException ->
+            "This app and the one on ${partnerPhone()} can't sync with each other. Update the app on both phones."
+        else -> "The connection to ${partnerPhone()} was lost. Try again."
+    }
 
     // ---- Pairing ----
 
@@ -515,14 +535,28 @@ class SyncManager private constructor(context: Context) {
     private fun handlePairingFound(attributes: Map<String, String>, address: InetSocketAddress) {
         val theirs = attributes[LanTransport.ATTR_INSTANCE] ?: return
         if (pairingTransport.instanceId >= theirs) return
-        if (!pairingBusy.compareAndSet(false, true)) return
         scope.launch {
-            try {
-                pairOver(pairingTransport.connect(address), isClient = true)
-            } catch (e: IOException) {
-                pairingFailed()
-            } finally {
-                pairingBusy.set(false)
+            // A few tries while still searching: the other phone may still be getting ready.
+            repeat(PAIRING_CONNECT_TRIES) {
+                if (_pairingState.value != PairingState.Searching) return@launch
+                val socket = try {
+                    pairingTransport.connect(address)
+                } catch (e: IOException) {
+                    null
+                }
+                if (socket != null) {
+                    if (!pairingBusy.compareAndSet(false, true)) {
+                        runCatching { socket.close() } // already pairing over another connection
+                        return@launch
+                    }
+                    try {
+                        pairOver(socket, isClient = true)
+                    } finally {
+                        pairingBusy.set(false)
+                    }
+                    return@launch
+                }
+                delay(RETRY_MS)
             }
         }
     }
@@ -541,6 +575,7 @@ class SyncManager private constructor(context: Context) {
 
     /** The pairing conversation, once connected. See docs/sync-protocol.md. */
     private suspend fun pairOver(socket: Socket, isClient: Boolean) {
+        pairingSocket = socket
         try {
             socket.use {
                 val handshake = PairingCrypto.handshake(it.getInputStream(), it.getOutputStream(), isClient)
@@ -548,7 +583,12 @@ class SyncManager private constructor(context: Context) {
                 val myId = engine.deviceId()
 
                 // Names, so the screen can say which phone it is pairing with.
-                channel.send(PairingHello(myId, deviceName().take(MAX_NAME_CHARS), engine.yourName().take(MAX_NAME_CHARS)).encode(PairingHello.serializer()))
+                val myHello = PairingHello(
+                    deviceId = myId,
+                    deviceName = deviceName().take(MAX_NAME_CHARS),
+                    userName = engine.yourName().take(MAX_NAME_CHARS)
+                )
+                channel.send(myHello.encode(PairingHello.serializer()))
                 val partner = channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingHello.serializer())
                 if (partner.deviceId == myId) throw IOException("Connected to itself")
                 val names = PartnerNames(partner.userName, partner.deviceName)
@@ -559,15 +599,21 @@ class SyncManager private constructor(context: Context) {
                 val answer = CompletableDeferred<Boolean>()
                 userAnswer = answer
                 _pairingState.value = PairingState.Compare(handshake.comparisonCode, names)
-                val match = answer.await()
+                // No answer in time counts as No.
+                val answered = withTimeoutOrNull(PAIRING_TIMEOUT_MS.toLong()) { answer.await() }
+                val match = answered ?: false
                 userAnswer = null
                 channel.send(PairingAnswer(match).encode(PairingAnswer.serializer()))
                 if (!match) {
                     pairingTransport.stop()
-                    // Only if the user tapped No: cancelPairing() has already reset the screen.
+                    // Not if cancelPairing() has already reset the screen.
                     if (_pairingState.value is PairingState.Compare) {
                         _pairingState.value = PairingState.Failed(
-                            "Pairing cancelled. If the codes were different, try again on your own Wi-Fi."
+                            if (answered == null) {
+                                "Pairing timed out. Try again, and confirm the code on both phones."
+                            } else {
+                                "Pairing cancelled. If the codes were different, try again on your own Wi-Fi."
+                            }
                         )
                     }
                     return
@@ -603,6 +649,7 @@ class SyncManager private constructor(context: Context) {
 
                 // Their own name replaces the partner name typed on this phone.
                 engine.applyPartnersOwnName(partner.userName)
+                endRun() // a sync with the old pairing, if one was running
                 _status.value = SyncStatus()
                 pairingTransport.stop()
                 _pairingState.value = PairingState.Paired(names)
@@ -611,17 +658,20 @@ class SyncManager private constructor(context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // Before the codes were shown, this may have been any device on
+            // the network: keep looking. After, the pairing didn't finish.
             pairingFailed()
         } finally {
             userAnswer = null
+            pairingSocket = null
         }
     }
 
+    /** Ends pairing with a message, if the codes had been shown. */
     private fun pairingFailed() {
-        pairingTransport.stop()
-        if (_pairingState.value is PairingState.Searching || _pairingState.value is PairingState.Compare ||
-            _pairingState.value is PairingState.WaitingForPartner
-        ) {
+        val state = _pairingState.value
+        if (state is PairingState.Compare || state is PairingState.WaitingForPartner) {
+            pairingTransport.stop()
             _pairingState.value = PairingState.Failed(
                 "Pairing didn't finish. Keep both phones on this screen, on the same Wi-Fi, and try again."
             )
@@ -652,10 +702,14 @@ class SyncManager private constructor(context: Context) {
         private const val SEARCH_MS = 60_000L
         // Between tries to connect while it does.
         private const val RETRY_MS = 2_000L
+        // How long after leaving the screen mid-sync its notification appears.
+        private const val LEAVE_GRACE_MS = 1_000L
         // The most phones announcing the pair's tag tried at once in a sync.
         private const val MAX_CANDIDATES = 8
         // How long pairing waits for the people to compare codes.
         private const val PAIRING_TIMEOUT_MS = 120_000
+        // Tries to connect to a phone found on the pairing screen.
+        private const val PAIRING_CONNECT_TRIES = 5
         // The announcement attribute holding the pair's discovery tag.
         private const val ATTR_TAG = "t"
 
