@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,7 +52,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.notifications.ReminderNotifications
+import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
+import dev.ej6612.projectrockgel.viewmodel.RestoreState
 
 /** The pages of onboarding, in the order the user sees them. */
 private enum class OnboardingStep { Welcome, Details, Notifications }
@@ -59,7 +63,7 @@ private enum class OnboardingStep { Welcome, Details, Notifications }
  * The setup form shown the first time the app opens (SRS 5.1).
  *
  * Three pages:
- * 1. Welcome.
+ * 1. Welcome, which also offers to restore a backup (SRS 5.3, 7.2).
  * 2. The couple's details: both names and the wedding date, all required
  *    (SRS 5.2).
  * 3. Asking for notification access, used for event reminders (SRS 1.3.1).
@@ -69,13 +73,16 @@ private enum class OnboardingStep { Welcome, Details, Notifications }
  * Nothing is saved until the last page. Saving a complete profile is what
  * ends onboarding: MainActivity then shows the full app (SRS testing b.f).
  *
- * TODO: SRS 5.3 / 7.2, a "Restore from backup" option on the Welcome page,
- * once backup and restore (SRS 7) is built.
+ * Restoring a backup brings back everything, then fills the form with the
+ * backup's details and skips the details page (SRS 5.2, "excluding when
+ * user selects 5.3"), unless the backup's details are incomplete.
  *
  * @param viewModel holds the form. The same one the Edit profile screen uses.
+ * @param restoreViewModel restores a backup, without saving its details:
+ *   they go into the form and are saved when onboarding finishes.
  */
 @Composable
-fun OnboardingScreen(viewModel: ProfileEditViewModel) {
+fun OnboardingScreen(viewModel: ProfileEditViewModel, restoreViewModel: BackupViewModel) {
     val context = LocalContext.current
 
     // Saveable so the current page survives screen rotation.
@@ -93,6 +100,25 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> finish() }
 
+    // Android's file picker, for restoring a backup. Any type is allowed,
+    // because cloud apps don't always label .zip files the same way.
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(restoreViewModel::startRestore) }
+
+    // Once restored, carry on with the backup's details.
+    val restoreState = restoreViewModel.restoreState
+    LaunchedEffect(restoreState) {
+        if (restoreState !is RestoreState.Restored) return@LaunchedEffect
+        restoreViewModel.restoreHandled()
+        restoreState.profile?.let(viewModel::fillFrom)
+        when {
+            !viewModel.form.isComplete -> step = OnboardingStep.Details
+            ReminderNotifications.needsPermission(context) -> step = OnboardingStep.Notifications
+            else -> finish()
+        }
+    }
+
     // Back goes to the previous page. On the first page it leaves the app as usual.
     BackHandler(enabled = step != OnboardingStep.Welcome) {
         step = OnboardingStep.entries[step.ordinal - 1]
@@ -103,9 +129,15 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
             header = { AppLogo() },
             title = "Welcome to ${stringResource(R.string.app_name)}",
             body = "Plan your wedding in one place: your schedule, vendors, and " +
-                    "checklists. Everything stays on this phone.",
+                    "checklists. Everything stays on your own phones.",
             primaryLabel = "Get started",
-            onPrimary = { step = OnboardingStep.Details }
+            onPrimary = { step = OnboardingStep.Details },
+            primaryEnabled = restoreState == RestoreState.Idle,
+            // SRS 5.3: restore instead of starting fresh.
+            secondaryLabel = if (restoreState == RestoreState.Working) "Restoring…" else "Restore a backup",
+            onSecondary = {
+                if (restoreState == RestoreState.Idle) restoreLauncher.launch(arrayOf("*/*"))
+            }
         )
 
         OnboardingStep.Details -> OnboardingPage(
@@ -129,8 +161,8 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
             // SRS 5.2: the same fields as Edit profile.
             ProfileFormFields(
                 form = viewModel.form,
-                onPartnerOneNameChange = viewModel::updatePartnerOneName,
-                onPartnerTwoNameChange = viewModel::updatePartnerTwoName,
+                onYourNameChange = viewModel::updateYourName,
+                onPartnerNameChange = viewModel::updatePartnerName,
                 onWeddingDateChange = viewModel::setWeddingDate,
                 showErrors = showErrors,
                 modifier = Modifier.padding(top = 16.dp)
@@ -153,6 +185,27 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel) {
             },
             secondaryLabel = "Not now",
             onSecondary = finish
+        )
+    }
+
+    // An encrypted backup this phone has no code for (on a new phone, always).
+    (restoreState as? RestoreState.NeedsCode)?.let { state ->
+        RecoveryCodeDialog(
+            wrongCode = state.wrongCode,
+            onSubmit = restoreViewModel::submitRecoveryCode,
+            onDismiss = restoreViewModel::cancelRestore
+        )
+    }
+
+    // SRS 7.3.1: say why a file couldn't be restored.
+    restoreViewModel.message?.let { message ->
+        AlertDialog(
+            onDismissRequest = restoreViewModel::messageShown,
+            title = { Text("Couldn't restore") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = restoreViewModel::messageShown) { Text("OK") }
+            }
         )
     }
 }

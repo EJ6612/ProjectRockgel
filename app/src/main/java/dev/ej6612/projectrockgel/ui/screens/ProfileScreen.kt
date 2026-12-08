@@ -12,6 +12,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.Card
@@ -51,9 +53,11 @@ private object AboutInfo {
 }
 
 /**
- * The Profile tab (SRS 6): the couple's info, app theme, and About section.
+ * The Profile tab (SRS 6): the couple's info, app theme, backups, and About section.
  *
  * @param onEditProfile opens the dedicated edit profile screen.
+ * @param onOpenBackup opens the Backup & restore screen.
+ * @param onOpenSync opens the Partner sync screen.
  * @param onOpenLibraries opens the list of open-source libraries.
  * @param onOpenDiagnostics opens the "send diagnostics" screen.
  */
@@ -61,6 +65,8 @@ private object AboutInfo {
 fun ProfileScreen(
     viewModel: ProfileViewModel,
     onEditProfile: () -> Unit,
+    onOpenBackup: () -> Unit,
+    onOpenSync: () -> Unit,
     onOpenLibraries: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -72,6 +78,8 @@ fun ProfileScreen(
         themeMode = themeMode,
         onThemeModeChange = viewModel::setThemeMode,
         onEditProfile = onEditProfile,
+        onOpenBackup = onOpenBackup,
+        onOpenSync = onOpenSync,
         onOpenLibraries = onOpenLibraries,
         onOpenDiagnostics = onOpenDiagnostics
     )
@@ -89,6 +97,8 @@ private fun ProfileContent(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onEditProfile: () -> Unit,
+    onOpenBackup: () -> Unit,
+    onOpenSync: () -> Unit,
     onOpenLibraries: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -112,6 +122,27 @@ private fun ProfileContent(
         ThemeSelector(
             currentThemeMode = themeMode,
             onThemeModeChange = onThemeModeChange
+        )
+
+        // SRS 7: backups.
+        SectionHeader("Your data")
+        ListItem(
+            headlineContent = { Text("Backup & restore") },
+            supportingContent = { Text("Save a copy of everything, or restore one") },
+            leadingContent = { Icon(Icons.Filled.Backup, contentDescription = null) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenBackup)
+        )
+        ListItem(
+            headlineContent = { Text("Partner sync") },
+            supportingContent = { Text("Share your plans with your partner's phone over Wi-Fi") },
+            leadingContent = { Icon(Icons.Filled.Sync, contentDescription = null) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenSync)
         )
 
         // SRS 6.3: About.
@@ -162,7 +193,7 @@ private fun WeddingInfoCard(
             // Nothing is shown in the body until the profile has loaded.
             if (profile != null) {
                 // Show whichever names are set, joined with "&".
-                val names = listOf(profile.partnerOneName, profile.partnerTwoName)
+                val names = listOf(profile.yourName, profile.partnerName)
                     .filter { it.isNotBlank() }
                     .joinToString(" & ")
 
@@ -287,13 +318,15 @@ private fun SectionHeader(text: String) {
 private fun ProfileContentPreview() {
     ProfileContent(
         profile = UserProfile(
-            partnerOneName = "Alex",
-            partnerTwoName = "Sam",
+            yourName = "Alex",
+            partnerName = "Sam",
             weddingDate = LocalDate.of(2027, 4, 17)
         ),
         themeMode = ThemeMode.System,
         onThemeModeChange = {},
         onEditProfile = {},
+        onOpenBackup = {},
+        onOpenSync = {},
         onOpenLibraries = {},
         onOpenDiagnostics = {}
     )

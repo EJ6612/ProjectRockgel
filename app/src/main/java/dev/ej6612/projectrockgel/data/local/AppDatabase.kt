@@ -17,6 +17,9 @@ import dev.ej6612.projectrockgel.data.local.entity.EventVendorCrossRef
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
+import dev.ej6612.projectrockgel.data.local.sync.SyncMeta
+import dev.ej6612.projectrockgel.data.local.sync.SyncState
+import dev.ej6612.projectrockgel.data.local.sync.SyncTriggers
 
 @Database(
     entities = [
@@ -31,10 +34,14 @@ import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
         EventChecklistCrossRef::class,
         // Added in version 4 (several dates per checklist); version 5 adds
         // a time and a reminder to each date; version 7 keeps one per checklist.
-        ChecklistDate::class
+        ChecklistDate::class,
+        // Added in version 9 (partner sync).
+        SyncMeta::class,
+        SyncState::class
     ],
     // Version 8 adds the starter categories (no table changes).
-    version = 8,
+    // Version 9 adds partner sync's tables and triggers.
+    version = 9,
     exportSchema = false
 )
 @TypeConverters(DateConverters::class)
@@ -44,6 +51,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun vendorDao(): VendorDao
     abstract fun eventDao(): EventDao
     abstract fun categoryDao(): CategoryDao
+    abstract fun backupDao(): BackupDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         @Volatile
@@ -60,7 +69,7 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                     .addMigrations(
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
                     )
                     // Fresh installs skip the migrations, so the built-in
                     // "Other" category and the starter categories are also
@@ -69,6 +78,14 @@ abstract class AppDatabase : RoomDatabase() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             insertOtherCategory(db)
                             insertStarterCategories(db)
+                            // After the built-in rows, which both partners
+                            // already have, so they aren't sent as changes.
+                            SyncTriggers.install(db)
+                        }
+
+                        // Repairs sync's setup if anything is missing.
+                        override fun onOpen(db: SupportSQLiteDatabase) {
+                            SyncTriggers.install(db)
                         }
                     })
                     .build()
@@ -327,6 +344,39 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 insertStarterCategories(db)
+            }
+        }
+
+        // Version 9 adds partner sync: when each row last changed, and this
+        // phone's sync ID. Must match the SyncMeta and SyncState classes.
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sync_meta (
+                        table_name TEXT NOT NULL,
+                        row_key TEXT NOT NULL,
+                        updated_at INTEGER NOT NULL,
+                        device_id TEXT NOT NULL,
+                        deleted INTEGER NOT NULL,
+                        seq INTEGER NOT NULL,
+                        PRIMARY KEY(table_name, row_key)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_meta_seq ON sync_meta(seq)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sync_state (
+                        id INTEGER NOT NULL,
+                        device_id TEXT NOT NULL,
+                        applying INTEGER NOT NULL,
+                        PRIMARY KEY(id)
+                    )
+                    """.trimIndent()
+                )
+                SyncTriggers.install(db)
+                SyncTriggers.recordExistingRows(db)
             }
         }
     }

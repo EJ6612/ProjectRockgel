@@ -8,10 +8,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
+import dev.ej6612.projectrockgel.sync.SyncPairing
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -68,10 +71,24 @@ class ProfileViewModelFactory(
  * Works like the vendor editor: the stored profile is copied into [form]
  * once, the user edits the copy, and nothing is saved until [save] is called.
  * One instance is created per visit to the screen.
+ *
+ * @param pairing the partner sync pairing. While paired, the partner's name
+ *   comes from their own phone and can't be changed here.
  */
 class ProfileEditViewModel(
-    private val repository: UserPreferencesRepository
+    private val repository: UserPreferencesRepository,
+    private val pairing: StateFlow<SyncPairing?> = MutableStateFlow(null)
 ) : ViewModel() {
+
+    /**
+     * The partner's name can't be edited: while paired it comes from their
+     * phone. Editable if their phone hasn't sent a name (they never set one).
+     */
+    val partnerNameLocked: StateFlow<Boolean> = pairing
+        .map(::isLocked)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, isLocked(pairing.value))
+
+    private fun isLocked(pairing: SyncPairing?) = pairing != null && pairing.partner.name.isNotBlank()
 
     // False until the stored profile has been loaded into the form.
     var isLoaded by mutableStateOf(false)
@@ -99,15 +116,33 @@ class ProfileEditViewModel(
             form = stored
             initialForm = stored
             isLoaded = true
+
+            // While paired, partner sync can change the partner's name while
+            // this screen is open: keep showing (and saving) theirs.
+            repository.profile.collect { latest ->
+                if (partnerNameLocked.value) {
+                    form = form.copy(partnerName = latest.partnerName)
+                    initialForm = initialForm.copy(partnerName = latest.partnerName)
+                }
+            }
         }
     }
 
-    fun updatePartnerOneName(name: String) {
-        form = form.copy(partnerOneName = name)
+    fun updateYourName(name: String) {
+        form = form.copy(yourName = name)
     }
 
-    fun updatePartnerTwoName(name: String) {
-        form = form.copy(partnerTwoName = name)
+    fun updatePartnerName(name: String) {
+        if (partnerNameLocked.value) return
+        form = form.copy(partnerName = name)
+    }
+
+    /**
+     * Fills the form with details restored from a backup during onboarding
+     * (SRS 5.3). Saved like typed details, by [save].
+     */
+    fun fillFrom(profile: UserProfile) {
+        form = profile
     }
 
     /** Sets the wedding day (SRS 5.2.3, 6.1.3). */
@@ -132,13 +167,14 @@ class ProfileEditViewModel(
 }
 
 class ProfileEditViewModelFactory(
-    private val repository: UserPreferencesRepository
+    private val repository: UserPreferencesRepository,
+    private val pairing: StateFlow<SyncPairing?> = MutableStateFlow(null)
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(ProfileEditViewModel::class.java)) {
-            return ProfileEditViewModel(repository) as T
+            return ProfileEditViewModel(repository, pairing) as T
         }
 
         throw IllegalArgumentException("Unknown ViewModel class")

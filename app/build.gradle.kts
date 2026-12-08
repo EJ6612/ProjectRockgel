@@ -54,6 +54,8 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     // The emoji picker for category and vendor emojis.
     implementation(libs.androidx.emoji2.emojipicker)
+    // Runs automatic backups on a schedule (SRS 7.1).
+    implementation(libs.androidx.work.runtime.ktx)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
@@ -62,7 +64,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    // Not used yet: kept for writing and reading backup files (SRS 7).
+    // Writes and reads the JSON inside backup files (SRS 7).
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
     // Room

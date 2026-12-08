@@ -1,5 +1,6 @@
 package dev.ej6612.projectrockgel
 
+import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,6 +26,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.sync.SyncManager
+import dev.ej6612.projectrockgel.ui.screens.BackupScreen
 import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistEditorScreen
@@ -36,11 +39,14 @@ import dev.ej6612.projectrockgel.ui.screens.OnboardingScreen
 import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
+import dev.ej6612.projectrockgel.ui.screens.SyncScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorEditorScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorsScreen
 import dev.ej6612.projectrockgel.ui.theme.ProjectRockgelTheme
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
+import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
+import dev.ej6612.projectrockgel.viewmodel.BackupViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ChecklistEditorViewModel
@@ -53,6 +59,8 @@ import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
+import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
+import dev.ej6612.projectrockgel.viewmodel.SyncViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
@@ -81,6 +89,8 @@ private fun vendorEditRoute(vendorId: String) = "vendors/edit/$vendorId"
 private const val ROUTE_PROFILE_EDIT = "profile/edit"
 private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
 private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
+private const val ROUTE_PROFILE_BACKUP = "profile/backup"
+private const val ROUTE_PROFILE_SYNC = "profile/sync"
 
 // Calendar sub-screens. "date" is optional: the day a new event starts on,
 // as an ISO date such as 2027-04-17.
@@ -194,7 +204,15 @@ class MainActivity : ComponentActivity() {
                                 key = "onboarding",
                                 factory = ProfileEditViewModelFactory(preferencesRepository)
                             )
-                            OnboardingScreen(viewModel = onboardingViewModel)
+                            val restoreViewModel: BackupViewModel = viewModel(
+                                key = "onboarding_restore",
+                                // The profile is saved when onboarding finishes.
+                                factory = BackupViewModelFactory(application, restoreProfile = false)
+                            )
+                            OnboardingScreen(
+                                viewModel = onboardingViewModel,
+                                restoreViewModel = restoreViewModel
+                            )
                         }
                         true -> AppContent(
                             pageToOpen = pageToOpen,
@@ -204,6 +222,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // Partner sync starts only while the app is on screen. A sync already
+    // running carries on in the background (see SyncManager.onSyncScreenShown).
+    override fun onStart() {
+        super.onStart()
+        SyncManager.getInstance(this).onAppVisible()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        SyncManager.getInstance(this).onAppHidden()
     }
 
     // A reminder was tapped while the app was already open (the activity is
@@ -219,19 +249,23 @@ class MainActivity : ComponentActivity() {
         // the ID of an event or a checklist.
         const val EXTRA_OPEN_EVENT_ID = "dev.ej6612.projectrockgel.extra.OPEN_EVENT_ID"
         const val EXTRA_OPEN_CHECKLIST_ID = "dev.ej6612.projectrockgel.extra.OPEN_CHECKLIST_ID"
+        // From a partner sync notification (see SyncNotifications): open Partner sync.
+        const val EXTRA_OPEN_SYNC = "dev.ej6612.projectrockgel.extra.OPEN_SYNC"
     }
 }
 
-/** A page a tapped reminder notification asks to open. */
+/** A page a tapped notification (a reminder, or partner sync) asks to open. */
 sealed interface PageToOpen {
     data class EventPage(val eventId: String) : PageToOpen
     data class ChecklistPage(val checklistId: String) : PageToOpen
+    data object SyncPage : PageToOpen
 
     companion object {
         /** The page [intent] asks for, or null if none. */
         fun from(intent: Intent): PageToOpen? {
             intent.getStringExtra(MainActivity.EXTRA_OPEN_EVENT_ID)?.let { return EventPage(it) }
             intent.getStringExtra(MainActivity.EXTRA_OPEN_CHECKLIST_ID)?.let { return ChecklistPage(it) }
+            if (intent.getBooleanExtra(MainActivity.EXTRA_OPEN_SYNC, false)) return SyncPage
             return null
         }
     }
@@ -239,9 +273,6 @@ sealed interface PageToOpen {
 
 /**
  * The whole app: the bottom navigation strip and every screen.
- *
- * SRS requirements not built yet (TODO):
- * - 7 Backup and restore (.zip), including restoring during onboarding (5.3).
  *
  * @param pageToOpen a page to open, from a tapped reminder notification;
  *   null for none.
@@ -303,8 +334,9 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
         }
     )
 
-    // Open the page from a tapped reminder: switch to its tab (Schedule for
-    // an event, Checklists for a checklist), then open the page on top, so
+    // Open the page from a tapped notification: switch to its tab (Schedule
+    // for an event, Checklists for a checklist, Profile for partner sync),
+    // then open the page on top, so
     // Back returns to that tab. Effects run after the screen is drawn, so
     // the NavHost below is ready.
     LaunchedEffect(pageToOpen) {
@@ -312,6 +344,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             is PageToOpen.EventPage -> ROUTE_CALENDAR to eventDetailRoute(page.eventId)
             is PageToOpen.ChecklistPage ->
                 ROUTE_CHECKLISTS to checklistDetailRoute(page.checklistId)
+            PageToOpen.SyncPage -> ROUTE_PROFILE to ROUTE_PROFILE_SYNC
         }
         navController.navigate(tabRoute) {
             popUpTo(navController.graph.startDestinationId) {
@@ -320,7 +353,8 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             launchSingleTop = true
             restoreState = true
         }
-        navController.navigate(pageRoute)
+        // Partner sync may already be open: don't open it twice.
+        navController.navigate(pageRoute) { launchSingleTop = pageToOpen is PageToOpen.SyncPage }
         onPageOpened()
     }
 
@@ -667,6 +701,8 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 ProfileScreen(
                     viewModel = profileViewModel,
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
+                    onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
+                    onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
                     onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
                     onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) }
                 )
@@ -676,12 +712,38 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             // this back stack entry, so the form reloads on every visit.
             composable(ROUTE_PROFILE_EDIT) {
                 val editViewModel: ProfileEditViewModel = viewModel(
-                    factory = ProfileEditViewModelFactory(preferencesRepository)
+                    factory = ProfileEditViewModelFactory(
+                        preferencesRepository,
+                        // While paired, the partner's name comes from their phone.
+                        pairing = SyncManager.getInstance(context.applicationContext).pairing
+                    )
                 )
 
                 ProfileEditScreen(
                     viewModel = editViewModel,
                     onClose = { navController.popBackStack() }
+                )
+            }
+
+            // Backup & restore (SRS 7).
+            composable(ROUTE_PROFILE_BACKUP) {
+                val backupViewModel: BackupViewModel = viewModel(
+                    factory = BackupViewModelFactory(context.applicationContext as Application)
+                )
+                BackupScreen(
+                    viewModel = backupViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // Partner sync over Wi-Fi.
+            composable(ROUTE_PROFILE_SYNC) {
+                val syncViewModel: SyncViewModel = viewModel(
+                    factory = SyncViewModelFactory(context.applicationContext as Application)
+                )
+                SyncScreen(
+                    viewModel = syncViewModel,
+                    onBack = { navController.popBackStack() }
                 )
             }
 

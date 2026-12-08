@@ -24,8 +24,8 @@ import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
 import java.time.LocalDate
 
 /**
- * The couple's basic information as a form: both partners' names and the
- * wedding date.
+ * The couple's basic information as a form: your name, your partner's name
+ * and the wedding date.
  *
  * Shared by onboarding (SRS 5.2) and the Edit profile screen (SRS 6.1), so the
  * two always ask for the same things in the same way. The caller owns the
@@ -37,28 +37,40 @@ import java.time.LocalDate
 @Composable
 fun ProfileFormFields(
     form: UserProfile,
-    onPartnerOneNameChange: (String) -> Unit,
-    onPartnerTwoNameChange: (String) -> Unit,
+    onYourNameChange: (String) -> Unit,
+    onPartnerNameChange: (String) -> Unit,
     onWeddingDateChange: (LocalDate) -> Unit,
     showErrors: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    partnerNameLocked: Boolean = false
 ) {
     // Saveable so the date picker survives screen rotation.
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier) {
-        // SRS 5.2.1 / 6.1.1 and 5.2.2 / 6.1.2: both partners' names.
+        // SRS 5.2.1 / 6.1.1 and 5.2.2 / 6.1.2: both names, yours first. Each
+        // phone has its own "you"; when paired, partner sync fills in the
+        // partner's name from their phone.
         NameField(
-            label = "Partner #1 name",
-            value = form.partnerOneName,
-            onValueChange = onPartnerOneNameChange,
-            showError = showErrors && form.partnerOneName.isBlank()
+            label = "Your name",
+            value = form.yourName,
+            onValueChange = onYourNameChange,
+            showError = showErrors && form.yourName.isBlank()
         )
+        // While paired, the partner's name is the one they set on their own
+        // phone; it can be edited again after unpairing.
+        val locked = partnerNameLocked
         NameField(
-            label = "Partner #2 name",
-            value = form.partnerTwoName,
-            onValueChange = onPartnerTwoNameChange,
-            showError = showErrors && form.partnerTwoName.isBlank()
+            label = "Your partner's name",
+            value = form.partnerName,
+            onValueChange = onPartnerNameChange,
+            showError = showErrors && form.partnerName.isBlank(),
+            enabled = !locked,
+            note = if (locked) {
+                "Set by your partner on their phone. To change it here, stop syncing in Partner sync."
+            } else {
+                null
+            }
         )
 
         // SRS 5.2.3 / 6.1.3 and 2.1.1: the wedding date (one day).
@@ -109,23 +121,33 @@ fun ProfileFormFields(
     }
 }
 
-/** A single-line name field that shows "Required" when [showError] is true. */
+/**
+ * A single-line name field that shows "Required" when [showError] is true,
+ * or else [note] under it.
+ */
 @Composable
 private fun NameField(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
-    showError: Boolean
+    showError: Boolean,
+    enabled: Boolean = true,
+    note: String? = null
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
+        enabled = enabled,
         isError = showError,
-        supportingText = if (showError) {
-            { Text("Required") }
-        } else {
-            null
+        supportingText = when {
+            showError -> {
+                { Text("Required") }
+            }
+            note != null -> {
+                { Text(note) }
+            }
+            else -> null
         },
         singleLine = true,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
