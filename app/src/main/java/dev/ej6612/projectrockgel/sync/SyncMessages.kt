@@ -99,3 +99,11 @@ data class PairingAnswer(val match: Boolean)
 /** Sent by the client once both users said the codes match: the secret to sync with. */
 @Serializable
 data class PairingSecret(val secret: String)
+
+/**
+ * The server's reply once it has saved the pairing. The client saves the
+ * pairing only after this arrives, so a connection that drops before then
+ * leaves neither phone paired by itself.
+ */
+@Serializable
+data class PairingSaved(val saved: Boolean = true)

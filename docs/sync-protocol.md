@@ -60,12 +60,20 @@ From here on, messages are frames as in [Connection](#connection), with the asso
 2. Both show `code`, the other person's name and their phone's name ("Found Sam's phone, Pixel 8").
    Each user taps **They match** or **No**.
 3. Both send `{"match": true}` (or `false`), then read the other's answer.
-4. If both answered `true`, the client sends `{"secret": "<24 characters>"}`.
-   - The secret uses the backup recovery code's alphabet: 120 random bits.
-   - Both phones store it with the partner's `deviceId`, `deviceName` and `userName`. The screen
-     then says "Paired with Sam".
-   - The partner's `userName` replaces the partner name in this phone's profile (see Names below).
-   - Pairing is then finished.
+4. If both answered `true`, the client sends `{"secret": "<24 characters>"}`. The secret uses the
+   backup recovery code's alphabet: 120 random bits.
+5. The server checks the secret, stores the pairing, then replies `{"saved": true}`. It replies
+   `{"saved": false}` if the secret isn't valid.
+6. The client stores the pairing only once `{"saved": true}` arrives.
+
+Each phone stores the secret with the partner's `deviceId`, `deviceName` and `userName`. The screen
+then says "Paired with Sam", and the partner's `userName` replaces the partner name in the
+profile (see Names below).
+
+Because the client waits for the server, a connection that drops before the server has saved
+leaves neither phone paired. If it drops after the server saved but before the reply arrives, only
+the server is paired: the client says pairing didn't finish, and pairing again replaces the
+server's pairing.
 
 A phone is paired with one partner at a time. If either answer is `false`, or anything fails,
 nothing is stored.

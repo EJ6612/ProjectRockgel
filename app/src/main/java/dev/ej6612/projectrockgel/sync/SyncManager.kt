@@ -473,17 +473,27 @@ class SyncManager private constructor(context: Context) {
                     return
                 }
 
-                // Both confirmed: the client makes the long-term secret.
-                val secret = if (isClient) {
-                    SyncCrypto.newPairingCode().also {
-                        channel.send(PairingSecret(it).encode(PairingSecret.serializer()))
-                    }
+                // Both confirmed: the client makes the long-term secret and
+                // sends it. The server saves it, then says so; only then does
+                // the client save it, so a dropped connection can't leave the
+                // server waiting for a phone that thinks it is paired.
+                if (isClient) {
+                    val secret = SyncCrypto.newPairingCode()
+                    channel.send(PairingSecret(secret).encode(PairingSecret.serializer()))
+                    val reply = channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingSaved.serializer())
+                    if (!reply.saved) throw IOException("The other phone didn't save the pairing")
+                    pairingStore.pair(secret, partner.deviceId, names)
                 } else {
-                    channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingSecret.serializer()).secret
+                    val secret = channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES)
+                        .decode(PairingSecret.serializer()).secret
+                    if (!BackupCrypto.isValidRecoveryCode(secret)) {
+                        channel.send(PairingSaved(saved = false).encode(PairingSaved.serializer()))
+                        throw IOException("Bad secret")
+                    }
+                    pairingStore.pair(secret, partner.deviceId, names)
+                    channel.send(PairingSaved().encode(PairingSaved.serializer()))
                 }
-                if (!BackupCrypto.isValidRecoveryCode(secret)) throw IOException("Bad secret")
 
-                pairingStore.pair(secret, partner.deviceId, names)
                 // Their own name replaces the partner name typed on this phone.
                 engine.applyPartnersOwnName(partner.userName)
                 _status.value = SyncStatus()
