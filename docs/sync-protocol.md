@@ -125,6 +125,12 @@ Both partners tap it. Each phone then looks for the other for up to 60 seconds, 
 connection every 2 seconds until the partner's phone answers. Both phones stop once one sync has
 finished. Nothing is announced on the network at any other time.
 
+Anyone on the network can see a pair's tag and announce it from another device. So a phone tries
+every device announcing its tag (up to 8 at once), each with its own retries, rather than only
+the first. A device that answers but fails the check (its first message doesn't decrypt, or its
+Hello names a different phone) isn't tried again in that sync. A device that doesn't answer is
+retried, because the partner's phone may still be getting ready.
+
 Each phone names its service `Rockgel-<i>`, so two phones' names never clash. Found services are
 looked up one at a time, because older Android versions fail a lookup started while another is
 running. A phone skips its own announcement by name before looking it up. It connects to an IPv4
@@ -154,7 +160,9 @@ pairing.
 partner), anyone on the network could be on the other end, so the server limits what it gives
 them:
 
-- At most 2 incoming connections are handled at once; more are closed straight away.
+- At most one incoming connection from each device (IP address) is handled at once, and at most 2
+  in all; more are closed straight away. A future group with more members (such as a wedding
+  planner or read-only members) would raise the total to the number of other members.
 - Each read waits at most 5 seconds (30 seconds once the partner is proven).
 - The first frame may be at most 4 KiB. The length is checked before any memory is set aside.
 - A stranger's failed attempt doesn't change the sync status shown to the user.

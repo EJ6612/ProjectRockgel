@@ -24,6 +24,7 @@ import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -130,16 +131,24 @@ class SyncManager private constructor(context: Context) {
         val finished = AtomicBoolean(false)
         /** Set once a phone that proved it has the pairing secret connected. */
         @Volatile var trusted = false
-        /** True while connecting to the partner, so it isn't done twice at once. */
-        val connecting = AtomicBoolean(false)
+        /**
+         * Phones announcing the pair's tag that are being tried now. Every
+         * one is tried, not just the first: a device on the network could
+         * copy the tag to draw the connection away from the partner.
+         */
+        val trying: MutableSet<InetSocketAddress> = ConcurrentHashMap.newKeySet()
+        /** Phones that answered but failed the check; not tried again in this run. */
+        val rejected: MutableSet<InetSocketAddress> = ConcurrentHashMap.newKeySet()
         var timeoutJob: Job? = null
     }
 
     /** How a sync attempt ended. */
     private enum class Outcome {
         Synced,
-        /** Couldn't connect, or the other phone didn't prove itself. */
+        /** Couldn't connect, or the connection closed before the check: try again. */
         NotReached,
+        /** The other phone answered but isn't the partner: don't try it again. */
+        WrongPhone,
         /** Failed partway through, after the partner proved itself. */
         Broken
     }
@@ -309,18 +318,25 @@ class SyncManager private constructor(context: Context) {
         val theirs = attributes[ATTR_TAG] ?: return
         if ((hour - 1..hour + 1).none { SyncCrypto.discoveryTag(key, it) == theirs }) return
 
-        if (!run.connecting.compareAndSet(false, true)) return
+        if (address in run.rejected || run.trying.size >= MAX_CANDIDATES) return
+        if (!run.trying.add(address)) return // already being tried
         report(run, SyncPhase.Found)
         scope.launch {
             try {
                 // Until it works or the run ends: the partner's phone may
                 // still be getting ready.
                 while (!run.finished.get()) {
-                    if (syncWith(address, run) != Outcome.NotReached) break
-                    delay(RETRY_MS)
+                    when (syncWith(address, run)) {
+                        Outcome.NotReached -> delay(RETRY_MS)
+                        Outcome.WrongPhone -> {
+                            run.rejected.add(address)
+                            break
+                        }
+                        Outcome.Synced, Outcome.Broken -> break
+                    }
                 }
             } finally {
-                run.connecting.set(false)
+                run.trying.remove(address)
             }
         }
     }
@@ -354,8 +370,12 @@ class SyncManager private constructor(context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Before the partner proves itself, the run keeps trying until it times out.
-            if (!trusted) return Outcome.NotReached
+            // Before the partner proves itself, the run keeps trying until it
+            // times out, unless this phone answered and failed the check.
+            if (!trusted) {
+                return if (e is NotPairedException || e is WrongPhoneException) Outcome.WrongPhone
+                else Outcome.NotReached
+            }
             finishRun(run, SyncStatus(SyncPhase.Failed, failureMessage(e)))
             Outcome.Broken
         }
@@ -545,6 +565,8 @@ class SyncManager private constructor(context: Context) {
         private const val SEARCH_MS = 60_000L
         // Between tries to connect while it does.
         private const val RETRY_MS = 2_000L
+        // The most phones announcing the pair's tag tried at once in a sync.
+        private const val MAX_CANDIDATES = 8
         // How long pairing waits for the people to compare codes.
         private const val PAIRING_TIMEOUT_MS = 120_000
         // The announcement attribute holding the pair's discovery tag.

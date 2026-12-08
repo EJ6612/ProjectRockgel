@@ -11,6 +11,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -28,12 +29,18 @@ import kotlin.concurrent.thread
  * @param onIncoming called on a background thread for each phone that connects.
  * @param onFound called with another phone's attributes and address when it
  *   is found (this phone's own announcement is skipped).
+ * @param maxIncoming the most connections handled at once. Each other phone
+ *   gets at most one, so this is the number of other phones expected to
+ *   connect at the same time: 2 today (the partner, plus room for one
+ *   stranger who hasn't been turned away yet). A future group with a
+ *   wedding planner or read-only members would raise it.
  */
 class LanTransport(
     context: Context,
     private val serviceType: String,
     private val onIncoming: (Socket) -> Unit,
-    private val onFound: (attributes: Map<String, String>, address: InetSocketAddress) -> Unit
+    private val onFound: (attributes: Map<String, String>, address: InetSocketAddress) -> Unit,
+    private val maxIncoming: Int = DEFAULT_MAX_INCOMING
 ) {
     private val nsd = context.applicationContext.getSystemService(NsdManager::class.java)
 
@@ -44,6 +51,8 @@ class LanTransport(
 
     private var serverSocket: ServerSocket? = null
     private val active = AtomicInteger(0)
+    // The phones (IP addresses) with a connection being handled now.
+    private val activeHosts = ConcurrentHashMap.newKeySet<InetAddress>()
     private var registration: NsdManager.RegistrationListener? = null
     private var discovery: NsdManager.DiscoveryListener? = null
     private var attributes: Map<String, String>? = null
@@ -76,10 +85,17 @@ class LanTransport(
                 } catch (e: IOException) {
                     break // closed by stop()
                 }
-                // A cap on connections being handled at once, so a stranger
-                // on the network can't use up the phone by opening many.
-                if (active.incrementAndGet() > MAX_INCOMING) {
+                // One connection at a time from each phone, and a cap on all
+                // of them, so a stranger on the network can't use up the
+                // phone, or keep the partner out, by opening many.
+                val host = socket.inetAddress
+                if (!activeHosts.add(host)) {
+                    runCatching { socket.close() }
+                    continue
+                }
+                if (active.incrementAndGet() > maxIncoming) {
                     active.decrementAndGet()
+                    activeHosts.remove(host)
                     runCatching { socket.close() }
                     continue
                 }
@@ -94,6 +110,7 @@ class LanTransport(
                     } finally {
                         runCatching { socket.close() }
                         active.decrementAndGet()
+                        activeHosts.remove(host)
                     }
                 }
             }
@@ -232,7 +249,7 @@ class LanTransport(
         const val HANDSHAKE_TIMEOUT_MS = 5_000
         /** How long to wait once it has. */
         const val READ_TIMEOUT_MS = 30_000
-        private const val MAX_INCOMING = 2
+        const val DEFAULT_MAX_INCOMING = 2
         private const val MAX_RESOLVE_ATTEMPTS = 3
         private const val RESOLVE_RETRY_MS = 500L
     }

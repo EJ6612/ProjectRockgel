@@ -160,6 +160,9 @@ object SyncCrypto {
 /** The other phone doesn't have the same pairing secret, or a message was changed. */
 class NotPairedException : IOException("The other phone isn't paired with this one")
 
+/** The other phone has the pairing secret but isn't the partner (or is this phone itself). */
+class WrongPhoneException(message: String) : IOException(message)
+
 /**
  * Sends and receives whole messages, each encrypted with AES-256-GCM.
  *

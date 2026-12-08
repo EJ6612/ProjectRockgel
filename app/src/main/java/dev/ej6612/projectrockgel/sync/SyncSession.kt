@@ -44,9 +44,9 @@ class SyncSession(
         }
 
         if (peerHello.protocol != SYNC_PROTOCOL_VERSION) throw IOException("Different sync version")
-        if (peerHello.deviceId == myId) throw IOException("Connected to itself")
+        if (peerHello.deviceId == myId) throw WrongPhoneException("Connected to itself")
         if (peerHello.deviceId != pairing.partnerDeviceId) {
-            throw IOException("A different phone has this pairing secret")
+            throw WrongPhoneException("A different phone has this pairing secret")
         }
         onTrusted()
 
