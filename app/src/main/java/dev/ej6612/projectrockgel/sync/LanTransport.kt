@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import java.io.IOException
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -99,7 +100,9 @@ class LanTransport(
         }
 
         val info = NsdServiceInfo().apply {
-            serviceName = SERVICE_NAME
+            // Unique, so two phones' names never clash (Android would
+            // rename one) and this phone can recognise its own.
+            serviceName = "$SERVICE_NAME-$instanceId"
             serviceType = this@LanTransport.serviceType
             port = server.localPort
             attributes.forEach { (key, value) -> setAttribute(key, value) }
@@ -123,7 +126,8 @@ class LanTransport(
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onServiceLost(info: NsdServiceInfo) {}
             override fun onServiceFound(info: NsdServiceInfo) {
-                if (info.serviceName == registeredName) return // this phone's own
+                // This phone's own (by the name asked for, or the one Android gave it).
+                if (info.serviceName == "$SERVICE_NAME-$instanceId" || info.serviceName == registeredName) return
                 enqueue(info, myGeneration, attempt = 1)
             }
         }
@@ -199,7 +203,9 @@ class LanTransport(
                 val theirs = info.attributes.mapValues { (_, value) -> value?.decodeToString().orEmpty() }
                 if (theirs[ATTR_INSTANCE] == instanceId) return
                 val host: InetAddress = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    info.hostAddresses.firstOrNull()
+                    // An IPv4 address if there is one: IPv6 link-local
+                    // addresses can need a network interface to connect.
+                    info.hostAddresses.firstOrNull { it is Inet4Address } ?: info.hostAddresses.firstOrNull()
                 } else {
                     info.host
                 } ?: return

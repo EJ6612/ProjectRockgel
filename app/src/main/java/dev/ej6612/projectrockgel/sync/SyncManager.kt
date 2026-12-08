@@ -441,7 +441,7 @@ class SyncManager private constructor(context: Context) {
                 val myId = engine.deviceId()
 
                 // Names, so the screen can say which phone it is pairing with.
-                channel.send(PairingHello(myId, deviceName(), engine.yourName()).encode(PairingHello.serializer()))
+                channel.send(PairingHello(myId, deviceName().take(MAX_NAME_CHARS), engine.yourName().take(MAX_NAME_CHARS)).encode(PairingHello.serializer()))
                 val partner = channel.receive(SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES).decode(PairingHello.serializer())
                 if (partner.deviceId == myId) throw IOException("Connected to itself")
                 val names = PartnerNames(partner.userName, partner.deviceName)
@@ -457,9 +457,12 @@ class SyncManager private constructor(context: Context) {
                 channel.send(PairingAnswer(match).encode(PairingAnswer.serializer()))
                 if (!match) {
                     pairingTransport.stop()
-                    _pairingState.value = PairingState.Failed(
-                        "Pairing cancelled. If the codes were different, try again on your own Wi-Fi."
-                    )
+                    // Only if the user tapped No: cancelPairing() has already reset the screen.
+                    if (_pairingState.value is PairingState.Compare) {
+                        _pairingState.value = PairingState.Failed(
+                            "Pairing cancelled. If the codes were different, try again on your own Wi-Fi."
+                        )
+                    }
                     return
                 }
 

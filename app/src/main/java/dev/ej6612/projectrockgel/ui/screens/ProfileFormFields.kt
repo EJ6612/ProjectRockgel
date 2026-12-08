@@ -59,7 +59,7 @@ fun ProfileFormFields(
         )
         // While paired, the partner's name is the one they set on their own
         // phone; it can be edited again after unpairing.
-        val locked = partnerNameLocked && form.partnerName.isNotBlank()
+        val locked = partnerNameLocked
         NameField(
             label = "Your partner's name",
             value = form.partnerName,

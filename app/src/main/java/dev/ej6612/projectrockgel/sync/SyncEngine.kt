@@ -133,10 +133,10 @@ class SyncEngine(
         }
 
         changeSet.weddingDate?.let { synced ->
-            val text = synced.date
-            val date = text?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            // A date that can't be read is ignored, rather than clearing this phone's.
-            if (text == null || date != null) preferences.applySyncedWeddingDate(date, synced.updatedAt)
+            // A missing date, or one that can't be read, is ignored rather than
+            // clearing this phone's: the profile needs one (SRS 5.2.3).
+            val date = synced.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            if (date != null) preferences.applySyncedWeddingDate(date, synced.updatedAt)
         }
         return applied
     }

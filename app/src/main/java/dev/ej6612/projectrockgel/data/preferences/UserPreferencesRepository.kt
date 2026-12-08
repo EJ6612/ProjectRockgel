@@ -179,7 +179,7 @@ class UserPreferencesRepository private constructor(
      * more recently than this phone's. Keeps the partner's time, so both
      * phones agree.
      */
-    suspend fun applySyncedWeddingDate(date: LocalDate?, updatedAt: Long) {
+    suspend fun applySyncedWeddingDate(date: LocalDate, updatedAt: Long) {
         dataStore.edit { prefs ->
             if (updatedAt > (prefs[Keys.WEDDING_DATE_UPDATED_AT] ?: 0L)) {
                 prefs[Keys.WEDDING_DATE_UPDATED_AT] = updatedAt

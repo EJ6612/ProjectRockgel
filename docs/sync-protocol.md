@@ -117,8 +117,10 @@ Both partners tap it. Each phone then looks for the other for up to 60 seconds, 
 connection every 2 seconds until the partner's phone answers. Both phones stop once one sync has
 finished. Nothing is announced on the network at any other time.
 
-Found services are looked up one at a time, because older Android versions fail a lookup started
-while another is running. A phone skips its own announcement by name before looking it up.
+Each phone names its service `Rockgel-<i>`, so two phones' names never clash. Found services are
+looked up one at a time, because older Android versions fail a lookup started while another is
+running. A phone skips its own announcement by name before looking it up. It connects to an IPv4
+address if the partner has one.
 
 On Android 17 and later the app must hold `ACCESS_LOCAL_NETWORK`, which it asks for before
 pairing.
@@ -172,7 +174,8 @@ Each phone then saves the other's changes and closes the connection.
 { "protocol": 1, "deviceId": "3f2a…", "deviceName": "Pixel 8", "userName": "Alex", "sinceSeq": 42 }
 ```
 
-`userName` and `deviceName` update the names stored for the partner, in case either changed.
+`userName` and `deviceName` update the names stored for the partner, in case either changed. Both
+are cut to 100 characters, here and in pairing, so a hello always fits in the 4 KiB first message.
 `userName` also replaces the partner name in the receiver's profile (see Names below).
 
 `sinceSeq` is the highest change number the sender has received from the receiver; 0 asks for
@@ -230,8 +233,8 @@ The receiver saves changes in one transaction, with these rules:
 - The built-in "Other" category is never deleted.
 - Events whose category is missing move to "Other".
 
-The wedding date is kept if its `updatedAt` is later than the receiver's. A date that can't be
-read is ignored.
+The wedding date is kept if its `updatedAt` is later than the receiver's. A `null` date, or one
+that can't be read, is ignored: the profile always needs a date.
 
 **Names:** each person sets their own name, on their own phone. While paired:
 

@@ -80,10 +80,15 @@ class ProfileEditViewModel(
     private val pairing: StateFlow<SyncPairing?> = MutableStateFlow(null)
 ) : ViewModel() {
 
-    /** The partner's name can't be edited: it comes from their phone while paired. */
+    /**
+     * The partner's name can't be edited: while paired it comes from their
+     * phone. Editable if their phone hasn't sent a name (they never set one).
+     */
     val partnerNameLocked: StateFlow<Boolean> = pairing
-        .map { it != null }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, pairing.value != null)
+        .map(::isLocked)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, isLocked(pairing.value))
+
+    private fun isLocked(pairing: SyncPairing?) = pairing != null && pairing.partner.name.isNotBlank()
 
     // False until the stored profile has been loaded into the form.
     var isLoaded by mutableStateOf(false)
@@ -115,7 +120,7 @@ class ProfileEditViewModel(
             // While paired, partner sync can change the partner's name while
             // this screen is open: keep showing (and saving) theirs.
             repository.profile.collect { latest ->
-                if (pairing.value != null) {
+                if (partnerNameLocked.value) {
                     form = form.copy(partnerName = latest.partnerName)
                     initialForm = initialForm.copy(partnerName = latest.partnerName)
                 }
@@ -128,7 +133,7 @@ class ProfileEditViewModel(
     }
 
     fun updatePartnerName(name: String) {
-        if (partnerNameLocked.value && form.partnerName.isNotBlank()) return
+        if (partnerNameLocked.value) return
         form = form.copy(partnerName = name)
     }
 

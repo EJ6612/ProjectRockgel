@@ -9,6 +9,12 @@ import kotlinx.serialization.json.JsonObject
  * See docs/sync-protocol.md; keep the two in step.
  */
 
+/**
+ * The most characters of a name sent in a hello. Keeps hellos well under
+ * SyncCrypto.MAX_UNTRUSTED_FRAME_BYTES, however long a name was typed.
+ */
+const val MAX_NAME_CHARS = 100
+
 /** The newest sync protocol this app speaks. */
 const val SYNC_PROTOCOL_VERSION = 1
 

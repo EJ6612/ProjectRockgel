@@ -131,10 +131,17 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
                             onPair = { withPermission(viewModel::startPairing) }
                         )
                     } else {
+                        // e.g. "Pair again" didn't finish.
+                        (state as? PairingState.Failed)?.let {
+                            Text(it.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        }
                         Paired(
                             pairing = current,
                             status = status,
-                            onSyncNow = { withPermission(viewModel::syncNow) },
+                            onSyncNow = {
+                                viewModel.pairingResultShown() // clears an old pairing problem
+                                withPermission(viewModel::syncNow)
+                            },
                             onCancelSync = viewModel::cancelSync,
                             onPairAgain = { withPermission(viewModel::startPairing) },
                             onUnpair = { confirmUnpair = true }

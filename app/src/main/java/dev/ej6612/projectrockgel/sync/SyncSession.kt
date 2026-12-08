@@ -28,8 +28,8 @@ class SyncSession(
         val myId = engine.deviceId()
         val myHello = SyncHello(
             deviceId = myId,
-            deviceName = deviceName,
-            userName = engine.yourName(),
+            deviceName = deviceName.take(MAX_NAME_CHARS),
+            userName = engine.yourName().take(MAX_NAME_CHARS),
             sinceSeq = pairing.lastReceivedSeq
         )
 
