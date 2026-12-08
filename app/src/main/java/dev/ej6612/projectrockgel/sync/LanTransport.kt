@@ -47,12 +47,24 @@ class LanTransport(
     private var discovery: NsdManager.DiscoveryListener? = null
     private var attributes: Map<String, String>? = null
 
+    // The name Android gave this phone's own announcement (it can add
+    // " (2)" if the name is taken), so it can be skipped without a lookup.
+    @Volatile private var registeredName: String? = null
+    // Found phones waiting to be looked up. Older Android versions look up
+    // only one service at a time and fail any other started meanwhile, so
+    // lookups are made one after another.
+    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
+    private var resolving = false
+    // Changes on every start() and stop(), so lookups from before are ignored.
+    @Volatile private var generation = 0
+
     /** Starts listening, announcing [attributes], and looking for other phones. */
     @Synchronized
     fun start(attributes: Map<String, String>) {
         if (this.attributes == attributes && serverSocket != null) return
         stop()
         this.attributes = attributes
+        val myGeneration = generation
 
         val server = ServerSocket(0)
         serverSocket = server
@@ -94,7 +106,9 @@ class LanTransport(
             setAttribute(ATTR_INSTANCE, instanceId)
         }
         val registrationListener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(info: NsdServiceInfo) {}
+            override fun onServiceRegistered(info: NsdServiceInfo) {
+                registeredName = info.serviceName
+            }
             override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {}
             override fun onServiceUnregistered(info: NsdServiceInfo) {}
             override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) {}
@@ -108,7 +122,10 @@ class LanTransport(
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onServiceLost(info: NsdServiceInfo) {}
-            override fun onServiceFound(info: NsdServiceInfo) = resolve(info)
+            override fun onServiceFound(info: NsdServiceInfo) {
+                if (info.serviceName == registeredName) return // this phone's own
+                enqueue(info, myGeneration, attempt = 1)
+            }
         }
         discovery = discoveryListener
         nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
@@ -123,6 +140,12 @@ class LanTransport(
         runCatching { serverSocket?.close() }
         serverSocket = null
         attributes = null
+        registeredName = null
+        generation++
+        synchronized(resolveQueue) {
+            resolveQueue.clear()
+            resolving = false
+        }
     }
 
     /** Opens a connection to the phone at [address]. */
@@ -132,12 +155,47 @@ class LanTransport(
             soTimeout = readTimeoutMs
         }
 
+    // Queues a found phone to be looked up, unless it is already waiting.
+    private fun enqueue(found: NsdServiceInfo, myGeneration: Int, attempt: Int) {
+        val start = synchronized(resolveQueue) {
+            if (myGeneration != generation) return
+            if (resolveQueue.none { it.serviceName == found.serviceName }) {
+                resolveQueue.addLast(found)
+            }
+            // Starts the next lookup if none is running.
+            if (resolving) null else resolveQueue.removeFirstOrNull()?.also { resolving = true }
+        }
+        start?.let { resolve(it, myGeneration, attempt) }
+    }
+
+    // The last lookup finished: starts the next one, if any.
+    private fun resolveNext(myGeneration: Int) {
+        val next = synchronized(resolveQueue) {
+            if (myGeneration != generation) return
+            resolveQueue.removeFirstOrNull().also { resolving = it != null }
+        }
+        next?.let { resolve(it, myGeneration, attempt = 1) }
+    }
+
     // Looks up a found phone's address and attributes.
     @Suppress("DEPRECATION") // resolveService still works, and is simpler for one partner.
-    private fun resolve(found: NsdServiceInfo) {
-        nsd.resolveService(found, object : NsdManager.ResolveListener {
-            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
+    private fun resolve(found: NsdServiceInfo, myGeneration: Int, attempt: Int) {
+        val listener = object : NsdManager.ResolveListener {
+            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                resolveNext(myGeneration)
+                // Busy with another lookup (e.g. the pairing screen's): try
+                // this one again shortly, a few times.
+                if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE && attempt < MAX_RESOLVE_ATTEMPTS) {
+                    thread(isDaemon = true) {
+                        Thread.sleep(RESOLVE_RETRY_MS)
+                        enqueue(found, myGeneration, attempt + 1)
+                    }
+                }
+            }
+
             override fun onServiceResolved(info: NsdServiceInfo) {
+                resolveNext(myGeneration)
+                if (myGeneration != generation) return // stopped since
                 val theirs = info.attributes.mapValues { (_, value) -> value?.decodeToString().orEmpty() }
                 if (theirs[ATTR_INSTANCE] == instanceId) return
                 val host: InetAddress = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -147,7 +205,12 @@ class LanTransport(
                 } ?: return
                 onFound(theirs, InetSocketAddress(host, info.port))
             }
-        })
+        }
+        try {
+            nsd.resolveService(found, listener)
+        } catch (e: IllegalArgumentException) {
+            resolveNext(myGeneration) // e.g. Android refused the listener
+        }
     }
 
     companion object {
@@ -164,5 +227,7 @@ class LanTransport(
         /** How long to wait once it has. */
         const val READ_TIMEOUT_MS = 30_000
         private const val MAX_INCOMING = 2
+        private const val MAX_RESOLVE_ATTEMPTS = 3
+        private const val RESOLVE_RETRY_MS = 500L
     }
 }

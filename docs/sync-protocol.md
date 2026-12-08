@@ -107,6 +107,20 @@ When a phone finds a service whose `t` matches its tag for the previous, current
 (allowing for clocks that differ a little) and whose `i` isn't its own, it connects to it. Both
 phones may connect to each other at once; the two syncs then run side by side.
 
+A phone only announces itself and looks for its partner while one of these is happening:
+
+- **Sync now** (the default). Each user taps Sync now on their own phone. Each phone looks for the
+  other for up to 60 seconds, retrying the connection every 2 seconds until the partner's phone
+  answers. Both phones stop once one sync has finished.
+- **Auto sync** (opt-in, set separately on each phone). While the app is open, the phone keeps
+  looking. It syncs when it finds the partner, and again 2 seconds after any change on either phone.
+  A failed sync is retried after 5 s, 15 s, 30 s, 1 min, 2 min, then every 5 min. If the phone
+  couldn't connect, it looks for the partner again before retrying, in case the partner's
+  address has changed.
+
+Found services are looked up one at a time, because older Android versions fail a lookup started
+while another is running. A phone skips its own announcement by name before looking it up.
+
 On Android 17 and later the app must hold `ACCESS_LOCAL_NETWORK`, which it asks for before
 pairing.
 
