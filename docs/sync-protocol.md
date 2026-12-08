@@ -64,6 +64,7 @@ From here on, messages are frames as in [Connection](#connection), with the asso
    - The secret uses the backup recovery code's alphabet: 120 random bits.
    - Both phones store it with the partner's `deviceId`, `deviceName` and `userName`. The screen
      then says "Paired with Sam".
+   - The partner's `userName` replaces the partner name in this phone's profile (see Names below).
    - Pairing is then finished.
 
 A phone is paired with one partner at a time. If either answer is `false`, or anything fails,
@@ -172,6 +173,7 @@ Each phone then saves the other's changes and closes the connection.
 ```
 
 `userName` and `deviceName` update the names stored for the partner, in case either changed.
+`userName` also replaces the partner name in the receiver's profile (see Names below).
 
 `sinceSeq` is the highest change number the sender has received from the receiver; 0 asks for
 everything. A phone refuses a Hello if `protocol` differs from its own, if `deviceId` is its own,
@@ -186,10 +188,7 @@ or if `deviceId` isn't its known partner.
       "deleted": false, "row": { "id": "…", "title": "Ceremony", "...": "..." } }
   ],
   "upToSeq": 57,
-  "profile": {
-    "profile": { "partnerOneName": "Alex", "partnerTwoName": "Sam", "weddingDate": "2027-04-17" },
-    "updatedAt": 1765040000000
-  }
+  "weddingDate": { "date": "2027-04-17", "updatedAt": 1765040000000 }
 }
 ```
 
@@ -201,7 +200,8 @@ The fields are:
   `null` for a deleted row.
 - **`upToSeq`** is the sender's latest change number. The receiver stores it and asks for changes
   after it next time.
-- **`profile`** is always sent.
+- **`weddingDate`** is always sent. `date` is `null` if it isn't set, and `updatedAt` is when the
+  date last changed.
 
 Rows are named as follows:
 
@@ -230,9 +230,19 @@ The receiver saves changes in one transaction, with these rules:
 - The built-in "Other" category is never deleted.
 - Events whose category is missing move to "Other".
 
-The profile is kept if its `updatedAt` is later than the receiver's. Each phone's profile is from
-its own user's point of view: `partnerOneName` is "your name" and `partnerTwoName` is "your
-partner's name". So the receiver swaps the two names before saving the profile.
+The wedding date is kept if its `updatedAt` is later than the receiver's. A date that can't be
+read is ignored.
+
+**Names:** each person sets their own name, on their own phone. While paired:
+
+- A phone sends its user's own name (`userName`) when pairing and in every Hello.
+- The receiver saves it as the partner's name in its profile, replacing whatever was typed there.
+  It is never merged by time.
+- The partner's name can't be edited while paired. After unpairing it can be edited again, and it
+  keeps the last name received until then.
+
+For example, phone 1 has "Rocky" as your name and "Lovely" as your partner's name. Phone 2 has
+"Albert" and "Rockie". After pairing, phone 1's partner name is "Albert" and phone 2's is "Rocky".
 
 **Clocks:** each phone stamps its own changes with the later of its clock and the row's previous
 `updatedAt` plus 1 ms. An edit therefore always beats the version it replaced, even when the

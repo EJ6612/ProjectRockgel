@@ -104,9 +104,10 @@ class UserPreferencesRepository private constructor(
         // Saved as the ThemeMode name, e.g. "Dark".
         val THEME_MODE = stringPreferencesKey("theme_mode")
 
-        // When the profile was last changed, here or by the partner's phone,
-        // in milliseconds since 1970. Partner sync keeps the newer profile.
-        val PROFILE_UPDATED_AT = longPreferencesKey("profile_updated_at")
+        // When the wedding date was last changed, here or on the partner's
+        // phone, in milliseconds since 1970. Partner sync keeps the newer date.
+        // (The names aren't timed: each phone owns its user's name.)
+        val WEDDING_DATE_UPDATED_AT = longPreferencesKey("wedding_date_updated_at")
 
         // Backups (SRS 7.1). See BackupPreferences.
         val BACKUP_ENCRYPT = booleanPreferencesKey("backup_encrypt")
@@ -153,35 +154,48 @@ class UserPreferencesRepository private constructor(
         .distinctUntilChanged()
 
     /**
-     * When the profile last changed, for partner sync; 0 if it never has.
-     * The profile and its time are read together, so they always match.
+     * The profile and when its wedding date last changed (0 if it never
+     * has), for partner sync. Read together, so they always match.
      */
     val timedProfile: Flow<Pair<UserProfile, Long>> = preferences
-        .map { prefs -> readProfile(prefs) to (prefs[Keys.PROFILE_UPDATED_AT] ?: 0L) }
+        .map { prefs -> readProfile(prefs) to (prefs[Keys.WEDDING_DATE_UPDATED_AT] ?: 0L) }
         .distinctUntilChanged()
 
     /** Saves the whole profile, replacing what was there before. */
     suspend fun updateProfile(profile: UserProfile) {
         dataStore.edit { prefs ->
-            // Later than the last change, even if the clock went backwards,
-            // so this edit counts as the newest.
-            val previous = prefs[Keys.PROFILE_UPDATED_AT] ?: 0L
-            prefs[Keys.PROFILE_UPDATED_AT] = maxOf(System.currentTimeMillis(), previous + 1)
+            if (readProfile(prefs).weddingDate != profile.weddingDate) {
+                // Later than the last change, even if the clock went
+                // backwards, so this edit counts as the newest.
+                val previous = prefs[Keys.WEDDING_DATE_UPDATED_AT] ?: 0L
+                prefs[Keys.WEDDING_DATE_UPDATED_AT] = maxOf(System.currentTimeMillis(), previous + 1)
+            }
             writeProfile(prefs, profile)
         }
     }
 
     /**
-     * Saves the partner's profile, from partner sync, if it is newer than
-     * this phone's. Keeps the partner's time, so both phones agree.
+     * Saves the partner's wedding date, from partner sync, if it changed
+     * more recently than this phone's. Keeps the partner's time, so both
+     * phones agree.
      */
-    suspend fun applySyncedProfile(profile: UserProfile, updatedAt: Long) {
+    suspend fun applySyncedWeddingDate(date: LocalDate?, updatedAt: Long) {
         dataStore.edit { prefs ->
-            if (updatedAt > (prefs[Keys.PROFILE_UPDATED_AT] ?: 0L)) {
-                prefs[Keys.PROFILE_UPDATED_AT] = updatedAt
-                writeProfile(prefs, profile)
+            if (updatedAt > (prefs[Keys.WEDDING_DATE_UPDATED_AT] ?: 0L)) {
+                prefs[Keys.WEDDING_DATE_UPDATED_AT] = updatedAt
+                writeProfile(prefs, readProfile(prefs).copy(weddingDate = date))
             }
         }
+    }
+
+    /**
+     * Saves the partner's name as their own phone has it, from pairing or
+     * partner sync. While paired it replaces what was typed here: each
+     * person sets their own name. Ignored if empty.
+     */
+    suspend fun applyPartnersOwnName(name: String) {
+        if (name.isBlank()) return
+        dataStore.edit { prefs -> prefs[Keys.PARTNER_NAME] = name.trim() }
     }
 
     private fun writeProfile(prefs: MutablePreferences, profile: UserProfile) {

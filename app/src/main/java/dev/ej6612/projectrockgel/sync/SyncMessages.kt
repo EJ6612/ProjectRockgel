@@ -1,6 +1,5 @@
 package dev.ej6612.projectrockgel.sync
 
-import dev.ej6612.projectrockgel.backup.BackupProfile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -43,13 +42,15 @@ data class SyncHello(
  *
  * @property upToSeq the sender's latest change number; the receiver asks
  *   for changes after it next time.
- * @property profile the sender's profile, always sent (it is small).
+ * @property weddingDate the sender's wedding date and when it changed,
+ *   always sent (it is small). Names aren't sent here: each phone sends its
+ *   user's own name in [SyncHello].
  */
 @Serializable
 data class SyncChangeSet(
     val changes: List<SyncChange>,
     val upToSeq: Long,
-    val profile: SyncProfile? = null
+    val weddingDate: SyncWeddingDate? = null
 )
 
 /**
@@ -73,7 +74,8 @@ data class SyncChange(
 )
 
 @Serializable
-data class SyncProfile(val profile: BackupProfile, val updatedAt: Long)
+/** @property date ISO, e.g. "2027-04-17"; null if not set. */
+data class SyncWeddingDate(val date: String?, val updatedAt: Long)
 
 // ---- Pairing (inside PairingCrypto's channel) ----
 

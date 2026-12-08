@@ -18,7 +18,6 @@ import dev.ej6612.projectrockgel.backup.toChecklistDate
 import dev.ej6612.projectrockgel.backup.toCrossRef
 import dev.ej6612.projectrockgel.backup.toEvent
 import dev.ej6612.projectrockgel.backup.toItem
-import dev.ej6612.projectrockgel.backup.toProfile
 import dev.ej6612.projectrockgel.backup.toVendor
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.local.dao.SyncDao
@@ -54,7 +53,13 @@ class SyncEngine(
     suspend fun deviceId(): String = dao.deviceId()
 
     /** The name of the person using this phone (the profile's "your name"). */
-    suspend fun yourName(): String = preferences.timedProfile.first().first.yourName
+    suspend fun yourName(): String = preferences.profile.first().yourName
+
+    /**
+     * Saves the partner's own name (from their phone) as this phone's
+     * partner name: each person sets their own name while paired.
+     */
+    suspend fun applyPartnersOwnName(name: String) = preferences.applyPartnersOwnName(name)
 
     /** Everything that changed here after [sinceSeq], except what [peerId] itself sent. */
     suspend fun collectChanges(sinceSeq: Long, peerId: String): SyncChangeSet =
@@ -73,11 +78,11 @@ class SyncEngine(
                     row = row
                 )
             }
-            val (profile, profileUpdatedAt) = preferences.timedProfile.first()
+            val (profile, dateUpdatedAt) = preferences.timedProfile.first()
             SyncChangeSet(
                 changes = changes,
                 upToSeq = upTo,
-                profile = SyncProfile(profile.toBackup(), profileUpdatedAt)
+                weddingDate = SyncWeddingDate(profile.weddingDate?.toString(), dateUpdatedAt)
             )
         }
 
@@ -127,11 +132,11 @@ class SyncEngine(
             dao.setApplying(false)
         }
 
-        changeSet.profile?.let { synced ->
-            runCatching { synced.profile.toProfile() }.getOrNull()
-                // The partner's "you" is this phone's "partner", and the other way round.
-                ?.let { theirs -> theirs.copy(yourName = theirs.partnerName, partnerName = theirs.yourName) }
-                ?.let { preferences.applySyncedProfile(it, synced.updatedAt) }
+        changeSet.weddingDate?.let { synced ->
+            val text = synced.date
+            val date = text?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            // A date that can't be read is ignored, rather than clearing this phone's.
+            if (text == null || date != null) preferences.applySyncedWeddingDate(date, synced.updatedAt)
         }
         return applied
     }

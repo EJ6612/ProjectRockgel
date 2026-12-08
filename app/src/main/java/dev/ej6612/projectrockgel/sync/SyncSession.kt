@@ -50,9 +50,11 @@ class SyncSession(
         }
         onTrusted()
 
-        // The partner changed their name or renamed their phone.
+        // The partner changed their name or renamed their phone. Their own
+        // name also replaces the partner name typed on this phone.
         val partner = PartnerNames(peerHello.userName, peerHello.deviceName)
         if (pairing.partner != partner) store.setPartner(partner)
+        engine.applyPartnersOwnName(peerHello.userName)
 
         val mine = engine.collectChanges(peerHello.sinceSeq, peerHello.deviceId)
         val theirs: SyncChangeSet

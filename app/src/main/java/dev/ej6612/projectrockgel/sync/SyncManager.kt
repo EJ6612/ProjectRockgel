@@ -481,6 +481,8 @@ class SyncManager private constructor(context: Context) {
                 if (!BackupCrypto.isValidRecoveryCode(secret)) throw IOException("Bad secret")
 
                 pairingStore.pair(secret, partner.deviceId, names)
+                // Their own name replaces the partner name typed on this phone.
+                engine.applyPartnersOwnName(partner.userName)
                 _status.value = SyncStatus()
                 pairingTransport.stop()
                 _pairingState.value = PairingState.Paired(names)

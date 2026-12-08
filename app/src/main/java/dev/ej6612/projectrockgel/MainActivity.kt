@@ -704,7 +704,11 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             // this back stack entry, so the form reloads on every visit.
             composable(ROUTE_PROFILE_EDIT) {
                 val editViewModel: ProfileEditViewModel = viewModel(
-                    factory = ProfileEditViewModelFactory(preferencesRepository)
+                    factory = ProfileEditViewModelFactory(
+                        preferencesRepository,
+                        // While paired, the partner's name comes from their phone.
+                        pairing = SyncManager.getInstance(context.applicationContext).pairing
+                    )
                 )
 
                 ProfileEditScreen(

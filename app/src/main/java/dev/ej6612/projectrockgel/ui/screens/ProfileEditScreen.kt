@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 
 /**
@@ -45,6 +46,7 @@ fun ProfileEditScreen(
     onClose: () -> Unit
 ) {
     val form = viewModel.form
+    val partnerNameLocked by viewModel.partnerNameLocked.collectAsStateWithLifecycle()
 
     // Saveable so the dialog survives screen rotation.
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
@@ -117,7 +119,8 @@ fun ProfileEditScreen(
                     onYourNameChange = viewModel::updateYourName,
                     onPartnerNameChange = viewModel::updatePartnerName,
                     onWeddingDateChange = viewModel::setWeddingDate,
-                    showErrors = showErrors
+                    showErrors = showErrors,
+                    partnerNameLocked = partnerNameLocked
                 )
             }
         }
