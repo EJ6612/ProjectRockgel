@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.KSerializer
@@ -86,9 +87,11 @@ sealed interface PairingState {
  * phone announces itself and looks for the other for up to a minute, they
  * sync once, and both stop. The screen shows each step as it happens.
  *
- * Nothing is announced on the network at any other time. A sync only runs
- * while the app is on screen (MainActivity calls [onAppVisible] and
- * [onAppHidden]).
+ * Nothing is announced on the network at any other time. A sync starts
+ * only while the app is on screen (MainActivity calls [onAppVisible] and
+ * [onAppHidden]). If the user leaves the Partner sync screen mid-sync, the
+ * sync carries on in the background, with a notification until it ends
+ * and then one saying how it went (SyncNotifications, SyncRunWorker).
  */
 class SyncManager private constructor(context: Context) {
 
@@ -124,6 +127,25 @@ class SyncManager private constructor(context: Context) {
     @Volatile private var masterKey: ByteArray? = null
     // The sync the user started with Sync now, while it runs.
     @Volatile private var currentRun: SyncRun? = null
+    private val _running = MutableStateFlow(false)
+    // True while the Partner sync screen is on screen.
+    @Volatile private var screenShown = false
+    // True while the running sync's notification is shown (the user left the screen).
+    @Volatile private var notifying = false
+
+    init {
+        // Keeps the running sync's notification up to date with its steps.
+        scope.launch { _status.collect { updateRunningNotification(it) } }
+    }
+
+    // Under the lock, so a late update can't bring back the notification
+    // after finishRun has replaced it with the result.
+    @Synchronized
+    private fun updateRunningNotification(status: SyncStatus) {
+        if (notifying && status.phase.inProgress) {
+            SyncNotifications.showRunning(appContext, runningTitle(), stepText(status.phase))
+        }
+    }
 
     /** One sync started with Sync now. */
     private class SyncRun {
@@ -168,6 +190,31 @@ class SyncManager private constructor(context: Context) {
         visible = false
         cancelPairing()
         refresh()
+    }
+
+    /**
+     * The Partner sync screen was shown or left (including by leaving the
+     * app). Leaving it mid-sync moves the sync to the background, with a
+     * notification; coming back removes the notification.
+     */
+    @Synchronized
+    fun onSyncScreenShown(shown: Boolean) {
+        screenShown = shown
+        if (shown) {
+            if (notifying) {
+                notifying = false
+                SyncNotifications.cancelRunning(appContext)
+            }
+        } else if (currentRun != null && !notifying) {
+            notifying = true
+            SyncNotifications.showRunning(appContext, runningTitle(), stepText(_status.value.phase))
+            SyncRunWorker.start(appContext)
+        }
+    }
+
+    /** Waits until no sync is running. */
+    suspend fun awaitSyncEnd() {
+        _running.first { !it }
     }
 
     /**
@@ -224,6 +271,7 @@ class SyncManager private constructor(context: Context) {
         }
         val run = SyncRun()
         currentRun = run
+        _running.value = true
         _status.value = SyncStatus(SyncPhase.Searching)
         val key = SyncCrypto.masterKey(pairing.secret)
         masterKey = key
@@ -251,9 +299,14 @@ class SyncManager private constructor(context: Context) {
     /** Matches the status to whether the app is open and paired. */
     @Synchronized
     private fun refresh() {
-        if (!visible || pairingStore.pairing.value == null) {
+        if (pairingStore.pairing.value == null) {
             endRun()
             _status.value = SyncStatus(SyncPhase.Off)
+            return
+        }
+        if (!visible) {
+            // A running sync carries on in the background (see onSyncScreenShown).
+            if (currentRun == null) _status.value = SyncStatus(SyncPhase.Off)
             return
         }
         // Keep showing a sync that is running or has just finished.
@@ -276,6 +329,16 @@ class SyncManager private constructor(context: Context) {
         run.timeoutJob?.cancel()
         transport.stop()
         _status.value = result
+        if (notifying) {
+            // The user left the screen: say how it went.
+            notifying = false
+            if (result.phase == SyncPhase.Done) {
+                SyncNotifications.showResult(appContext, "Sync complete", doneText(result.changesReceived ?: 0))
+            } else {
+                SyncNotifications.showResult(appContext, "Sync didn't finish", result.problem ?: "Try again.")
+            }
+        }
+        _running.value = false
         return true
     }
 
@@ -287,7 +350,31 @@ class SyncManager private constructor(context: Context) {
         currentRun = null
         run.timeoutJob?.cancel()
         transport.stop()
+        if (notifying) {
+            notifying = false
+            SyncNotifications.cancelRunning(appContext)
+        }
+        _running.value = false
         return true
+    }
+
+    private fun runningTitle(): String = "Syncing with ${partnerPhone()}"
+
+    /** What a step of a sync is doing, as the screen says it. */
+    private fun stepText(phase: SyncPhase): String = when (phase) {
+        SyncPhase.Searching -> "Searching for ${partnerPhone()}…"
+        SyncPhase.Found -> "Found ${partnerPhone()}"
+        SyncPhase.Connecting -> "Establishing a secure connection…"
+        else -> "Syncing…"
+    }
+
+    private fun doneText(changes: Int): String {
+        val partner = pairingStore.pairing.value?.partner?.label ?: "your partner"
+        return when (changes) {
+            0 -> "You're up to date."
+            1 -> "1 change from $partner."
+            else -> "$changes changes from $partner."
+        }
     }
 
     private fun notFoundMessage(): String =

@@ -4,6 +4,7 @@ import android.app.Application
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.notifications.ReminderScheduler
+import dev.ej6612.projectrockgel.sync.SyncNotifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +24,7 @@ class RockgelApplication : Application() {
         super.onCreate()
 
         ReminderNotifications.createChannel(this)
+        SyncNotifications.createChannels(this)
 
         // Keep the reminder alarms in step with the events (SRS 2.2.4.5) and
         // checklist dates. Room re-sends the full lists after every change,

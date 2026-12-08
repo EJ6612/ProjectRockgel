@@ -30,6 +30,7 @@ class SyncViewModel(application: Application) : ViewModel() {
 
     fun syncNow() = manager.syncNow()
     fun cancelSync() = manager.cancelSync()
+    fun screenShown(shown: Boolean) = manager.onSyncScreenShown(shown)
     fun unpair() = manager.unpair()
 
     // Leaving the screen stops pairing; syncing carries on.

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.sync.PairingState
 import dev.ej6612.projectrockgel.sync.PartnerNames
@@ -82,6 +83,13 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
     val pairingState by viewModel.pairingState.collectAsStateWithLifecycle()
 
     var confirmUnpair by rememberSaveable { mutableStateOf(false) }
+
+    // Leaving this screen (or the app) mid-sync moves the sync to the
+    // background, with a notification until it ends.
+    LifecycleStartEffect(viewModel) {
+        viewModel.screenShown(true)
+        onStopOrDispose { viewModel.screenShown(false) }
+    }
 
     // What to do once the local network permission is answered (Android 17+).
     var afterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }

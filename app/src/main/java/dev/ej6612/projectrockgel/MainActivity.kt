@@ -224,7 +224,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Partner sync only runs while the app is on screen.
+    // Partner sync starts only while the app is on screen. A sync already
+    // running carries on in the background (see SyncManager.onSyncScreenShown).
     override fun onStart() {
         super.onStart()
         SyncManager.getInstance(this).onAppVisible()
@@ -248,19 +249,23 @@ class MainActivity : ComponentActivity() {
         // the ID of an event or a checklist.
         const val EXTRA_OPEN_EVENT_ID = "dev.ej6612.projectrockgel.extra.OPEN_EVENT_ID"
         const val EXTRA_OPEN_CHECKLIST_ID = "dev.ej6612.projectrockgel.extra.OPEN_CHECKLIST_ID"
+        // From a partner sync notification (see SyncNotifications): open Partner sync.
+        const val EXTRA_OPEN_SYNC = "dev.ej6612.projectrockgel.extra.OPEN_SYNC"
     }
 }
 
-/** A page a tapped reminder notification asks to open. */
+/** A page a tapped notification (a reminder, or partner sync) asks to open. */
 sealed interface PageToOpen {
     data class EventPage(val eventId: String) : PageToOpen
     data class ChecklistPage(val checklistId: String) : PageToOpen
+    data object SyncPage : PageToOpen
 
     companion object {
         /** The page [intent] asks for, or null if none. */
         fun from(intent: Intent): PageToOpen? {
             intent.getStringExtra(MainActivity.EXTRA_OPEN_EVENT_ID)?.let { return EventPage(it) }
             intent.getStringExtra(MainActivity.EXTRA_OPEN_CHECKLIST_ID)?.let { return ChecklistPage(it) }
+            if (intent.getBooleanExtra(MainActivity.EXTRA_OPEN_SYNC, false)) return SyncPage
             return null
         }
     }
@@ -329,8 +334,9 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
         }
     )
 
-    // Open the page from a tapped reminder: switch to its tab (Schedule for
-    // an event, Checklists for a checklist), then open the page on top, so
+    // Open the page from a tapped notification: switch to its tab (Schedule
+    // for an event, Checklists for a checklist, Profile for partner sync),
+    // then open the page on top, so
     // Back returns to that tab. Effects run after the screen is drawn, so
     // the NavHost below is ready.
     LaunchedEffect(pageToOpen) {
@@ -338,6 +344,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             is PageToOpen.EventPage -> ROUTE_CALENDAR to eventDetailRoute(page.eventId)
             is PageToOpen.ChecklistPage ->
                 ROUTE_CHECKLISTS to checklistDetailRoute(page.checklistId)
+            PageToOpen.SyncPage -> ROUTE_PROFILE to ROUTE_PROFILE_SYNC
         }
         navController.navigate(tabRoute) {
             popUpTo(navController.graph.startDestinationId) {
@@ -346,7 +353,8 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             launchSingleTop = true
             restoreState = true
         }
-        navController.navigate(pageRoute)
+        // Partner sync may already be open: don't open it twice.
+        navController.navigate(pageRoute) { launchSingleTop = pageToOpen is PageToOpen.SyncPage }
         onPageOpened()
     }
 

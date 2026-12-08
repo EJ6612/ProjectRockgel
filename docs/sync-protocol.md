@@ -125,6 +125,12 @@ Both partners tap it. Each phone then looks for the other for up to 60 seconds, 
 connection every 2 seconds until the partner's phone answers. Both phones stop once one sync has
 finished. Nothing is announced on the network at any other time.
 
+If the user leaves the Partner sync screen (or the app) while a sync is running, it carries on in
+the background. A notification shows the current step until the sync ends. It is then replaced by
+"Sync complete" (or "Sync didn't finish", with the reason). Coming back to the screen removes the
+notification. While the app is in the background, an expedited WorkManager job keeps it running
+until the sync ends.
+
 Anyone on the network can see a pair's tag and announce it from another device. So a phone tries
 every device announcing its tag (up to 8 at once), each with its own retries, rather than only
 the first. A device that answers but fails the check (its first message doesn't decrypt, or its
