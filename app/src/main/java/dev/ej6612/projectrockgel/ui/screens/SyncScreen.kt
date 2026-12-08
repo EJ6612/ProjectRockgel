@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,7 +33,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -48,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -82,7 +79,6 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
     val pairing by viewModel.pairing.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val pairingState by viewModel.pairingState.collectAsStateWithLifecycle()
-    val autoSync by viewModel.autoSync.collectAsStateWithLifecycle()
 
     var confirmUnpair by rememberSaveable { mutableStateOf(false) }
 
@@ -137,12 +133,8 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
                         Paired(
                             pairing = current,
                             status = status,
-                            autoSync = autoSync,
                             onSyncNow = { withPermission(viewModel::syncNow) },
                             onCancelSync = viewModel::cancelSync,
-                            onAutoSyncChange = { on ->
-                                if (on) withPermission { viewModel.setAutoSync(true) } else viewModel.setAutoSync(false)
-                            },
                             onPairAgain = { withPermission(viewModel::startPairing) },
                             onUnpair = { confirmUnpair = true }
                         )
@@ -178,9 +170,9 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
 
             Text(
                 "Your plans go straight from one phone to the other over your Wi-Fi, " +
-                        "encrypted. They never go to a server. Both phones need to be on the " +
-                        "same Wi-Fi network with the app open. If you both change the same " +
-                        "thing, the most recent change is kept.",
+                        "encrypted. They never go to a server. To sync, you both tap Sync now " +
+                        "while on the same Wi-Fi. If you both change the same thing, the most " +
+                        "recent change is kept.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -282,10 +274,8 @@ private fun Compare(code: String, partnerName: String, onAnswer: (Boolean) -> Un
 private fun Paired(
     pairing: SyncPairing,
     status: SyncStatus,
-    autoSync: Boolean,
     onSyncNow: () -> Unit,
     onCancelSync: () -> Unit,
-    onAutoSyncChange: (Boolean) -> Unit,
     onPairAgain: () -> Unit,
     onUnpair: () -> Unit
 ) {
@@ -304,35 +294,18 @@ private fun Paired(
 
     SyncProgress(status, partner)
 
-    // A sync the user started can be cancelled while it looks for the partner.
-    val manualRunning = !status.auto && status.phase.inProgress
-    if (manualRunning) {
+    if (status.phase.inProgress) {
         OutlinedButton(onClick = onCancelSync, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
     } else {
-        Button(
-            onClick = onSyncNow,
-            // Auto sync is already mid-sync.
-            enabled = !(status.auto && status.phase.inProgress && status.phase != SyncPhase.Searching),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Sync now")
-        }
+        Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) { Text("Sync now") }
     }
-    if (!autoSync && status.phase == SyncPhase.Ready) {
+    if (status.phase == SyncPhase.Ready) {
         Text(
             "Tap Sync now on both phones while you're on the same Wi-Fi.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-
-    LabeledSwitch(
-        label = "Sync automatically",
-        description = "While both phones have the app open on the same Wi-Fi, changes sync " +
-                "by themselves. Off: tap Sync now on both phones.",
-        checked = autoSync,
-        onCheckedChange = onAutoSyncChange
-    )
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         // e.g. after the partner reinstalled the app or got a new phone.
@@ -349,13 +322,11 @@ private fun Paired(
 @Composable
 private fun SyncProgress(status: SyncStatus, partner: String) {
     val phase = status.phase
-    // Auto sync waiting for the partner isn't a sync in progress: no spinning or bar.
-    val waiting = status.auto && phase == SyncPhase.Searching
-    val working = phase.inProgress && !waiting
-    if (!working && phase != SyncPhase.Done && phase != SyncPhase.Failed && !waiting) return
+    val working = phase.inProgress
+    if (!working && phase != SyncPhase.Done && phase != SyncPhase.Failed) return
 
     val message = when (phase) {
-        SyncPhase.Searching -> if (waiting) "Auto sync is on. Looking for $partner…" else "Searching for $partner…"
+        SyncPhase.Searching -> "Searching for $partner…"
         SyncPhase.Found -> "Found $partner"
         SyncPhase.Connecting -> "Establishing a secure connection…"
         SyncPhase.Syncing -> "Syncing…"
@@ -420,35 +391,6 @@ private fun SyncProgress(status: SyncStatus, partner: String) {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
             }
         }
-    }
-}
-
-/** A label and description with a switch on the right. The whole row is tappable. */
-@Composable
-private fun LabeledSwitch(
-    label: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        // onCheckedChange = null because the row handles the tap.
-        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

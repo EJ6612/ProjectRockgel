@@ -5,24 +5,18 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import dev.ej6612.projectrockgel.backup.BackupCrypto
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.KSerializer
@@ -31,7 +25,6 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -43,7 +36,7 @@ enum class SyncPhase {
     Off,
     /** No permission to use the local network (Android 17+). */
     NeedsPermission,
-    /** Paired, with auto sync off: waiting for the user to tap Sync now. */
+    /** Paired: waiting for the user to tap Sync now. */
     Ready,
     /** Looking for the partner's phone on this Wi-Fi network. */
     Searching,
@@ -62,15 +55,11 @@ enum class SyncPhase {
     val inProgress: Boolean get() = this >= Searching && this <= Syncing
 }
 
-/**
- * @property changesReceived after [SyncPhase.Done]: how many rows changed on this phone.
- * @property auto true if auto sync is on, false for a sync the user started.
- */
+/** @property changesReceived after [SyncPhase.Done]: how many rows changed on this phone. */
 data class SyncStatus(
     val phase: SyncPhase = SyncPhase.Off,
     val problem: String? = null,
-    val changesReceived: Int? = null,
-    val auto: Boolean = false
+    val changesReceived: Int? = null
 )
 
 /** Where pairing is up to, for the Partner sync screen. */
@@ -92,19 +81,13 @@ sealed interface PairingState {
 }
 
 /**
- * Runs partner sync while the app is open. Two ways to sync:
+ * Runs partner sync. Both partners tap Sync now on the same Wi-Fi: each
+ * phone announces itself and looks for the other for up to a minute, they
+ * sync once, and both stop. The screen shows each step as it happens.
  *
- * - **Sync now** (the default): both partners tap Sync now on the same
- *   Wi-Fi. Each phone looks for the other for up to a minute, they sync
- *   once, and stop. The screen shows each step as it happens.
- * - **Auto sync** (opt-in, [setAutoSync]): while the app is open, the phone
- *   keeps looking for the partner's, syncs when it is found, and again a
- *   moment after anything changes on either phone. A failed sync is tried
- *   again after a growing wait.
- *
- * Only runs while the app is on screen (MainActivity calls [onAppVisible]
- * and [onAppHidden]), because Android limits what apps do on the network
- * in the background. Both phones need the app open to sync.
+ * Nothing is announced on the network at any other time. A sync only runs
+ * while the app is on screen (MainActivity calls [onAppVisible] and
+ * [onAppHidden]).
  */
 class SyncManager private constructor(context: Context) {
 
@@ -128,12 +111,6 @@ class SyncManager private constructor(context: Context) {
     private val _pairingState = MutableStateFlow<PairingState>(PairingState.Idle)
     val pairingState: StateFlow<PairingState> = _pairingState.asStateFlow()
 
-    // This phone's choice; off until the user turns it on. Kept when unpairing.
-    private val settings = appContext.getSharedPreferences("sync_settings", Context.MODE_PRIVATE)
-    private val _autoSync = MutableStateFlow(settings.getBoolean(KEY_AUTO_SYNC, false))
-    /** True if this phone syncs by itself while the app is open. */
-    val autoSync: StateFlow<Boolean> = _autoSync.asStateFlow()
-
     // Only one pairing conversation at a time.
     private val pairingBusy = AtomicBoolean(false)
     // Completed when the user answers whether the codes match.
@@ -141,28 +118,14 @@ class SyncManager private constructor(context: Context) {
 
     // Used from several threads (network callbacks, incoming connections).
     @Volatile private var visible = false
-    @Volatile private var partnerAddress: InetSocketAddress? = null
     // The pair's master key while looking for the partner, to check the
     // discovery tags other phones announce.
     @Volatile private var masterKey: ByteArray? = null
-
     // The sync the user started with Sync now, while it runs.
-    @Volatile private var manualRun: ManualRun? = null
-
-    // Auto sync only.
-    // Announces a new discovery tag every hour.
-    private var tagJob: Job? = null
-    private var watchJob: Job? = null
-    // Tries again after a failed sync; failures in a row set the wait.
-    private var retryJob: Job? = null
-    private val failures = AtomicInteger(0)
-    // What this phone had sent at the end of the last sync, so a sync is only
-    // started again when something here has changed since.
-    @Volatile private var lastSyncedSeq = -1L
-    @Volatile private var lastSyncedProfileTime = -1L
+    @Volatile private var currentRun: SyncRun? = null
 
     /** One sync started with Sync now. */
-    private class ManualRun {
+    private class SyncRun {
         /** Set once the run has ended, however it ended. */
         val finished = AtomicBoolean(false)
         /** Set once a phone that proved it has the pairing secret connected. */
@@ -189,23 +152,13 @@ class SyncManager private constructor(context: Context) {
 
     fun onAppVisible() {
         visible = true
-        restart()
+        refresh()
     }
 
     fun onAppHidden() {
         visible = false
         cancelPairing()
-        restart()
-    }
-
-    /** Turns auto sync on or off on this phone. */
-    fun setAutoSync(enabled: Boolean) {
-        settings.edit { putBoolean(KEY_AUTO_SYNC, enabled) }
-        _autoSync.value = enabled
-        endManualRun()
-        failures.set(0)
-        _status.value = SyncStatus()
-        restart(force = true)
+        refresh()
     }
 
     /**
@@ -242,42 +195,26 @@ class SyncManager private constructor(context: Context) {
     }
 
     fun unpair() {
-        endManualRun()
+        endRun()
         pairingStore.unpair()
-        resetProgress()
-        restart()
+        _status.value = SyncStatus()
+        refresh()
     }
 
     /**
-     * Syncs now. With auto sync off, this phone looks for the partner's for
-     * up to a minute; the partner taps Sync now too.
+     * Syncs now: looks for the partner's phone for up to a minute (the
+     * partner taps Sync now too), syncs once and stops.
      */
-    fun syncNow() {
-        if (_autoSync.value) {
-            val address = partnerAddress
-            if (address != null) scope.launch { syncWith(address, run = null) } else restart(force = true)
-        } else {
-            startManualRun()
-        }
-    }
-
-    /** Stops a sync the user started, if it hasn't finished. */
-    fun cancelSync() {
-        if (endManualRun()) _status.value = SyncStatus(SyncPhase.Ready)
-    }
-
-    // ---- Sync now ----
-
     @Synchronized
-    private fun startManualRun() {
-        if (manualRun != null || !visible) return
+    fun syncNow() {
+        if (currentRun != null || !visible) return
         val pairing = pairingStore.pairing.value ?: return
         if (!hasNetworkPermission()) {
             _status.value = SyncStatus(SyncPhase.NeedsPermission)
             return
         }
-        val run = ManualRun()
-        manualRun = run
+        val run = SyncRun()
+        currentRun = run
         _status.value = SyncStatus(SyncPhase.Searching)
         val key = SyncCrypto.masterKey(pairing.secret)
         masterKey = key
@@ -289,11 +226,31 @@ class SyncManager private constructor(context: Context) {
             return
         }
         run.timeoutJob = scope.launch {
-            delay(MANUAL_SEARCH_MS)
+            delay(SEARCH_MS)
             // Once the partner is connected, the connection's own time limits apply.
             if (!run.trusted) {
                 finishRun(run, SyncStatus(SyncPhase.Failed, notFoundMessage()))
             }
+        }
+    }
+
+    /** Stops the sync the user started, if it hasn't finished. */
+    fun cancelSync() {
+        if (endRun()) _status.value = SyncStatus(SyncPhase.Ready)
+    }
+
+    /** Matches the status to whether the app is open and paired. */
+    @Synchronized
+    private fun refresh() {
+        if (!visible || pairingStore.pairing.value == null) {
+            endRun()
+            _status.value = SyncStatus(SyncPhase.Off)
+            return
+        }
+        // Keep showing a sync that is running or has just finished.
+        val phase = _status.value.phase
+        if (currentRun == null && phase != SyncPhase.Done && phase != SyncPhase.Failed) {
+            _status.value = SyncStatus(SyncPhase.Ready)
         }
     }
 
@@ -304,21 +261,21 @@ class SyncManager private constructor(context: Context) {
      * @return true if this call ended it.
      */
     @Synchronized
-    private fun finishRun(run: ManualRun, result: SyncStatus): Boolean {
-        if (run !== manualRun || !run.finished.compareAndSet(false, true)) return false
-        manualRun = null
+    private fun finishRun(run: SyncRun, result: SyncStatus): Boolean {
+        if (run !== currentRun || !run.finished.compareAndSet(false, true)) return false
+        currentRun = null
         run.timeoutJob?.cancel()
         transport.stop()
         _status.value = result
         return true
     }
 
-    /** Ends the current Sync now without a result. @return true if one was running. */
+    /** Ends the current sync without a result. @return true if one was running. */
     @Synchronized
-    private fun endManualRun(): Boolean {
-        val run = manualRun ?: return false
+    private fun endRun(): Boolean {
+        val run = currentRun ?: return false
         run.finished.set(true)
-        manualRun = null
+        currentRun = null
         run.timeoutJob?.cancel()
         transport.stop()
         return true
@@ -331,114 +288,14 @@ class SyncManager private constructor(context: Context) {
         pairingStore.pairing.value?.partnerName?.takeIf { it.isNotBlank() } ?: "your partner's phone"
 
     /**
-     * Shows a sync's step. A step from a finished Sync now is ignored, and
-     * while one runs the steps only move forward (both phones may connect
-     * to each other at once, so two connections can report).
+     * Shows a step of [run]. Ignored once the run has ended, and the steps
+     * only move forward (both phones may connect to each other at once, so
+     * two connections can report).
      */
-    private fun report(run: ManualRun?, phase: SyncPhase) {
-        if (run != null) {
-            if (run !== manualRun || run.finished.get()) return
-            val current = _status.value.phase
-            if (current.inProgress && phase < current) return
-        } else if (!_autoSync.value) {
-            return
-        }
-        _status.value = SyncStatus(phase, auto = run == null)
-    }
-
-    // ---- Auto sync ----
-
-    /** Starts or stops auto sync to match the current state. */
-    @Synchronized
-    private fun restart(force: Boolean = false) {
-        val pairing = pairingStore.pairing.value
-        if (!visible || pairing == null) {
-            endManualRun()
-            stopAutoSync()
-            partnerAddress = null
-            _status.value = SyncStatus(SyncPhase.Off)
-            return
-        }
-        if (!_autoSync.value) {
-            // Sync now only: nothing runs until the user taps it.
-            if (manualRun == null) {
-                stopAutoSync()
-                if (_status.value.phase != SyncPhase.Done && _status.value.phase != SyncPhase.Failed) {
-                    _status.value = SyncStatus(SyncPhase.Ready)
-                }
-            }
-            return
-        }
-        if (!hasNetworkPermission()) {
-            stopAutoSync()
-            _status.value = SyncStatus(SyncPhase.NeedsPermission, auto = true)
-            return
-        }
-        if (force) transport.stop()
-        val key = SyncCrypto.masterKey(pairing.secret)
-        masterKey = key
-        try {
-            transport.start(mapOf(ATTR_TAG to SyncCrypto.discoveryTag(key, SyncCrypto.currentHour())))
-        } catch (e: IOException) {
-            _status.value = SyncStatus(SyncPhase.Failed, "Couldn't use the network.", auto = true)
-            scheduleRetry()
-            return
-        }
-        val phase = _status.value.phase
-        if (!phase.inProgress && phase != SyncPhase.Done && phase != SyncPhase.Failed) {
-            _status.value = SyncStatus(SyncPhase.Searching, auto = true)
-        }
-        if (watchJob == null) watchJob = scope.launch { watchLocalChanges() }
-        if (tagJob == null) {
-            tagJob = scope.launch {
-                while (true) {
-                    // Just after the next hour starts, announce the new tag.
-                    delay(HOUR_MS - System.currentTimeMillis() % HOUR_MS + 1_000)
-                    restart()
-                }
-            }
-        }
-    }
-
-    private fun stopAutoSync() {
-        transport.stop()
-        watchJob?.cancel()
-        watchJob = null
-        tagJob?.cancel()
-        tagJob = null
-        retryJob?.cancel()
-        retryJob = null
-    }
-
-    /**
-     * After a failed auto sync: tries again after 5 seconds, then waits
-     * longer after each failure in a row, up to 5 minutes.
-     */
-    @Synchronized
-    private fun scheduleRetry() {
-        val wait = RETRY_DELAYS_MS[minOf(failures.getAndIncrement(), RETRY_DELAYS_MS.lastIndex)]
-        retryJob?.cancel()
-        retryJob = scope.launch {
-            delay(wait)
-            if (!_autoSync.value || failures.get() == 0) return@launch // synced meanwhile
-            val address = partnerAddress
-            // No known address: look again (the partner's phone may have moved).
-            if (address != null) syncWith(address, run = null) else restart(force = true)
-        }
-    }
-
-    /** Syncs a moment after anything changes here (edits made close together go in one sync). */
-    @OptIn(FlowPreview::class)
-    private suspend fun watchLocalChanges() {
-        combine(database.syncDao().observeLatestSeq(), preferences.timedProfile) { seq, (_, profileTime) ->
-            (seq ?: 0L) to profileTime
-        }
-            .drop(1) // the current state, not a change
-            .debounce(CHANGE_DELAY_MS)
-            .collect { (seq, profileTime) ->
-                val address = partnerAddress ?: return@collect
-                if (seq != lastSyncedSeq || profileTime != lastSyncedProfileTime) syncWith(address, run = null)
-            }
+    private fun report(run: SyncRun, phase: SyncPhase) {
+        if (run !== currentRun || run.finished.get()) return
+        if (phase < _status.value.phase) return
+        _status.value = SyncStatus(phase)
     }
 
     // ---- Connections ----
@@ -446,42 +303,36 @@ class SyncManager private constructor(context: Context) {
     // Another phone is syncing on this network: is it the partner? The hour
     // before and after are accepted too, in case the clocks differ a little.
     private fun handleSyncFound(attributes: Map<String, String>, address: InetSocketAddress) {
+        val run = currentRun ?: return
         val key = masterKey ?: return
         val hour = SyncCrypto.currentHour()
         val theirs = attributes[ATTR_TAG] ?: return
         if ((hour - 1..hour + 1).none { SyncCrypto.discoveryTag(key, it) == theirs }) return
 
-        val run = manualRun
-        if (run != null) {
-            if (!run.connecting.compareAndSet(false, true)) return
-            report(run, SyncPhase.Found)
-            scope.launch {
-                try {
-                    // Until it works or the run ends: the partner's phone may
-                    // still be getting ready.
-                    while (!run.finished.get()) {
-                        if (syncWith(address, run) != Outcome.NotReached) break
-                        delay(MANUAL_RETRY_MS)
-                    }
-                } finally {
-                    run.connecting.set(false)
+        if (!run.connecting.compareAndSet(false, true)) return
+        report(run, SyncPhase.Found)
+        scope.launch {
+            try {
+                // Until it works or the run ends: the partner's phone may
+                // still be getting ready.
+                while (!run.finished.get()) {
+                    if (syncWith(address, run) != Outcome.NotReached) break
+                    delay(RETRY_MS)
                 }
+            } finally {
+                run.connecting.set(false)
             }
-        } else if (_autoSync.value) {
-            partnerAddress = address
-            scope.launch { syncWith(address, run = null) }
         }
     }
 
     /**
-     * Connects to the partner and syncs, for [run] (null for auto sync).
+     * Connects to the partner and syncs.
      *
-     * No lock is held while waiting on the network: both phones may connect
-     * to each other at once, and the two syncs then run side by side (saving
-     * is one database transaction at a time anyway). A lock here could leave
-     * each phone waiting for the other.
+     * Both phones may connect to each other at once; the two syncs then run
+     * side by side (saving is one database transaction at a time anyway),
+     * and the first to finish ends the run.
      */
-    private suspend fun syncWith(address: InetSocketAddress, run: ManualRun?): Outcome {
+    private suspend fun syncWith(address: InetSocketAddress, run: SyncRun): Outcome {
         val pairing = pairingStore.pairing.value ?: return Outcome.NotReached
         var trusted = false
         report(run, SyncPhase.Connecting)
@@ -493,18 +344,20 @@ class SyncManager private constructor(context: Context) {
                 )
                 session.run(channel, isClient = true, onTrusted = {
                     trusted = true
-                    run?.trusted = true
+                    run.trusted = true
                     socket.soTimeout = LanTransport.READ_TIMEOUT_MS
                     report(run, SyncPhase.Syncing)
                 })
             }
-            succeeded(run, applied)
+            finishRun(run, done(applied))
             Outcome.Synced
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            failed(run, e, trusted)
-            if (trusted) Outcome.Broken else Outcome.NotReached
+            // Before the partner proves itself, the run keeps trying until it times out.
+            if (!trusted) return Outcome.NotReached
+            finishRun(run, SyncStatus(SyncPhase.Failed, failureMessage(e)))
+            Outcome.Broken
         }
     }
 
@@ -516,8 +369,7 @@ class SyncManager private constructor(context: Context) {
      */
     private fun handleIncoming(socket: Socket) {
         val pairing = pairingStore.pairing.value ?: return
-        val run = manualRun
-        if (run == null && !_autoSync.value) return
+        val run = currentRun ?: return
         var trusted = false
         runBlocking {
             try {
@@ -527,50 +379,28 @@ class SyncManager private constructor(context: Context) {
                 )
                 val applied = session.run(channel, isClient = false, onTrusted = {
                     trusted = true
-                    run?.trusted = true
+                    run.trusted = true
                     socket.soTimeout = LanTransport.READ_TIMEOUT_MS
                     report(run, SyncPhase.Syncing)
                 })
-                succeeded(run, applied)
+                finishRun(run, done(applied))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // A stranger's failed attempt isn't worth telling the user about.
-                if (trusted) failed(run, e, trusted = true)
+                if (trusted) finishRun(run, SyncStatus(SyncPhase.Failed, failureMessage(e)))
             }
         }
     }
 
-    private suspend fun succeeded(run: ManualRun?, applied: Int) {
-        val done = SyncStatus(SyncPhase.Done, changesReceived = applied, auto = run == null)
-        if (run != null) {
-            finishRun(run, done)
-            return
-        }
-        failures.set(0)
-        lastSyncedSeq = database.syncDao().latestSeq()
-        lastSyncedProfileTime = preferences.timedProfile.first().second
-        if (_autoSync.value) _status.value = done
-    }
+    private fun done(applied: Int) = SyncStatus(SyncPhase.Done, changesReceived = applied)
 
-    private fun failed(run: ManualRun?, e: Exception, trusted: Boolean) {
-        val message = when {
-            e is NotPairedException ->
-                "${partnerLabel().replaceFirstChar { it.uppercase() }} isn't paired with this one any more. Pair again."
-            run != null -> "The connection to ${partnerLabel()} was lost. Try again."
-            else -> "Couldn't reach ${partnerLabel()}. Trying again shortly."
+    private fun failureMessage(e: Exception): String =
+        if (e is NotPairedException) {
+            "${partnerLabel().replaceFirstChar { it.uppercase() }} isn't paired with this one any more. Pair again."
+        } else {
+            "The connection to ${partnerLabel()} was lost. Try again."
         }
-        if (run != null) {
-            // Before the partner proves itself, the run keeps trying until it times out.
-            if (trusted) finishRun(run, SyncStatus(SyncPhase.Failed, message))
-            return
-        }
-        if (!_autoSync.value) return
-        // The address may be out of date (the partner's phone reconnected): look again.
-        if (!trusted) partnerAddress = null
-        _status.value = SyncStatus(SyncPhase.Failed, message, auto = true)
-        scheduleRetry()
-    }
 
     // ---- Pairing ----
 
@@ -650,10 +480,10 @@ class SyncManager private constructor(context: Context) {
                 if (!BackupCrypto.isValidRecoveryCode(secret)) throw IOException("Bad secret")
 
                 pairingStore.pair(secret, partner.deviceId, partner.deviceName)
-                resetProgress()
+                _status.value = SyncStatus()
                 pairingTransport.stop()
                 _pairingState.value = PairingState.Paired(partner.deviceName)
-                restart(force = true)
+                refresh()
             }
         } catch (e: CancellationException) {
             throw e
@@ -685,13 +515,6 @@ class SyncManager private constructor(context: Context) {
             throw IOException("Bad pairing message", e)
         }
 
-    private fun resetProgress() {
-        _status.value = SyncStatus()
-        partnerAddress = null
-        lastSyncedSeq = -1L
-        lastSyncedProfileTime = -1L
-    }
-
     private fun deviceName(): String =
         Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
             ?.takeIf { it.isNotBlank() } ?: Build.MODEL
@@ -702,15 +525,10 @@ class SyncManager private constructor(context: Context) {
         // Spelled out: the constant only exists when building against API 37.
         const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
-        private const val CHANGE_DELAY_MS = 2_000L
         // How long Sync now looks for the partner's phone.
-        private const val MANUAL_SEARCH_MS = 60_000L
-        // Between tries to connect, while Sync now runs.
-        private const val MANUAL_RETRY_MS = 2_000L
-        // Waits before trying a failed auto sync again; the last repeats.
-        private val RETRY_DELAYS_MS = longArrayOf(5_000, 15_000, 30_000, 60_000, 120_000, 300_000)
-        private const val KEY_AUTO_SYNC = "auto_sync"
-        private const val HOUR_MS = 3_600_000L
+        private const val SEARCH_MS = 60_000L
+        // Between tries to connect while it does.
+        private const val RETRY_MS = 2_000L
         // How long pairing waits for the people to compare codes.
         private const val PAIRING_TIMEOUT_MS = 120_000
         // The announcement attribute holding the pair's discovery tag.

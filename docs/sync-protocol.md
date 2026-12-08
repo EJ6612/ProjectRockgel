@@ -100,23 +100,18 @@ with two TXT attributes:
 | `t` | The pair's `discoveryTag` for the current hour. |
 | `i` | A random value that changes each time the app opens, so a phone can skip its own service. |
 
-The tag changes every hour, and each phone registers again just after the hour starts. Someone
-watching the network therefore can't follow a phone from one day to the next by its tag.
+A phone announces the tag for the hour in which its search started, so the tag changes every
+hour. Someone watching the network therefore can't follow a phone from one day to the next by its
+tag.
 
 When a phone finds a service whose `t` matches its tag for the previous, current or next hour
 (allowing for clocks that differ a little) and whose `i` isn't its own, it connects to it. Both
 phones may connect to each other at once; the two syncs then run side by side.
 
-A phone only announces itself and looks for its partner while one of these is happening:
-
-- **Sync now** (the default). Each user taps Sync now on their own phone. Each phone looks for the
-  other for up to 60 seconds, retrying the connection every 2 seconds until the partner's phone
-  answers. Both phones stop once one sync has finished.
-- **Auto sync** (opt-in, set separately on each phone). While the app is open, the phone keeps
-  looking. It syncs when it finds the partner, and again 2 seconds after any change on either phone.
-  A failed sync is retried after 5 s, 15 s, 30 s, 1 min, 2 min, then every 5 min. If the phone
-  couldn't connect, it looks for the partner again before retrying, in case the partner's
-  address has changed.
+A phone only announces itself and looks for its partner after its user taps **Sync now**.
+Both partners tap it. Each phone then looks for the other for up to 60 seconds, retrying the
+connection every 2 seconds until the partner's phone answers. Both phones stop once one sync has
+finished. Nothing is announced on the network at any other time.
 
 Found services are looked up one at a time, because older Android versions fail a lookup started
 while another is running. A phone skips its own announcement by name before looking it up.

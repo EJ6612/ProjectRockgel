@@ -15,7 +15,6 @@ import dev.ej6612.projectrockgel.model.Vendor
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
-import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
 /**
@@ -41,10 +40,6 @@ interface SyncDao {
 
     @Query("SELECT * FROM sync_meta WHERE table_name = :table AND row_key = :key")
     suspend fun meta(table: String, key: String): SyncMeta?
-
-    /** The latest change number; changes whenever anything is saved. */
-    @Query("SELECT MAX(seq) FROM sync_meta")
-    fun observeLatestSeq(): Flow<Long?>
 
     @Query("SELECT COALESCE(MAX(seq), 0) FROM sync_meta")
     suspend fun latestSeq(): Long

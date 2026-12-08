@@ -17,7 +17,6 @@ class SyncViewModel(application: Application) : ViewModel() {
     val status: StateFlow<SyncStatus> = manager.status
     val pairing: StateFlow<SyncPairing?> = manager.pairing
     val pairingState: StateFlow<PairingState> = manager.pairingState
-    val autoSync: StateFlow<Boolean> = manager.autoSync
 
     fun hasNetworkPermission() = manager.hasNetworkPermission()
 
@@ -31,7 +30,6 @@ class SyncViewModel(application: Application) : ViewModel() {
 
     fun syncNow() = manager.syncNow()
     fun cancelSync() = manager.cancelSync()
-    fun setAutoSync(enabled: Boolean) = manager.setAutoSync(enabled)
     fun unpair() = manager.unpair()
 
     // Leaving the screen stops pairing; syncing carries on.
