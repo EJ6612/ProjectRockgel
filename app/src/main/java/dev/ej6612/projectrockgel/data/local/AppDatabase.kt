@@ -40,8 +40,9 @@ import dev.ej6612.projectrockgel.data.local.sync.SyncTriggers
         SyncState::class
     ],
     // Version 8 adds the starter categories (no table changes).
-    // Version 9 adds partner sync's tables and triggers.
-    version = 9,
+    // Version 9 adds partner sync's tables and triggers; version 10
+    // replaces the triggers (see SyncTriggers).
+    version = 10,
     exportSchema = false
 )
 @TypeConverters(DateConverters::class)
@@ -69,7 +70,8 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                     .addMigrations(
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     // Fresh installs skip the migrations, so the built-in
                     // "Other" category and the starter categories are also
@@ -377,6 +379,14 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 SyncTriggers.install(db)
                 SyncTriggers.recordExistingRows(db)
+            }
+        }
+
+        // Version 10 replaces sync's triggers, which made restores and
+        // checklist item edits fail. No table changes.
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                SyncTriggers.install(db)
             }
         }
     }

@@ -41,6 +41,14 @@ enum class SyncTable(val tableName: String, private val keyColumns: List<String>
  * entry's previous time plus one millisecond, so an edit made here always
  * counts as newer than the version it replaced, even if the partner's
  * clock is ahead (the core of a "hybrid logical clock").
+ *
+ * Each stamp is an UPDATE of the existing entry, then an INSERT only if
+ * there is none, so neither statement can hit a duplicate key. It must not
+ * rely on INSERT OR REPLACE: SQLite lets the statement that fires a trigger
+ * override the trigger's own conflict handling, so Room's
+ * "INSERT OR ABORT" and "UPDATE OR ABORT" turned it into a failure (every
+ * restore, and every checklist item edit, failed), and "INSERT OR IGNORE"
+ * silently skipped the stamp.
  */
 object SyncTriggers {
 
@@ -52,6 +60,13 @@ object SyncTriggers {
 
     /** Creates sync's own state row and the triggers. Safe to run more than once. */
     fun install(db: SupportSQLiteDatabase) {
+        // Older versions of the triggers are replaced (database version 10).
+        SyncTable.entries.forEach { table ->
+            listOf("insert", "update", "delete").forEach { action ->
+                db.execSQL("DROP TRIGGER IF EXISTS sync_${table.tableName}_$action")
+            }
+        }
+
         // A random 128-bit ID for this phone.
         db.execSQL(
             "INSERT OR IGNORE INTO sync_state (id, device_id, applying) " +
@@ -68,7 +83,7 @@ object SyncTriggers {
 
             db.execSQL(
                 """
-                CREATE TRIGGER IF NOT EXISTS sync_${name}_insert AFTER INSERT ON $name
+                CREATE TRIGGER sync_${name}_insert AFTER INSERT ON $name
                 WHEN $NOT_APPLYING
                 BEGIN
                     ${stamp(name, newKey, deleted = false)}
@@ -77,7 +92,7 @@ object SyncTriggers {
             )
             db.execSQL(
                 """
-                CREATE TRIGGER IF NOT EXISTS sync_${name}_update AFTER UPDATE ON $name
+                CREATE TRIGGER sync_${name}_update AFTER UPDATE ON $name
                 WHEN $NOT_APPLYING
                 BEGIN
                     ${stamp(name, oldKey, deleted = true, onlyIf = "$oldKey <> $newKey")}
@@ -87,7 +102,7 @@ object SyncTriggers {
             )
             db.execSQL(
                 """
-                CREATE TRIGGER IF NOT EXISTS sync_${name}_delete AFTER DELETE ON $name
+                CREATE TRIGGER sync_${name}_delete AFTER DELETE ON $name
                 WHEN $NOT_APPLYING
                 BEGIN
                     ${stamp(name, oldKey, deleted = true)}
@@ -112,14 +127,22 @@ object SyncTriggers {
         }
     }
 
-    /** One statement recording a change to row [key] of [table]. */
+    /**
+     * Statements recording a change to row [key] of [table]: updates its
+     * entry, or adds one if it has none. See the class comment for why this
+     * isn't one INSERT OR REPLACE.
+     */
     private fun stamp(table: String, key: String, deleted: Boolean, onlyIf: String = "1"): String {
-        val previous = "(SELECT updated_at FROM sync_meta WHERE table_name = '$table' AND row_key = $key)"
+        val entry = "table_name = '$table' AND row_key = $key"
+        val deletedValue = if (deleted) 1 else 0
         return """
-            INSERT OR REPLACE INTO sync_meta (table_name, row_key, updated_at, device_id, deleted, seq)
-            SELECT '$table', $key, MAX($NOW_MS, COALESCE($previous, 0) + 1), $DEVICE,
-                   ${if (deleted) 1 else 0}, $NEXT_SEQ
-            WHERE $onlyIf;
+            UPDATE sync_meta
+            SET updated_at = MAX($NOW_MS, updated_at + 1), device_id = $DEVICE,
+                deleted = $deletedValue, seq = $NEXT_SEQ
+            WHERE $entry AND $onlyIf;
+            INSERT INTO sync_meta (table_name, row_key, updated_at, device_id, deleted, seq)
+            SELECT '$table', $key, $NOW_MS, $DEVICE, $deletedValue, $NEXT_SEQ
+            WHERE $onlyIf AND NOT EXISTS (SELECT 1 FROM sync_meta WHERE $entry);
         """.trimIndent()
     }
 }
