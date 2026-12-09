@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Edit
@@ -30,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -219,7 +223,10 @@ private fun WeddingInfoCard(
     }
 }
 
-/** Light / Dark / System buttons. The choice is saved and applied immediately. */
+/**
+ * Light / Dark / System buttons. The choice is saved and applied immediately.
+ * The selected button shows a sun (Light), a moon (Dark) or a tick (System).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ThemeSelector(
@@ -230,16 +237,37 @@ private fun ThemeSelector(
 
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         modes.forEachIndexed { index, mode ->
+            val selected = mode == currentThemeMode
             SegmentedButton(
-                selected = mode == currentThemeMode,
+                selected = selected,
                 onClick = { onThemeModeChange(mode) },
                 // Rounds the outer corners of the first and last buttons only.
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size)
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                // Shown only while selected, with the same animation as the tick.
+                icon = {
+                    when (mode) {
+                        ThemeMode.Light -> SegmentedButtonDefaults.Icon(
+                            active = selected,
+                            activeContent = { ThemeModeIcon(Icons.Filled.LightMode) }
+                        )
+                        ThemeMode.Dark -> SegmentedButtonDefaults.Icon(
+                            active = selected,
+                            activeContent = { ThemeModeIcon(Icons.Filled.DarkMode) }
+                        )
+                        ThemeMode.System -> SegmentedButtonDefaults.Icon(active = selected)
+                    }
+                }
             ) {
                 Text(mode.name)
             }
         }
     }
+}
+
+/** A theme button's icon, at the size Material uses for the tick. */
+@Composable
+private fun ThemeModeIcon(icon: ImageVector) {
+    Icon(icon, contentDescription = null, modifier = Modifier.size(SegmentedButtonDefaults.IconSize))
 }
 
 /**

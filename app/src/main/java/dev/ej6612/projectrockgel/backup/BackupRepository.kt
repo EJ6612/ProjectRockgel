@@ -94,7 +94,8 @@ class BackupRepository(context: Context) {
             val data = backup.decode(code)
             // The typed code worked: use it from now on, so the user only has
             // one code to keep, and backups made here open with it too.
-            if (typedCode != null) withContext(Dispatchers.IO) { codeStore.save(typedCode) }
+            // Best effort: the restore still goes ahead if it can't be saved.
+            if (typedCode != null) withContext(Dispatchers.IO) { runCatching { codeStore.save(typedCode) } }
             data
         }
 
