@@ -37,8 +37,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
-import dev.ej6612.projectrockgel.ui.components.AnimatedMoonIcon
-import dev.ej6612.projectrockgel.ui.components.AnimatedSunIcon
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import java.time.LocalDate
@@ -221,10 +219,7 @@ private fun WeddingInfoCard(
     }
 }
 
-/**
- * Light / Dark / System buttons. The choice is saved and applied immediately.
- * Light and Dark show an animated sun and moon; System keeps the usual tick.
- */
+/** Light / Dark / System buttons. The choice is saved and applied immediately. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ThemeSelector(
@@ -235,19 +230,11 @@ private fun ThemeSelector(
 
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         modes.forEachIndexed { index, mode ->
-            val selected = mode == currentThemeMode
             SegmentedButton(
-                selected = selected,
+                selected = mode == currentThemeMode,
                 onClick = { onThemeModeChange(mode) },
                 // Rounds the outer corners of the first and last buttons only.
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
-                icon = {
-                    when (mode) {
-                        ThemeMode.Light -> AnimatedSunIcon(selected)
-                        ThemeMode.Dark -> AnimatedMoonIcon(selected)
-                        ThemeMode.System -> SegmentedButtonDefaults.Icon(selected)
-                    }
-                }
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size)
             ) {
                 Text(mode.name)
             }
