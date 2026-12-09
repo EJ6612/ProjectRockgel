@@ -87,6 +87,11 @@ object ReminderScheduler {
     // (see scheduleAlarm). 10 minutes is the shortest Android accepts.
     private const val INEXACT_WINDOW_MILLIS = 10 * 60 * 1000L
 
+    // Android lets an app have at most 500 alarms set, and throws (crashing
+    // the app) past that. Only the soonest reminders get alarms; the rest are
+    // set as earlier ones go off (ReminderReceiver syncs again each time).
+    private const val MAX_ALARMS = 400
+
     // Only one sync at a time, so two can't overwrite each other's saved keys.
     private val syncLock = Mutex()
 
@@ -121,9 +126,11 @@ object ReminderScheduler {
                     checklistDates.map {
                         ReminderKey.ForChecklistDate(it.checklistId, it.date).id to reminderTime(it)
                     }
-        // ...keeping those still to come.
+        // ...keeping the soonest of those still to come.
         val upcoming: Map<String, Instant> = allReminders
             .mapNotNull { (key, time) -> time?.takeIf { it.isAfter(now) }?.let { key to it } }
+            .sortedBy { (_, time) -> time }
+            .take(MAX_ALARMS)
             .toMap()
 
         // Cancel alarms that are no longer wanted.

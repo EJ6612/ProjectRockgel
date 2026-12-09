@@ -15,8 +15,9 @@ import dev.ej6612.projectrockgel.model.Vendor
 @Dao
 interface VendorDao {
 
-    // Use this for a simple alphabetical vendor list.
-    @Query("SELECT * FROM vendors ORDER BY name ASC")
+    // Alphabetical, ignoring case (like checklists), so "apex" isn't listed
+    // after "Zest".
+    @Query("SELECT * FROM vendors ORDER BY name COLLATE NOCASE ASC")
     fun observeVendors(): Flow<List<Vendor>>
 
     // One vendor with its linked checklists and events (for the edit screen).

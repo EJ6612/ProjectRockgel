@@ -68,8 +68,8 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /**
- * Partner sync: pairs this phone with the partner's, then keeps both up to
- * date whenever they are on the same Wi-Fi with the app open.
+ * Partner sync: pairs this phone with the partner's, then syncs the two
+ * when both partners tap Sync now on the same Wi-Fi.
  *
  * Pairing: both partners tap Pair on the same Wi-Fi. The phones find each
  * other and both show a 6-digit code; if the codes match, the partners

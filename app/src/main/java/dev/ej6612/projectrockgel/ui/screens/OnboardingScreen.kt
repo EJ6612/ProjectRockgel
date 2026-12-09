@@ -106,17 +106,15 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel, restoreViewModel: BackupVi
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(restoreViewModel::startRestore) }
 
-    // Once restored, carry on with the backup's details.
+    // Once restored, show the backup's details for the user to check. The
+    // backup may be the partner's, whose "your name" is the partner's own:
+    // the user can swap the names before carrying on.
     val restoreState = restoreViewModel.restoreState
     LaunchedEffect(restoreState) {
         if (restoreState !is RestoreState.Restored) return@LaunchedEffect
         restoreViewModel.restoreHandled()
         restoreState.profile?.let(viewModel::fillFrom)
-        when {
-            !viewModel.form.isComplete -> step = OnboardingStep.Details
-            ReminderNotifications.needsPermission(context) -> step = OnboardingStep.Notifications
-            else -> finish()
-        }
+        step = OnboardingStep.Details
     }
 
     // Back goes to the previous page. On the first page it leaves the app as usual.

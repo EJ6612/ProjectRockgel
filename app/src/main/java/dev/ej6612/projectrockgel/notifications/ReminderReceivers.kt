@@ -47,6 +47,9 @@ class ReminderReceiver : BroadcastReceiver() {
                 is ReminderKey.ForEvent -> showEventReminder(context, key, scheduledFor)
                 is ReminderKey.ForChecklistDate -> showChecklistReminder(context, key, scheduledFor)
             }
+            // Sets the next alarm, if there were more reminders than alarms
+            // allowed (see ReminderScheduler).
+            ReminderScheduler.syncFromDatabase(context)
         }
     }
 

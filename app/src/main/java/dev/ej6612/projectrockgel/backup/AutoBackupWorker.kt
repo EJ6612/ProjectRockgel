@@ -40,21 +40,35 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) :
             return Result.success()
         }
 
+        var file: Uri? = null
         return try {
             val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
-            val file = createFile(folder, autoBackupFileName(now))
+            file = createFile(folder, autoBackupFileName(now))
             BackupRepository.getInstance(applicationContext).writeBackup(file)
-            deleteOldBackups(folder)
+            file = null // written: keep it
+            // Tidying up is best effort: the new backup is already saved.
+            runCatching { deleteOldBackups(folder) }
             preferences.recordAutoBackup(succeededAt = now.toString())
             Result.success()
         } catch (e: CancellationException) {
+            deleteUnfinished(file)
             throw e // Android stopped the work; it runs again later.
         } catch (e: Exception) {
+            deleteUnfinished(file)
             // e.g. the folder was deleted, or access to it was taken away.
             // Shown on the Backup screen; the next scheduled run tries again.
             preferences.recordAutoBackup(succeededAt = null)
             Result.failure()
         }
+    }
+
+    /**
+     * Deletes a backup file that wasn't finished, so a broken file isn't
+     * left in the folder (where it would also count as one of the kept ones).
+     */
+    private fun deleteUnfinished(file: Uri?) {
+        file ?: return
+        runCatching { DocumentsContract.deleteDocument(applicationContext.contentResolver, file) }
     }
 
     /** Makes a new, empty .zip file in the tree [folder]. */
