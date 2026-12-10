@@ -2,7 +2,9 @@ package dev.ej6612.projectrockgel.ui.screens
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -93,6 +95,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -104,6 +107,11 @@ private val TIME_LABEL_WIDTH = 64.dp
 
 // Dragging snaps to this many minutes, so events land on tidy times.
 private const val DRAG_SNAP_MINUTES = 15
+
+// Tapping an empty spot in the day view offers a new event there, starting
+// on the nearest earlier quarter hour and lasting an hour.
+private const val NEW_EVENT_SNAP_MINUTES = 15
+private const val NEW_EVENT_MINUTES = 60
 
 // Blocks are never drawn shorter than this, so short events stay readable.
 // Must match the default minVisibleMinutes in buildDaySchedule.
@@ -127,7 +135,8 @@ private const val MAX_ANIMATED_JUMP_DAYS = 7
  * The top strip shows a countdown to the wedding in place of a title, and
  * buttons that jump back to today and to the wedding day.
  *
- * @param onAddEvent opens the "add event" screen, starting on the given day.
+ * @param onAddEvent opens the "add event" screen, starting on the given day,
+ *   at the given time (null for the editor's default).
  * @param onOpenEvent opens the page for the event with the given ID.
  * @param onOpenChecklist opens the page for the checklist with the given ID.
  * @param onSetWeddingDate opens the profile editor, for when the wedding
@@ -136,7 +145,7 @@ private const val MAX_ANIMATED_JUMP_DAYS = 7
 @Composable
 fun CalendarScreen(
     viewModel: CalendarViewModel,
-    onAddEvent: (day: LocalDate) -> Unit,
+    onAddEvent: (day: LocalDate, time: LocalTime?) -> Unit,
     onOpenEvent: (eventId: String) -> Unit,
     onOpenChecklist: (checklistId: String) -> Unit,
     onSetWeddingDate: () -> Unit
@@ -176,7 +185,7 @@ fun CalendarScreen(
         floatingActionButton = {
             // SRS 2.3.1.2 and 2.3.2.4: floating "create new event" button
             // (SRS 2.2.1: add a new event), starting on the day being shown.
-            FloatingActionButton(onClick = { onAddEvent(shownDate) }) {
+            FloatingActionButton(onClick = { onAddEvent(shownDate, null) }) {
                 Icon(Icons.Filled.Add, contentDescription = "Add event")
             }
         }
@@ -254,7 +263,8 @@ fun CalendarScreen(
                     dateForPage = ::dateForPage,
                     onOpenEvent = onOpenEvent,
                     onOpenChecklist = onOpenChecklist,
-                    onMoveEvent = viewModel::moveEvent
+                    onMoveEvent = viewModel::moveEvent,
+                    onAddEvent = onAddEvent
                 )
             }
         }
@@ -460,7 +470,8 @@ private fun DayPager(
     dateForPage: (Int) -> LocalDate,
     onOpenEvent: (String) -> Unit,
     onOpenChecklist: (String) -> Unit,
-    onMoveEvent: (Event, Long) -> Unit
+    onMoveEvent: (Event, Long) -> Unit,
+    onAddEvent: (LocalDate, LocalTime) -> Unit
 ) {
     val timeFormatter = rememberCalendarTimeFormatter()
 
@@ -500,6 +511,8 @@ private fun DayPager(
 
             DayTimeline(
                 selectedDate = day,
+                // Only the day settled on screen keeps a "Create new event" block.
+                isShown = pagerState.settledPage == page,
                 placedEvents = schedule.placedEvents,
                 placedChecklistReminders = schedule.placedChecklistReminders,
                 categoryFor = uiState::categoryFor,
@@ -507,6 +520,7 @@ private fun DayPager(
                 onOpenEvent = onOpenEvent,
                 onOpenChecklist = onOpenChecklist,
                 onMoveEvent = onMoveEvent,
+                onAddEvent = { time -> onAddEvent(day, time) },
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
@@ -517,10 +531,17 @@ private fun DayPager(
  * The scrollable 24-hour "day view" (SRS 2.3.1, 2.3.1.1, test d.c): hour
  * labels down the left, events as tappable blocks positioned by their start
  * and end times (SRS 2.3.2.1), and checklist reminders at their time.
+ *
+ * Tapping an empty spot shows a "Create new event" block there, an hour
+ * long. Tapping that block opens the "add event" screen at its time
+ * ([onAddEvent]); tapping anywhere else removes it.
+ *
+ * @param isShown false while this day is swiped away, which removes the block.
  */
 @Composable
 private fun DayTimeline(
     selectedDate: LocalDate,
+    isShown: Boolean,
     placedEvents: List<PlacedEvent>,
     placedChecklistReminders: List<PlacedChecklistReminder>,
     categoryFor: (Event) -> Category,
@@ -528,11 +549,28 @@ private fun DayTimeline(
     onOpenEvent: (String) -> Unit,
     onOpenChecklist: (String) -> Unit,
     onMoveEvent: (Event, Long) -> Unit,
+    onAddEvent: (LocalTime) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val pxPerMinute = with(density) { HOUR_HEIGHT.toPx() } / 60f
     val scrollState = rememberScrollState()
+
+    // Where the "Create new event" block starts, in minutes from midnight;
+    // null when there isn't one.
+    var newEventMinute by remember(selectedDate) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(isShown) {
+        if (!isShown) newEventMinute = null
+    }
+    // Tapping an event or a checklist reminder also removes the block.
+    val openEvent: (String) -> Unit = { id ->
+        newEventMinute = null
+        onOpenEvent(id)
+    }
+    val openChecklist: (String) -> Unit = { id ->
+        newEventMinute = null
+        onOpenChecklist(id)
+    }
 
     // When the day changes, scroll to its first event or checklist reminder
     // (or 08:00 if it has none), so the user doesn't land on an empty midnight.
@@ -578,6 +616,19 @@ private fun DayTimeline(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
+                    // Taps on empty space. Event and reminder blocks handle
+                    // their own taps first, so these are only the gaps.
+                    .pointerInput(selectedDate, pxPerMinute) {
+                        detectTapGestures { offset ->
+                            newEventMinute = if (newEventMinute != null) {
+                                null // a tap outside the block removes it
+                            } else {
+                                val minute = (offset.y / pxPerMinute).toInt()
+                                (minute / NEW_EVENT_SNAP_MINUTES * NEW_EVENT_SNAP_MINUTES)
+                                    .coerceIn(0, MINUTES_PER_DAY - NEW_EVENT_SNAP_MINUTES)
+                            }
+                        }
+                    }
                     .padding(start = TIME_LABEL_WIDTH, end = 8.dp)
             ) {
                 placedEvents.forEach { placed ->
@@ -595,7 +646,7 @@ private fun DayTimeline(
                             category = categoryFor(placed.event),
                             timing = timeFormatter.formatEventTiming(placed.event),
                             pxPerMinute = pxPerMinute,
-                            onClick = { onOpenEvent(placed.event.id) },
+                            onClick = { openEvent(placed.event.id) },
                             onMove = { minutes -> onMoveEvent(placed.event, minutes) },
                             modifier = Modifier
                                 .offset(
@@ -617,7 +668,7 @@ private fun DayTimeline(
                     ChecklistReminderBlock(
                         reminder = placed.reminder,
                         timeFormatter = timeFormatter,
-                        onClick = { onOpenChecklist(placed.reminder.checklistId) },
+                        onClick = { openChecklist(placed.reminder.checklistId) },
                         modifier = Modifier
                             .offset(
                                 x = columnWidth * placed.column,
@@ -628,7 +679,60 @@ private fun DayTimeline(
                             .padding(1.dp)
                     )
                 }
+
+                // The "Create new event" block, on top of anything it overlaps.
+                newEventMinute?.let { startMinute ->
+                    val start = LocalTime.of(startMinute / 60, startMinute % 60)
+                    // Drawn no further than the end of the day.
+                    val visibleMinutes = minOf(NEW_EVENT_MINUTES, MINUTES_PER_DAY - startMinute)
+                    NewEventBlock(
+                        timing = "${timeFormatter.formatTime(start)} – " +
+                                timeFormatter.formatTime(start.plusMinutes(NEW_EVENT_MINUTES.toLong())),
+                        onClick = {
+                            newEventMinute = null
+                            onAddEvent(start)
+                        },
+                        modifier = Modifier
+                            .zIndex(2f)
+                            .offset(y = HOUR_HEIGHT * (startMinute / 60f))
+                            .fillMaxWidth()
+                            .height(HOUR_HEIGHT * (visibleMinutes / 60f))
+                            .padding(1.dp)
+                    )
+                }
             }
+        }
+    }
+}
+
+/**
+ * The temporary "Create new event" block shown where the user tapped the
+ * day view: a plain, slightly grey block with an outline, so it reads as a
+ * placeholder rather than an event. Tapping it opens the "add event" screen.
+ */
+@Composable
+private fun NewEventBlock(timing: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Text(
+                text = "Create new event",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = timing,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
