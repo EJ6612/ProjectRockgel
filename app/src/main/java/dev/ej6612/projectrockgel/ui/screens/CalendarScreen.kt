@@ -3,7 +3,9 @@ package dev.ej6612.projectrockgel.ui.screens
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,10 +48,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -61,13 +61,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -77,7 +81,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,7 +97,6 @@ import dev.ej6612.projectrockgel.ui.calendar.PlacedChecklistReminder
 import dev.ej6612.projectrockgel.ui.calendar.PlacedEvent
 import dev.ej6612.projectrockgel.ui.calendar.buildDaySchedule
 import dev.ej6612.projectrockgel.ui.calendar.formatEditorDate
-import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 import dev.ej6612.projectrockgel.ui.calendar.readableTextColorOn
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.CalendarUiState
@@ -132,12 +136,12 @@ private const val START_PAGE = PAGE_COUNT / 2
 // there, rather than flicking through weeks of pages.
 private const val MAX_ANIMATED_JUMP_DAYS = 7
 
-// Dragging an event within this distance of the left or right edge of the
-// screen moves it to the previous or next day. The first day changes after
+// Holding a dragged event within this distance of the left or right edge
+// of the screen turns to the previous or next day: the first after
 // EDGE_FIRST_DELAY_MS there, then another every EDGE_REPEAT_DELAY_MS.
 private val EDGE_ZONE_WIDTH = 40.dp
 private const val EDGE_FIRST_DELAY_MS = 500L
-private const val EDGE_REPEAT_DELAY_MS = 800L
+private const val EDGE_REPEAT_DELAY_MS = 1_000L
 
 /**
  * The Calendar tab (SRS 2.3): a normal day-by-day calendar. It opens on
@@ -475,7 +479,45 @@ private fun dayLabel(date: LocalDate, today: LocalDate, weddingDate: LocalDate?)
     }
 }
 
-/** The swipeable days: one page per day, each with its own day view. */
+/**
+ * An event the user has picked up to drag (SRS 2.3.2.2). While it is held,
+ * a copy of its block follows the finger above all the days, so it can be
+ * carried from one day to another.
+ *
+ * @param startMinute where the event's block starts on [fromDay], in minutes
+ *   from midnight.
+ * @param size the block's size in pixels, so the copy matches it.
+ * @param grabOffset where on the block it was picked up, so the block stays
+ *   in the same place under the finger.
+ * @param pointerId the finger holding it.
+ */
+private class HeldEvent(
+    val event: Event,
+    val category: Category,
+    val timing: String,
+    val fromDay: LocalDate,
+    val startMinute: Int,
+    val size: IntSize,
+    val grabOffset: Offset,
+    val pointerId: PointerId,
+    fingerPosition: Offset
+) {
+    /** Where the finger is, relative to the day pager. */
+    var fingerPosition by mutableStateOf(fingerPosition)
+
+    /** True once dropped, while its new time is being saved. */
+    var dropped by mutableStateOf(false)
+}
+
+/**
+ * The swipeable days: one page per day, each with its own day view.
+ *
+ * Also handles dragging events (SRS 2.3.2.2). Once an event is picked up
+ * (pressed and held), its block follows the finger anywhere on screen.
+ * Holding it at the left or right edge turns to the previous or next day,
+ * then another day each second it stays there. Dropping it moves the event
+ * to the day shown, at the time it was dropped at.
+ */
 @Composable
 private fun DayPager(
     pagerState: PagerState,
@@ -488,24 +530,132 @@ private fun DayPager(
 ) {
     val timeFormatter = rememberCalendarTimeFormatter()
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val pxPerMinute = with(density) { HOUR_HEIGHT.toPx() } / 60f
 
-    HorizontalPager(
-        state = pagerState,
-        // Lays out the days on either side too, so a swipe shows them ready.
-        beyondViewportPageCount = 1,
-        modifier = Modifier.fillMaxSize()
-    ) { page ->
-        val day = dateForPage(page)
-        // Only what the filter lets through. Recalculated when the data or
-        // the filter change, not on every swipe.
-        val schedule = remember(uiState, day) {
-            buildDaySchedule(uiState.visibleEvents, day, uiState.checklistRemindersOn(day))
+    // The event being dragged, if any.
+    var held by remember { mutableStateOf<HeldEvent?>(null) }
+    // Which edge of the screen the held event is at: -1 left, 1 right, 0 neither.
+    var edgeDirection by remember { mutableIntStateOf(0) }
+    // Where this pager is on screen, and where each day's 24-hour grid is,
+    // to work out the time an event is dropped at. Only read when needed,
+    // so they're plain values rather than state.
+    val pagerCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val dayGrids = remember { mutableMapOf<LocalDate, LayoutCoordinates>() }
+
+    /** Shows the day [days] away from [page]: slides there if it's close. */
+    fun showDay(page: Int, days: Int) {
+        val target = (page + days).coerceIn(0, PAGE_COUNT - 1)
+        scope.launch {
+            if (abs(days) <= MAX_ANIMATED_JUMP_DAYS) {
+                pagerState.animateScrollToPage(target)
+            } else {
+                pagerState.scrollToPage(target)
+            }
         }
-        // While an event is held at the edge of the screen: how many days
-        // it will move if dropped there (negative = earlier), else 0.
-        var dayShiftHint by remember { mutableIntStateOf(0) }
+    }
 
-        Box(Modifier.fillMaxSize()) {
+    // While the event is held at an edge, turn a day that way after a short
+    // wait, then another each second. The page turns run in the pager's own
+    // scope, so moving off the edge never stops one halfway.
+    LaunchedEffect(edgeDirection) {
+        if (edgeDirection == 0) return@LaunchedEffect
+        delay(EDGE_FIRST_DELAY_MS)
+        while (true) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            showDay(pagerState.targetPage, edgeDirection)
+            delay(EDGE_REPEAT_DELAY_MS)
+        }
+    }
+
+    /** Moves the held event to the day shown, at the time it's over. */
+    fun drop(event: HeldEvent) {
+        edgeDirection = 0
+        // The day being turned to, if a page turn is still under way.
+        val day = dateForPage(pagerState.targetPage)
+        val pager = pagerCoordinates[0]
+        val grid = dayGrids[day]
+        if (pager == null || grid == null || !pager.isAttached || !grid.isAttached) {
+            held = null
+            return
+        }
+        // Where the top of the block is on that day's grid, snapped to whole
+        // steps of DRAG_SNAP_MINUTES and kept within the day.
+        val blockTop = grid.localPositionOf(pager, event.fingerPosition - event.grabOffset).y
+        val steps = (blockTop / pxPerMinute / DRAG_SNAP_MINUTES).roundToInt()
+        val newStartMinute = (steps * DRAG_SNAP_MINUTES)
+            .coerceIn(0, MINUTES_PER_DAY - DRAG_SNAP_MINUTES)
+        val minutes = ChronoUnit.DAYS.between(event.fromDay, day) * MINUTES_PER_DAY +
+                (newStartMinute - event.startMinute)
+        if (minutes == 0L) {
+            held = null // dropped where it started
+        } else {
+            // Keep the block where it was dropped until the saved event is
+            // drawn at its new time (below), so it doesn't flick back first.
+            event.dropped = true
+            onMoveEvent(event.event, minutes)
+        }
+    }
+
+    // Once the moved event is saved (or after a second, in case saving
+    // failed), stop drawing the dropped block.
+    val dropped = held?.takeIf { it.dropped }
+    LaunchedEffect(dropped, uiState) {
+        if (dropped == null) return@LaunchedEffect
+        val saved = uiState.events.none {
+            it.id == dropped.event.id && it.start == dropped.event.start
+        }
+        if (!saved) delay(1_000)
+        if (held === dropped) held = null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { pagerCoordinates[0] = it }
+            // While an event is held, this sees the finger before anything
+            // else does: it moves the block with the finger and drops it when
+            // the finger lifts. The finger's movements are used up here, so
+            // the days don't scroll or swipe underneath it.
+            .pointerInput(pxPerMinute) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val pointerEvent = awaitPointerEvent(PointerEventPass.Initial)
+                        val event = held?.takeIf { !it.dropped } ?: continue
+                        val change = pointerEvent.changes.firstOrNull { it.id == event.pointerId }
+                            ?: continue
+                        change.consume()
+                        if (change.pressed) {
+                            event.fingerPosition = change.position
+                            val edgeZonePx = EDGE_ZONE_WIDTH.toPx()
+                            edgeDirection = when {
+                                change.position.x < edgeZonePx -> -1
+                                change.position.x > size.width - edgeZonePx -> 1
+                                else -> 0
+                            }
+                        } else {
+                            drop(event)
+                        }
+                    }
+                }
+            }
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            // Lays out the days on either side too, so a swipe shows them ready.
+            beyondViewportPageCount = 1,
+            // Only the held event moves while one is held.
+            userScrollEnabled = held == null,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val day = dateForPage(page)
+            // Only what the filter lets through. Recalculated when the data or
+            // the filter change, not on every swipe.
+            val schedule = remember(uiState, day) {
+                buildDaySchedule(uiState.visibleEvents, day, uiState.checklistRemindersOn(day))
+            }
+
             Column(Modifier.fillMaxSize()) {
                 // Checklists with a reminder due this day but no time set. They
                 // stay at the top while the day view scrolls. (Those with a time
@@ -535,59 +685,50 @@ private fun DayPager(
                     placedChecklistReminders = schedule.placedChecklistReminders,
                     categoryFor = uiState::categoryFor,
                     timeFormatter = timeFormatter,
+                    heldEventId = held?.event?.id,
                     onOpenEvent = onOpenEvent,
                     onOpenChecklist = onOpenChecklist,
                     onMoveEvent = onMoveEvent,
                     onAddEvent = { time -> onAddEvent(day, time) },
-                    onDayShiftHint = { dayShiftHint = it },
-                    // After an event is dropped on another day, show that day.
-                    onShowDay = { days ->
-                        val target = (page + days).coerceIn(0, PAGE_COUNT - 1)
-                        scope.launch {
-                            if (abs(days) <= MAX_ANIMATED_JUMP_DAYS) {
-                                pagerState.animateScrollToPage(target)
-                            } else {
-                                pagerState.scrollToPage(target)
-                            }
-                        }
+                    onPickUp = pickUp@{ placed, timing, block, change ->
+                        val pager = pagerCoordinates[0] ?: return@pickUp
+                        if (held != null || !pager.isAttached || !block.isAttached) return@pickUp
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        held = HeldEvent(
+                            event = placed.event,
+                            category = uiState.categoryFor(placed.event),
+                            timing = timing,
+                            fromDay = day,
+                            startMinute = placed.startMinute,
+                            size = block.size,
+                            grabOffset = change.position,
+                            pointerId = change.id,
+                            fingerPosition = pager.localPositionOf(block, change.position)
+                        )
                     },
+                    onShowDay = { days -> showDay(page, days) },
+                    onGridPositioned = { dayGrids[day] = it },
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
-
-            // The day the held event will move to, on the side it's held at.
-            if (dayShiftHint != 0) {
-                DayShiftHint(
-                    targetDate = day.plusDays(dayShiftHint.toLong()),
-                    isEarlier = dayShiftHint < 0,
-                    modifier = Modifier
-                        .align(if (dayShiftHint < 0) Alignment.CenterStart else Alignment.CenterEnd)
-                        .padding(horizontal = 8.dp)
-                )
-            }
         }
-    }
-}
 
-/**
- * The label shown while an event is held at the edge of the screen, naming
- * the day it will move to if dropped, e.g. "← Tue, Dec 8".
- */
-@Composable
-private fun DayShiftHint(targetDate: LocalDate, isEarlier: Boolean, modifier: Modifier = Modifier) {
-    val date = formatShortDate(targetDate)
-    Surface(
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-        shape = RoundedCornerShape(50),
-        shadowElevation = 4.dp,
-        modifier = modifier
-    ) {
-        Text(
-            text = if (isEarlier) "← $date" else "$date →",
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        )
+        // The held event's block, under the finger and above every day.
+        held?.let { event ->
+            val topLeft = event.fingerPosition - event.grabOffset
+            EventBlockSurface(
+                event = event.event,
+                category = event.category,
+                timing = event.timing,
+                lifted = true,
+                modifier = Modifier
+                    .offset { topLeft.round() }
+                    .size(
+                        width = with(density) { event.size.width.toDp() },
+                        height = with(density) { event.size.height.toDp() }
+                    )
+            )
+        }
     }
 }
 
@@ -600,14 +741,16 @@ private fun DayShiftHint(targetDate: LocalDate, isEarlier: Boolean, modifier: Mo
  * long. Tapping that block opens the "add event" screen at its time
  * ([onAddEvent]); tapping anywhere else removes it.
  *
- * Holding an event at the left or right edge of the screen moves it to an
- * earlier or later day when dropped (see [EventBlock]).
+ * Pressing and holding an event picks it up ([onPickUp]); [DayPager] then
+ * moves it with the finger.
  *
  * @param isShown false while this day is swiped away, which removes the block.
- * @param onDayShiftHint told how many days a held event will move if dropped
- *   now (0 when it isn't at an edge).
- * @param onShowDay called with the number of days an event was moved by,
- *   so that day can be shown.
+ * @param heldEventId the event being dragged, if any; its block is hidden
+ *   while the dragged copy is drawn.
+ * @param onShowDay shows the day this many days away (after a screen reader
+ *   moves an event to another day).
+ * @param onGridPositioned told where the 24-hour grid is on screen, so a
+ *   dropped event's new time can be worked out.
  */
 @Composable
 private fun DayTimeline(
@@ -617,12 +760,14 @@ private fun DayTimeline(
     placedChecklistReminders: List<PlacedChecklistReminder>,
     categoryFor: (Event) -> Category,
     timeFormatter: CalendarTimeFormatter,
+    heldEventId: String?,
     onOpenEvent: (String) -> Unit,
     onOpenChecklist: (String) -> Unit,
     onMoveEvent: (Event, Long) -> Unit,
     onAddEvent: (LocalTime) -> Unit,
-    onDayShiftHint: (Int) -> Unit,
+    onPickUp: (PlacedEvent, timing: String, block: LayoutCoordinates, change: PointerInputChange) -> Unit,
     onShowDay: (Int) -> Unit,
+    onGridPositioned: (LayoutCoordinates) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -663,6 +808,7 @@ private fun DayTimeline(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(HOUR_HEIGHT * 24)
+                .onGloballyPositioned(onGridPositioned)
         ) {
             // Hour lines and labels, top to bottom. Each line sits exactly
             // on its hour, so blocks line up with it; the label sits just below.
@@ -712,16 +858,20 @@ private fun DayTimeline(
                         MIN_BLOCK_MINUTES
                     )
 
-                    // key() keeps each block's drag state with its own event.
+                    // key() keeps each block's gesture with its own event.
                     androidx.compose.runtime.key(placed.event.id) {
+                        val timing = timeFormatter.formatEventTiming(placed.event)
                         EventBlock(
                             placed = placed,
                             category = categoryFor(placed.event),
-                            timing = timeFormatter.formatEventTiming(placed.event),
-                            pxPerMinute = pxPerMinute,
+                            timing = timing,
+                            isHeld = placed.event.id == heldEventId,
                             onClick = { openEvent(placed.event.id) },
                             onMove = { minutes -> onMoveEvent(placed.event, minutes) },
-                            onDayShiftHint = onDayShiftHint,
+                            onPickUp = { block, change ->
+                                newEventMinute = null
+                                onPickUp(placed, timing, block, change)
+                            },
                             onShowDay = onShowDay,
                             modifier = Modifier
                                 .offset(
@@ -839,163 +989,52 @@ private fun ScrollToFirstItem(
  * One event in the day view (SRS 2.3.2.3): the whole block in the
  * category's colour, showing the emoji, title, and "[Start] – [End]".
  *
- * Tap to open the event's page. Press and hold until the block lifts, then drag up or down to
- * change its time (SRS 2.3.2.2, test d.a.e). Holding it at the left or
- * right edge of the screen moves it a day earlier or later, one more day
- * for each moment it stays there; dropping it there moves it, keeping the
- * time it was dragged to. Screen reader users get "move earlier/later" and
- * "move to previous/next day" actions instead of dragging.
+ * Tap to open the event's page. Press and hold until the block lifts to
+ * pick it up ([onPickUp]); [DayPager] then moves it with the finger, to a
+ * new time or (at the screen's edge) a new day (SRS 2.3.2.2, test d.a.e).
+ * Screen reader users get "move earlier/later" and "move to previous/next
+ * day" actions instead of dragging.
+ *
+ * @param isHeld true while this event is being dragged, which hides this
+ *   block: the dragged copy is drawn in its place.
  */
 @Composable
 private fun EventBlock(
     placed: PlacedEvent,
     category: Category,
     timing: String,
-    pxPerMinute: Float,
+    isHeld: Boolean,
     onClick: () -> Unit,
     onMove: (minutes: Long) -> Unit,
-    onDayShiftHint: (days: Int) -> Unit,
+    onPickUp: (block: LayoutCoordinates, change: PointerInputChange) -> Unit,
     onShowDay: (days: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val event = placed.event
-    val haptics = LocalHapticFeedback.current
-
-    // The drag gesture below is set up once per event and keeps running
-    // across redraws. These always point at the latest event and callback,
+    // The press-and-hold gesture below is set up once per event and keeps
+    // running across redraws. These always point at the latest callbacks,
     // so a drag after (say) renaming the event never saves the old title.
-    val currentPlaced by rememberUpdatedState(placed)
     val currentOnMove by rememberUpdatedState(onMove)
-    val currentOnDayShiftHint by rememberUpdatedState(onDayShiftHint)
+    val currentOnPickUp by rememberUpdatedState(onPickUp)
     val currentOnShowDay by rememberUpdatedState(onShowDay)
-    val blockColor = Color(category.color)
-    val textColor = readableTextColorOn(blockColor)
+    // Where the block is on screen, for picking it up.
+    val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
-    // How far the block has been dragged, in pixels, and the start time it
-    // was dragged from. These must stay the same state objects for the life
-    // of the block: the drag gesture below is set up once and keeps writing
-    // to them. (Remembering them per start time gave each saved move new
-    // ones, so later drags wrote to the old ones: the block stopped
-    // following the finger and landed in the wrong place.)
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
-    var draggedFrom by remember { mutableStateOf(event.start) }
-    var isDragging by remember { mutableStateOf(false) }
-
-    // Once the move is saved the event is drawn at its new time, so the
-    // offset from its old time no longer applies.
-    val shownOffsetPx = if (draggedFrom == event.start) dragOffsetPx else 0f
-    LaunchedEffect(event.start) {
-        if (draggedFrom != event.start) dragOffsetPx = 0f
-    }
-
-    // Moving to another day by holding the block at the edge of the screen.
-    // edgeDirection is which edge the finger is at (-1 left, 1 right, 0
-    // neither); dayShift is how many days the event will move if dropped.
-    var edgeDirection by remember { mutableIntStateOf(0) }
-    var dayShift by remember { mutableIntStateOf(0) }
-    // Where the block's left side is on screen, and the screen's width, so
-    // the finger's place on screen can be worked out while dragging.
-    var blockLeftPx by remember { mutableFloatStateOf(0f) }
-    var screenWidthPx by remember { mutableFloatStateOf(0f) }
-
-    fun setDayShift(days: Int) {
-        if (dayShift == days) return
-        dayShift = days
-        currentOnDayShiftHint(days)
-    }
-
-    // At an edge, count days in that direction after a short wait, with a
-    // tick for each one. Leaving the edge puts the event back on this day.
-    LaunchedEffect(edgeDirection) {
-        setDayShift(0)
-        if (edgeDirection == 0) return@LaunchedEffect
-        delay(EDGE_FIRST_DELAY_MS)
-        while (true) {
-            setDayShift(dayShift + edgeDirection)
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            delay(EDGE_REPEAT_DELAY_MS)
-        }
-    }
-    // If the block goes away mid-drag, don't leave the day label showing.
-    DisposableEffect(Unit) {
-        onDispose { if (dayShift != 0) currentOnDayShiftHint(0) }
-    }
-
-    // Snaps a drag distance to whole steps of DRAG_SNAP_MINUTES, keeping the
-    // block's start within this day.
-    fun snappedMinutes(offsetPx: Float): Long {
-        val steps = (offsetPx / pxPerMinute / DRAG_SNAP_MINUTES).roundToInt()
-        val minutes = steps * DRAG_SNAP_MINUTES
-        val startMinute = currentPlaced.startMinute
-        val newStart = (startMinute + minutes)
-            .coerceIn(0, MINUTES_PER_DAY - DRAG_SNAP_MINUTES)
-        return (newStart - startMinute).toLong()
-    }
-
-    // SRS 2.3.2.3.3: the entire block is the category's colour.
-    Surface(
-        color = blockColor,
-        contentColor = textColor,
-        shape = RoundedCornerShape(8.dp),
-        // The block "lifts" while held, so the user can see dragging has started.
-        shadowElevation = if (isDragging) 8.dp else 0.dp,
-        tonalElevation = 0.dp,
+    EventBlockSurface(
+        event = placed.event,
+        category = category,
+        timing = timing,
+        lifted = false,
         modifier = modifier
-            // Draw the dragged block above its neighbours.
-            .zIndex(if (isDragging) 1f else 0f)
-            .offset { IntOffset(0, shownOffsetPx.roundToInt()) }
-            .onGloballyPositioned { coordinates ->
-                blockLeftPx = coordinates.positionInRoot().x
-                screenWidthPx = coordinates.findRootCoordinates().size.width.toFloat()
-            }
-            .pointerInput(event.id) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        draggedFrom = currentPlaced.event.start
-                        dragOffsetPx = 0f
-                        isDragging = true
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        dragOffsetPx += dragAmount.y
-                        val fingerX = blockLeftPx + change.position.x
-                        val edgeZonePx = EDGE_ZONE_WIDTH.toPx()
-                        edgeDirection = when {
-                            fingerX < edgeZonePx -> -1
-                            fingerX > screenWidthPx - edgeZonePx -> 1
-                            else -> 0
-                        }
-                    },
-                    onDragEnd = {
-                        isDragging = false
-                        val days = dayShift
-                        edgeDirection = 0
-                        setDayShift(0)
-                        val minutes = snappedMinutes(dragOffsetPx)
-                        if (days != 0) {
-                            // Dropped at an edge: move it to that day, at the
-                            // time it was dragged to, and show that day.
-                            dragOffsetPx = 0f
-                            currentOnMove(minutes + days * MINUTES_PER_DAY.toLong())
-                            currentOnShowDay(days)
-                        } else if (minutes == 0L) {
-                            // Not moved far enough: snap back.
-                            dragOffsetPx = 0f
-                        } else {
-                            // Leave the block where it was dropped until the
-                            // saved event redraws it at its new time.
-                            dragOffsetPx = minutes * pxPerMinute
-                            currentOnMove(minutes)
-                        }
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        edgeDirection = 0
-                        setDayShift(0)
-                        dragOffsetPx = 0f
-                    }
-                )
+            .alpha(if (isHeld) 0f else 1f)
+            .onGloballyPositioned { coordinates[0] = it }
+            .pointerInput(placed.event.id) {
+                // Waits for a press and hold. A tap or a scroll ends it first.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val longPress = awaitLongPressOrCancellation(down.id)
+                    val block = coordinates[0]
+                    if (longPress != null && block != null) currentOnPickUp(block, longPress)
+                }
             }
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClickLabel = "Open event", onClick = onClick)
@@ -1025,6 +1064,30 @@ private fun EventBlock(
                     }
                 )
             }
+    )
+}
+
+/**
+ * How an event's block looks: the category's colour (SRS 2.3.2.3.3) with
+ * the emoji, title and times. [lifted] gives it a shadow, for while it's
+ * being dragged.
+ */
+@Composable
+private fun EventBlockSurface(
+    event: Event,
+    category: Category,
+    timing: String,
+    lifted: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val blockColor = Color(category.color)
+    Surface(
+        color = blockColor,
+        contentColor = readableTextColorOn(blockColor),
+        shape = RoundedCornerShape(8.dp),
+        shadowElevation = if (lifted) 8.dp else 0.dp,
+        tonalElevation = 0.dp,
+        modifier = modifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
             // SRS 2.3.2.3.1 and 2.3.2.3.2: category emoji and title.
