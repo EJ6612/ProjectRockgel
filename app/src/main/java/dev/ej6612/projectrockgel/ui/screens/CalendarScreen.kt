@@ -46,9 +46,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -63,6 +65,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -87,6 +92,7 @@ import dev.ej6612.projectrockgel.ui.calendar.PlacedChecklistReminder
 import dev.ej6612.projectrockgel.ui.calendar.PlacedEvent
 import dev.ej6612.projectrockgel.ui.calendar.buildDaySchedule
 import dev.ej6612.projectrockgel.ui.calendar.formatEditorDate
+import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 import dev.ej6612.projectrockgel.ui.calendar.readableTextColorOn
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
 import dev.ej6612.projectrockgel.viewmodel.CalendarUiState
@@ -125,6 +131,13 @@ private const val START_PAGE = PAGE_COUNT / 2
 // Jumps of up to this many days slide across; longer ones jump straight
 // there, rather than flicking through weeks of pages.
 private const val MAX_ANIMATED_JUMP_DAYS = 7
+
+// Dragging an event within this distance of the left or right edge of the
+// screen moves it to the previous or next day. The first day changes after
+// EDGE_FIRST_DELAY_MS there, then another every EDGE_REPEAT_DELAY_MS.
+private val EDGE_ZONE_WIDTH = 40.dp
+private const val EDGE_FIRST_DELAY_MS = 500L
+private const val EDGE_REPEAT_DELAY_MS = 800L
 
 /**
  * The Calendar tab (SRS 2.3): a normal day-by-day calendar. It opens on
@@ -474,6 +487,7 @@ private fun DayPager(
     onAddEvent: (LocalDate, LocalTime) -> Unit
 ) {
     val timeFormatter = rememberCalendarTimeFormatter()
+    val scope = rememberCoroutineScope()
 
     HorizontalPager(
         state = pagerState,
@@ -487,43 +501,93 @@ private fun DayPager(
         val schedule = remember(uiState, day) {
             buildDaySchedule(uiState.visibleEvents, day, uiState.checklistRemindersOn(day))
         }
+        // While an event is held at the edge of the screen: how many days
+        // it will move if dropped there (negative = earlier), else 0.
+        var dayShiftHint by remember { mutableIntStateOf(0) }
 
-        Column(Modifier.fillMaxSize()) {
-            // Checklists with a reminder due this day but no time set. They
-            // stay at the top while the day view scrolls. (Those with a time
-            // are placed in the day view at that time.)
-            schedule.untimedChecklistReminders.forEach { reminder ->
-                ChecklistReminderBar(
-                    reminder = reminder,
-                    onClick = { onOpenChecklist(reminder.checklistId) }
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                // Checklists with a reminder due this day but no time set. They
+                // stay at the top while the day view scrolls. (Those with a time
+                // are placed in the day view at that time.)
+                schedule.untimedChecklistReminders.forEach { reminder ->
+                    ChecklistReminderBar(
+                        reminder = reminder,
+                        onClick = { onOpenChecklist(reminder.checklistId) }
+                    )
+                }
+
+                // SRS 2.3.2.5.2: events covering this whole day appear as thin
+                // bars that stay at the top while the day view scrolls.
+                schedule.fullDayEvents.forEach { event ->
+                    FullDayEventBar(
+                        event = event,
+                        category = uiState.categoryFor(event),
+                        onClick = { onOpenEvent(event.id) }
+                    )
+                }
+
+                DayTimeline(
+                    selectedDate = day,
+                    // Only the day settled on screen keeps a "Create new event" block.
+                    isShown = pagerState.settledPage == page,
+                    placedEvents = schedule.placedEvents,
+                    placedChecklistReminders = schedule.placedChecklistReminders,
+                    categoryFor = uiState::categoryFor,
+                    timeFormatter = timeFormatter,
+                    onOpenEvent = onOpenEvent,
+                    onOpenChecklist = onOpenChecklist,
+                    onMoveEvent = onMoveEvent,
+                    onAddEvent = { time -> onAddEvent(day, time) },
+                    onDayShiftHint = { dayShiftHint = it },
+                    // After an event is dropped on another day, show that day.
+                    onShowDay = { days ->
+                        val target = (page + days).coerceIn(0, PAGE_COUNT - 1)
+                        scope.launch {
+                            if (abs(days) <= MAX_ANIMATED_JUMP_DAYS) {
+                                pagerState.animateScrollToPage(target)
+                            } else {
+                                pagerState.scrollToPage(target)
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
 
-            // SRS 2.3.2.5.2: events covering this whole day appear as thin
-            // bars that stay at the top while the day view scrolls.
-            schedule.fullDayEvents.forEach { event ->
-                FullDayEventBar(
-                    event = event,
-                    category = uiState.categoryFor(event),
-                    onClick = { onOpenEvent(event.id) }
+            // The day the held event will move to, on the side it's held at.
+            if (dayShiftHint != 0) {
+                DayShiftHint(
+                    targetDate = day.plusDays(dayShiftHint.toLong()),
+                    isEarlier = dayShiftHint < 0,
+                    modifier = Modifier
+                        .align(if (dayShiftHint < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(horizontal = 8.dp)
                 )
             }
-
-            DayTimeline(
-                selectedDate = day,
-                // Only the day settled on screen keeps a "Create new event" block.
-                isShown = pagerState.settledPage == page,
-                placedEvents = schedule.placedEvents,
-                placedChecklistReminders = schedule.placedChecklistReminders,
-                categoryFor = uiState::categoryFor,
-                timeFormatter = timeFormatter,
-                onOpenEvent = onOpenEvent,
-                onOpenChecklist = onOpenChecklist,
-                onMoveEvent = onMoveEvent,
-                onAddEvent = { time -> onAddEvent(day, time) },
-                modifier = Modifier.padding(top = 4.dp)
-            )
         }
+    }
+}
+
+/**
+ * The label shown while an event is held at the edge of the screen, naming
+ * the day it will move to if dropped, e.g. "← Tue, Dec 8".
+ */
+@Composable
+private fun DayShiftHint(targetDate: LocalDate, isEarlier: Boolean, modifier: Modifier = Modifier) {
+    val date = formatShortDate(targetDate)
+    Surface(
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shape = RoundedCornerShape(50),
+        shadowElevation = 4.dp,
+        modifier = modifier
+    ) {
+        Text(
+            text = if (isEarlier) "← $date" else "$date →",
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
     }
 }
 
@@ -536,7 +600,14 @@ private fun DayPager(
  * long. Tapping that block opens the "add event" screen at its time
  * ([onAddEvent]); tapping anywhere else removes it.
  *
+ * Holding an event at the left or right edge of the screen moves it to an
+ * earlier or later day when dropped (see [EventBlock]).
+ *
  * @param isShown false while this day is swiped away, which removes the block.
+ * @param onDayShiftHint told how many days a held event will move if dropped
+ *   now (0 when it isn't at an edge).
+ * @param onShowDay called with the number of days an event was moved by,
+ *   so that day can be shown.
  */
 @Composable
 private fun DayTimeline(
@@ -550,6 +621,8 @@ private fun DayTimeline(
     onOpenChecklist: (String) -> Unit,
     onMoveEvent: (Event, Long) -> Unit,
     onAddEvent: (LocalTime) -> Unit,
+    onDayShiftHint: (Int) -> Unit,
+    onShowDay: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -648,6 +721,8 @@ private fun DayTimeline(
                             pxPerMinute = pxPerMinute,
                             onClick = { openEvent(placed.event.id) },
                             onMove = { minutes -> onMoveEvent(placed.event, minutes) },
+                            onDayShiftHint = onDayShiftHint,
+                            onShowDay = onShowDay,
                             modifier = Modifier
                                 .offset(
                                     x = columnWidth * placed.column,
@@ -765,8 +840,11 @@ private fun ScrollToFirstItem(
  * category's colour, showing the emoji, title, and "[Start] – [End]".
  *
  * Tap to open the event's page. Press and hold until the block lifts, then drag up or down to
- * change its time (SRS 2.3.2.2, test d.a.e). Screen reader users get
- * "move earlier/later" actions instead of dragging.
+ * change its time (SRS 2.3.2.2, test d.a.e). Holding it at the left or
+ * right edge of the screen moves it a day earlier or later, one more day
+ * for each moment it stays there; dropping it there moves it, keeping the
+ * time it was dragged to. Screen reader users get "move earlier/later" and
+ * "move to previous/next day" actions instead of dragging.
  */
 @Composable
 private fun EventBlock(
@@ -776,6 +854,8 @@ private fun EventBlock(
     pxPerMinute: Float,
     onClick: () -> Unit,
     onMove: (minutes: Long) -> Unit,
+    onDayShiftHint: (days: Int) -> Unit,
+    onShowDay: (days: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val event = placed.event
@@ -786,6 +866,8 @@ private fun EventBlock(
     // so a drag after (say) renaming the event never saves the old title.
     val currentPlaced by rememberUpdatedState(placed)
     val currentOnMove by rememberUpdatedState(onMove)
+    val currentOnDayShiftHint by rememberUpdatedState(onDayShiftHint)
+    val currentOnShowDay by rememberUpdatedState(onShowDay)
     val blockColor = Color(category.color)
     val textColor = readableTextColorOn(blockColor)
 
@@ -804,6 +886,39 @@ private fun EventBlock(
     val shownOffsetPx = if (draggedFrom == event.start) dragOffsetPx else 0f
     LaunchedEffect(event.start) {
         if (draggedFrom != event.start) dragOffsetPx = 0f
+    }
+
+    // Moving to another day by holding the block at the edge of the screen.
+    // edgeDirection is which edge the finger is at (-1 left, 1 right, 0
+    // neither); dayShift is how many days the event will move if dropped.
+    var edgeDirection by remember { mutableIntStateOf(0) }
+    var dayShift by remember { mutableIntStateOf(0) }
+    // Where the block's left side is on screen, and the screen's width, so
+    // the finger's place on screen can be worked out while dragging.
+    var blockLeftPx by remember { mutableFloatStateOf(0f) }
+    var screenWidthPx by remember { mutableFloatStateOf(0f) }
+
+    fun setDayShift(days: Int) {
+        if (dayShift == days) return
+        dayShift = days
+        currentOnDayShiftHint(days)
+    }
+
+    // At an edge, count days in that direction after a short wait, with a
+    // tick for each one. Leaving the edge puts the event back on this day.
+    LaunchedEffect(edgeDirection) {
+        setDayShift(0)
+        if (edgeDirection == 0) return@LaunchedEffect
+        delay(EDGE_FIRST_DELAY_MS)
+        while (true) {
+            setDayShift(dayShift + edgeDirection)
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            delay(EDGE_REPEAT_DELAY_MS)
+        }
+    }
+    // If the block goes away mid-drag, don't leave the day label showing.
+    DisposableEffect(Unit) {
+        onDispose { if (dayShift != 0) currentOnDayShiftHint(0) }
     }
 
     // Snaps a drag distance to whole steps of DRAG_SNAP_MINUTES, keeping the
@@ -829,6 +944,10 @@ private fun EventBlock(
             // Draw the dragged block above its neighbours.
             .zIndex(if (isDragging) 1f else 0f)
             .offset { IntOffset(0, shownOffsetPx.roundToInt()) }
+            .onGloballyPositioned { coordinates ->
+                blockLeftPx = coordinates.positionInRoot().x
+                screenWidthPx = coordinates.findRootCoordinates().size.width.toFloat()
+            }
             .pointerInput(event.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
@@ -840,11 +959,27 @@ private fun EventBlock(
                     onDrag = { change, dragAmount ->
                         change.consume()
                         dragOffsetPx += dragAmount.y
+                        val fingerX = blockLeftPx + change.position.x
+                        val edgeZonePx = EDGE_ZONE_WIDTH.toPx()
+                        edgeDirection = when {
+                            fingerX < edgeZonePx -> -1
+                            fingerX > screenWidthPx - edgeZonePx -> 1
+                            else -> 0
+                        }
                     },
                     onDragEnd = {
                         isDragging = false
+                        val days = dayShift
+                        edgeDirection = 0
+                        setDayShift(0)
                         val minutes = snappedMinutes(dragOffsetPx)
-                        if (minutes == 0L) {
+                        if (days != 0) {
+                            // Dropped at an edge: move it to that day, at the
+                            // time it was dragged to, and show that day.
+                            dragOffsetPx = 0f
+                            currentOnMove(minutes + days * MINUTES_PER_DAY.toLong())
+                            currentOnShowDay(days)
+                        } else if (minutes == 0L) {
                             // Not moved far enough: snap back.
                             dragOffsetPx = 0f
                         } else {
@@ -856,6 +991,8 @@ private fun EventBlock(
                     },
                     onDragCancel = {
                         isDragging = false
+                        edgeDirection = 0
+                        setDayShift(0)
                         dragOffsetPx = 0f
                     }
                 )
@@ -874,6 +1011,16 @@ private fun EventBlock(
                     },
                     CustomAccessibilityAction("Move 15 minutes later") {
                         currentOnMove(DRAG_SNAP_MINUTES.toLong())
+                        true
+                    },
+                    CustomAccessibilityAction("Move to previous day") {
+                        currentOnMove(-MINUTES_PER_DAY.toLong())
+                        currentOnShowDay(-1)
+                        true
+                    },
+                    CustomAccessibilityAction("Move to next day") {
+                        currentOnMove(MINUTES_PER_DAY.toLong())
+                        currentOnShowDay(1)
                         true
                     }
                 )
