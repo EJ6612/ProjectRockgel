@@ -48,8 +48,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -533,6 +535,8 @@ private fun DayPager(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val pxPerMinute = with(density) { HOUR_HEIGHT.toPx() } / 60f
+    // The latest events, for the drag handling below, which is set up once.
+    val currentEvents by rememberUpdatedState(uiState.events)
 
     // The event being dragged, if any.
     var held by remember { mutableStateOf<HeldEvent?>(null) }
@@ -572,6 +576,13 @@ private fun DayPager(
     /** Moves the held event to the day shown, at the time it's over. */
     fun drop(event: HeldEvent) {
         edgeDirection = 0
+        // The event as it is now, in case it changed while held (say, from a
+        // sync). If it was deleted meanwhile, don't save it back.
+        val latest = currentEvents.find { it.id == event.event.id }
+        if (latest == null) {
+            held = null
+            return
+        }
         // The day being turned to, if a page turn is still under way.
         val day = dateForPage(pagerState.targetPage)
         val pager = pagerCoordinates[0]
@@ -594,7 +605,7 @@ private fun DayPager(
             // Keep the block where it was dropped until the saved event is
             // drawn at its new time (below), so it doesn't flick back first.
             event.dropped = true
-            onMoveEvent(event.event, minutes)
+            onMoveEvent(latest, minutes)
         }
     }
 
@@ -654,6 +665,11 @@ private fun DayPager(
             // the filter change, not on every swipe.
             val schedule = remember(uiState, day) {
                 buildDaySchedule(uiState.visibleEvents, day, uiState.checklistRemindersOn(day))
+            }
+
+            // Forget this day's grid once its page is gone.
+            DisposableEffect(day) {
+                onDispose { dayGrids.remove(day) }
             }
 
             Column(Modifier.fillMaxSize()) {
@@ -859,7 +875,7 @@ private fun DayTimeline(
                     )
 
                     // key() keeps each block's gesture with its own event.
-                    androidx.compose.runtime.key(placed.event.id) {
+                    key(placed.event.id) {
                         val timing = timeFormatter.formatEventTiming(placed.event)
                         EventBlock(
                             placed = placed,
