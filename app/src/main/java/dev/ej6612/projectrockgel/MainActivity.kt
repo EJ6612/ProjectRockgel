@@ -66,6 +66,7 @@ import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModelFactory
 import java.time.LocalDate
+import java.time.LocalTime
 
 // Destinations
 private const val ROUTE_VENDORS = "vendors"
@@ -92,15 +93,19 @@ private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 private const val ROUTE_PROFILE_BACKUP = "profile/backup"
 private const val ROUTE_PROFILE_SYNC = "profile/sync"
 
-// Calendar sub-screens. "date" is optional: the day a new event starts on,
-// as an ISO date such as 2027-04-17.
+// Calendar sub-screens. "date" and "time" are optional: the day a new event
+// starts on, as an ISO date such as 2027-04-17, and its start time, such as
+// 13:30.
 private const val ARG_EVENT_ID = "eventId"
 private const val ARG_EVENT_DATE = "date"
-private const val ROUTE_EVENT_NEW = "calendar/event/new?$ARG_EVENT_DATE={$ARG_EVENT_DATE}"
+private const val ARG_EVENT_TIME = "time"
+private const val ROUTE_EVENT_NEW =
+    "calendar/event/new?$ARG_EVENT_DATE={$ARG_EVENT_DATE}&$ARG_EVENT_TIME={$ARG_EVENT_TIME}"
 private const val ROUTE_EVENT_DETAIL = "calendar/event/detail/{$ARG_EVENT_ID}"
 private const val ROUTE_EVENT_EDIT = "calendar/event/edit/{$ARG_EVENT_ID}"
 
-private fun newEventRoute(date: LocalDate) = "calendar/event/new?$ARG_EVENT_DATE=$date"
+private fun newEventRoute(date: LocalDate, time: LocalTime?) =
+    "calendar/event/new?$ARG_EVENT_DATE=$date" + (time?.let { "&$ARG_EVENT_TIME=$it" } ?: "")
 
 private fun eventDetailRoute(eventId: String) = "calendar/event/detail/$eventId"
 private fun editEventRoute(eventId: String) = "calendar/event/edit/$eventId"
@@ -445,7 +450,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             composable(ROUTE_CALENDAR) {
                 CalendarScreen(
                     viewModel = calendarViewModel,
-                    onAddEvent = { day -> navController.navigate(newEventRoute(day)) },
+                    onAddEvent = { day, time -> navController.navigate(newEventRoute(day, time)) },
                     onOpenEvent = { eventId -> navController.navigate(eventDetailRoute(eventId)) },
                     onOpenChecklist = { checklistId ->
                         navController.navigate(checklistDetailRoute(checklistId))
@@ -463,12 +468,20 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                         type = NavType.StringType
                         nullable = true
                         defaultValue = null
+                    },
+                    navArgument(ARG_EVENT_TIME) {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
                     }
                 )
             ) { backStackEntry ->
-                // Skip a malformed date rather than crash; the editor then uses today.
+                // Skip a malformed date or time rather than crash; the editor
+                // then uses today, or its usual start time.
                 val initialDate = backStackEntry.arguments?.getString(ARG_EVENT_DATE)
                     ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                val initialTime = backStackEntry.arguments?.getString(ARG_EVENT_TIME)
+                    ?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
 
                 val editorViewModel: EventEditorViewModel = viewModel(
                     factory = EventEditorViewModelFactory(
@@ -477,7 +490,8 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                         vendorDao = database.vendorDao(),
                         checklistDao = database.checklistDao(),
                         eventId = null,
-                        initialDate = initialDate
+                        initialDate = initialDate,
+                        initialTime = initialTime
                     )
                 )
 

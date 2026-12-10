@@ -58,6 +58,8 @@ enum class EventEditorLoadState { Loading, Ready, NotFound }
  * @param eventId null when adding a new event; the event's ID when editing.
  * @param initialDate for a new event, the day it starts on (usually the day
  *   being viewed on the calendar).
+ * @param initialTime for a new event, its start time (e.g. where the user
+ *   tapped the day view); null for 09:00.
  */
 class EventEditorViewModel(
     private val eventDao: EventDao,
@@ -65,7 +67,8 @@ class EventEditorViewModel(
     vendorDao: VendorDao,
     checklistDao: ChecklistDao,
     private val eventId: String?,
-    initialDate: LocalDate?
+    initialDate: LocalDate?,
+    initialTime: LocalTime? = null
 ) : ViewModel() {
 
     val isNewEvent: Boolean = eventId == null
@@ -75,8 +78,10 @@ class EventEditorViewModel(
     )
         private set
 
-    // A new event starts as 09:00 to 10:00 on the given day (or today).
-    private val newEventForm = (initialDate ?: LocalDate.now()).atTime(DEFAULT_START_TIME).let {
+    // A new event lasts an hour from the given time (or 09:00), on the given
+    // day (or today).
+    private val newEventForm = (initialDate ?: LocalDate.now())
+        .atTime(initialTime ?: DEFAULT_START_TIME).let {
         EventForm(start = it, end = it.plusHours(1))
     }
 
@@ -248,7 +253,8 @@ class EventEditorViewModelFactory(
     private val vendorDao: VendorDao,
     private val checklistDao: ChecklistDao,
     private val eventId: String?,
-    private val initialDate: LocalDate?
+    private val initialDate: LocalDate?,
+    private val initialTime: LocalTime? = null
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
@@ -256,7 +262,7 @@ class EventEditorViewModelFactory(
         if (modelClass.isAssignableFrom(EventEditorViewModel::class.java)) {
             return EventEditorViewModel(
                 eventDao, categoryDao, vendorDao, checklistDao,
-                eventId, initialDate
+                eventId, initialDate, initialTime
             ) as T
         }
 
