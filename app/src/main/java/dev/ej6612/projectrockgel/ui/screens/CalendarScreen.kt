@@ -789,10 +789,22 @@ private fun EventBlock(
     val blockColor = Color(category.color)
     val textColor = readableTextColorOn(blockColor)
 
-    // How far the block has been dragged, in pixels. Reset when the event's
-    // start time changes, i.e. once the move has been saved.
-    var dragOffsetPx by remember(event.start) { mutableFloatStateOf(0f) }
+    // How far the block has been dragged, in pixels, and the start time it
+    // was dragged from. These must stay the same state objects for the life
+    // of the block: the drag gesture below is set up once and keeps writing
+    // to them. (Remembering them per start time gave each saved move new
+    // ones, so later drags wrote to the old ones: the block stopped
+    // following the finger and landed in the wrong place.)
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var draggedFrom by remember { mutableStateOf(event.start) }
     var isDragging by remember { mutableStateOf(false) }
+
+    // Once the move is saved the event is drawn at its new time, so the
+    // offset from its old time no longer applies.
+    val shownOffsetPx = if (draggedFrom == event.start) dragOffsetPx else 0f
+    LaunchedEffect(event.start) {
+        if (draggedFrom != event.start) dragOffsetPx = 0f
+    }
 
     // Snaps a drag distance to whole steps of DRAG_SNAP_MINUTES, keeping the
     // block's start within this day.
@@ -816,10 +828,12 @@ private fun EventBlock(
         modifier = modifier
             // Draw the dragged block above its neighbours.
             .zIndex(if (isDragging) 1f else 0f)
-            .offset { IntOffset(0, dragOffsetPx.roundToInt()) }
+            .offset { IntOffset(0, shownOffsetPx.roundToInt()) }
             .pointerInput(event.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
+                        draggedFrom = currentPlaced.event.start
+                        dragOffsetPx = 0f
                         isDragging = true
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
