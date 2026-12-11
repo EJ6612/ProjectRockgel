@@ -28,6 +28,7 @@ import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
+import dev.ej6612.projectrockgel.ui.screens.AccountScreen
 import dev.ej6612.projectrockgel.ui.screens.BackupScreen
 import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
@@ -38,6 +39,7 @@ import dev.ej6612.projectrockgel.ui.screens.EventDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
 import dev.ej6612.projectrockgel.ui.screens.OnboardingScreen
 import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
+import dev.ej6612.projectrockgel.ui.screens.PendingApprovalsDialog
 import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
 import dev.ej6612.projectrockgel.ui.screens.SharingScreen
@@ -62,7 +64,10 @@ import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
 import dev.ej6612.projectrockgel.sync.group.Role
+import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
+import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
+import dev.ej6612.projectrockgel.viewmodel.AccountViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
@@ -99,6 +104,7 @@ private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 private const val ROUTE_PROFILE_BACKUP = "profile/backup"
 private const val ROUTE_PROFILE_SYNC = "profile/sync"
 private const val ROUTE_PROFILE_SHARING = "profile/sharing"
+private const val ROUTE_PROFILE_ACCOUNT = "profile/account"
 
 // Calendar sub-screens. "date" and "time" are optional: the day a new event
 // starts on, as an ISO date such as 2027-04-17, and its start time, such as
@@ -235,10 +241,16 @@ class MainActivity : ComponentActivity() {
                                 key = "onboarding_join",
                                 factory = SharingViewModelFactory(application)
                             )
+                            // Signing in, for a partner's or coordinator's invite (SRS R12).
+                            val accountViewModel: AccountViewModel = viewModel(
+                                key = "onboarding_account",
+                                factory = AccountViewModelFactory(application)
+                            )
                             OnboardingScreen(
                                 viewModel = onboardingViewModel,
                                 restoreViewModel = restoreViewModel,
-                                joinViewModel = joinViewModel
+                                joinViewModel = joinViewModel,
+                                accountViewModel = accountViewModel
                             )
                         }
                         true -> {
@@ -250,6 +262,12 @@ class MainActivity : ComponentActivity() {
                                     pageToOpen = pageToOpen,
                                     onPageOpened = { pageToOpen = null }
                                 )
+                                // A sign-in waiting for this account's yes (SRS R12.5).
+                                val approvalsViewModel: AccountViewModel = viewModel(
+                                    key = "approvals",
+                                    factory = AccountViewModelFactory(application)
+                                )
+                                PendingApprovalsDialog(approvalsViewModel)
                             }
                         }
                     }
@@ -764,9 +782,13 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 val teamCouple = group?.takeIf { it.role != Role.Partner }?.roster
                     ?.filter { it.role == Role.Partner }
                     ?.joinToString(" & ") { it.name }
+                val account by AccountManager.getInstance(context.applicationContext)
+                    .account.collectAsStateWithLifecycle()
                 ProfileScreen(
                     viewModel = profileViewModel,
                     teamCouple = teamCouple,
+                    accountName = account?.username,
+                    onOpenAccount = { navController.navigate(ROUTE_PROFILE_ACCOUNT) },
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
                     onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
                     onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
@@ -823,6 +845,18 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
                 SharingScreen(
                     viewModel = sharingViewModel,
+                    onOpenAccount = { navController.navigate(ROUTE_PROFILE_ACCOUNT) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // The account for syncing as a partner or coordinator (SRS R12).
+            composable(ROUTE_PROFILE_ACCOUNT) {
+                val accountViewModel: AccountViewModel = viewModel(
+                    factory = AccountViewModelFactory(context.applicationContext as Application)
+                )
+                AccountScreen(
+                    viewModel = accountViewModel,
                     onBack = { navController.popBackStack() }
                 )
             }

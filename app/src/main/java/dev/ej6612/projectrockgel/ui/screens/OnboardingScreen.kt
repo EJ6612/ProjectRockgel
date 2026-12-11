@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.notifications.ReminderNotifications
+import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.RestoreState
@@ -66,9 +67,11 @@ import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 /**
  * The pages of onboarding. Welcome, Details and Notifications are the usual
  * order; Invite and Waiting are the way in for someone with an invite link
- * (SRS R11.2c), who goes on to Details once approved.
+ * (SRS R11.2c), who goes on to Details once approved. Account signs in, for
+ * a partner's or coordinator's invite or to carry on with an account's team
+ * on a new phone (SRS R12).
  */
-private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Waiting }
+private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Waiting, Account }
 
 /**
  * The setup form shown the first time the app opens (SRS 5.1).
@@ -85,7 +88,11 @@ private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Wai
  * Welcome page instead: they paste the link and their name, agree to the
  * team's server, and wait for approval, comparing a code (SRS R11.2c,
  * R11.2d). Once approved they carry on at the details page, which the
- * team's sync fills in.
+ * team's sync fills in. A partner or coordinator signs in to an account, or
+ * creates one, before asking (SRS R12.1).
+ *
+ * Someone with an account taps "Sign in to your account": their account's
+ * team, if any, carries on on this phone (SRS R12.3).
  *
  * Nothing is saved until the last page. Saving a complete profile is what
  * ends onboarding: MainActivity then shows the full app (SRS testing b.f).
@@ -98,18 +105,22 @@ private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Wai
  * @param restoreViewModel restores a backup, without saving its details:
  *   they go into the form and are saved when onboarding finishes.
  * @param joinViewModel joins a wedding team with an invite link ("I have an invite").
+ * @param accountViewModel signs in, or creates an account.
  */
 @Composable
 fun OnboardingScreen(
     viewModel: ProfileEditViewModel,
     restoreViewModel: BackupViewModel,
-    joinViewModel: SharingViewModel
+    joinViewModel: SharingViewModel,
+    accountViewModel: AccountViewModel
 ) {
     val context = LocalContext.current
     val group by joinViewModel.group.collectAsStateWithLifecycle()
     val pendingJoin by joinViewModel.pendingJoin.collectAsStateWithLifecycle()
     val joinStatus by joinViewModel.status.collectAsStateWithLifecycle()
     val incomingLink by joinViewModel.incomingLink.collectAsStateWithLifecycle()
+    val account by accountViewModel.account.collectAsStateWithLifecycle()
+    val accountStatus by accountViewModel.status.collectAsStateWithLifecycle()
     // A coordinator or viewer gives only their own name (SRS R11.2c).
     val nameOnly by viewModel.nameOnly.collectAsStateWithLifecycle()
 
@@ -125,6 +136,19 @@ fun OnboardingScreen(
         )
     }
     var inviteLink by rememberSaveable { mutableStateOf("") }
+    // Where the Account page goes once signed in: back to the invite, or on.
+    var signInForInvite by rememberSaveable { mutableStateOf(false) }
+
+    // Signed in (and the recovery code saved, or a new password chosen).
+    val accountReady = account != null && accountStatus.recoveryCode == null &&
+            accountStatus.waitingCode == null && !accountStatus.needsNewPassword
+    LaunchedEffect(step, accountReady) {
+        if (step == OnboardingStep.Account && accountReady) {
+            // The account's team, if it has one, comes from its keyring and
+            // moves this page on to Details (below).
+            step = if (signInForInvite) OnboardingStep.Invite else OnboardingStep.Details
+        }
+    }
 
     // An invite link opened from a message or the server's invite page.
     LaunchedEffect(incomingLink) {
@@ -164,7 +188,9 @@ fun OnboardingScreen(
         when {
             group != null -> {
                 viewModel.followTeamDetails()
-                if (step == OnboardingStep.Invite || step == OnboardingStep.Waiting) step = OnboardingStep.Details
+                if (step == OnboardingStep.Invite || step == OnboardingStep.Waiting || step == OnboardingStep.Account) {
+                    step = OnboardingStep.Details
+                }
             }
             pendingJoin != null && step == OnboardingStep.Invite -> step = OnboardingStep.Waiting
             // Declined, cancelled or expired: back to the link, with the problem shown.
@@ -212,6 +238,7 @@ fun OnboardingScreen(
     ) {
         step = when (step) {
             OnboardingStep.Notifications -> OnboardingStep.Details
+            OnboardingStep.Account -> if (signInForInvite) OnboardingStep.Invite else OnboardingStep.Welcome
             else -> OnboardingStep.Welcome
         }
     }
@@ -237,39 +264,79 @@ fun OnboardingScreen(
                 enabled = restoreState == RestoreState.Idle,
                 modifier = Modifier.padding(top = 16.dp)
             ) { Text("I have an invite") }
+            // SRS R12.3: a partner or coordinator on a new phone.
+            TextButton(
+                onClick = {
+                    signInForInvite = false
+                    step = OnboardingStep.Account
+                },
+                enabled = restoreState == RestoreState.Idle
+            ) { Text("Sign in to your account") }
         }
 
-        OnboardingStep.Invite -> OnboardingPage(
-            title = "Join a wedding team",
-            body = "Paste the invite link you were sent. The person who invited you sees your name.",
-            primaryLabel = "Agree and ask to join",
-            primaryEnabled = !joinStatus.busy && viewModel.form.yourName.isNotBlank() &&
-                    joinServerHost(inviteLink) != null,
-            onPrimary = {
-                joinViewModel.join(inviteLink, viewModel.form.yourName)
+        OnboardingStep.Account -> OnboardingPage(
+            title = if (signInForInvite) "Sign in to join" else "Sign in",
+            body = if (signInForInvite) {
+                "You're invited as a partner or coordinator, who sync with an account. " +
+                        "Sign in, or create one."
+            } else {
+                "Your wedding team carries on on this phone."
             },
+            primaryLabel = null,
+            onPrimary = {},
             secondaryLabel = "Back",
-            onSecondary = { step = OnboardingStep.Welcome }
+            onSecondary = {
+                accountViewModel.cancelSignIn()
+                step = if (signInForInvite) OnboardingStep.Invite else OnboardingStep.Welcome
+            }
         ) {
-            OutlinedTextField(
-                value = inviteLink,
-                onValueChange = { inviteLink = it },
-                label = { Text("Invite link") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp)
-            )
-            OutlinedTextField(
-                value = viewModel.form.yourName,
-                onValueChange = viewModel::updateYourName,
-                label = { Text("Your name") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                modifier = Modifier.fillMaxWidth()
-            )
-            JoinConsent(inviteLink)
-            JoinProblem(joinStatus.problem, onDismiss = joinViewModel::dismissProblem)
+            LaunchedEffect(Unit) { accountViewModel.loadServerInfo() }
+            AccountContent(accountViewModel, compact = true)
+        }
+
+        OnboardingStep.Invite -> {
+            // A partner's or coordinator's invite needs an account first (R12.1a).
+            val needsAccount = account == null && joinViewModel.needsAccountFor(inviteLink)
+            OnboardingPage(
+                title = "Join a wedding team",
+                body = "Paste the invite link you were sent. The person who invited you sees your name.",
+                primaryLabel = if (needsAccount) "Continue" else "Agree and ask to join",
+                primaryEnabled = !joinStatus.busy && viewModel.form.yourName.isNotBlank() &&
+                        joinServerHost(inviteLink) != null,
+                onPrimary = {
+                    if (needsAccount) {
+                        signInForInvite = true
+                        step = OnboardingStep.Account
+                    } else {
+                        joinViewModel.join(inviteLink, viewModel.form.yourName)
+                    }
+                },
+                secondaryLabel = "Back",
+                onSecondary = { step = OnboardingStep.Welcome }
+            ) {
+                OutlinedTextField(
+                    value = inviteLink,
+                    onValueChange = { inviteLink = it },
+                    label = { Text("Invite link") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp)
+                )
+                OutlinedTextField(
+                    value = viewModel.form.yourName,
+                    onValueChange = viewModel::updateYourName,
+                    label = { Text("Your name") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                JoinConsent(inviteLink)
+                account?.let {
+                    Text("You'll join as ${it.username}.", style = MaterialTheme.typography.bodyMedium)
+                }
+                JoinProblem(joinStatus.problem, onDismiss = joinViewModel::dismissProblem)
+            }
         }
 
         OnboardingStep.Waiting -> OnboardingPage(
@@ -367,13 +434,14 @@ private fun JoinProblem(problem: String?, onDismiss: () -> Unit) {
  * short explanation, any extra [content], then the buttons pinned to the
  * bottom of the screen.
  *
+ * @param primaryLabel the main button; null for none, when [content] has its own.
  * @param secondaryLabel the text button beside the main button; omit for none.
  */
 @Composable
 private fun OnboardingPage(
     title: String,
     body: String,
-    primaryLabel: String,
+    primaryLabel: String?,
     onPrimary: () -> Unit,
     header: (@Composable () -> Unit)? = null,
     primaryEnabled: Boolean = true,
@@ -398,8 +466,10 @@ private fun OnboardingPage(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Button(onClick = onPrimary, enabled = primaryEnabled) {
-                    Text(primaryLabel)
+                if (primaryLabel != null) {
+                    Button(onClick = onPrimary, enabled = primaryEnabled) {
+                        Text(primaryLabel)
+                    }
                 }
             }
         }

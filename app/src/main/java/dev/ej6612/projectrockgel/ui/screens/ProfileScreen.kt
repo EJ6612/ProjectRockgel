@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Sync
@@ -66,6 +67,8 @@ private object AboutInfo {
  * @param onOpenBackup opens the Backup & restore screen.
  * @param onOpenSync opens the Partner sync screen.
  * @param onOpenSharing opens the Wedding team screen.
+ * @param accountName the username signed in on this phone, if any.
+ * @param onOpenAccount opens the Account screen.
  * @param onOpenLibraries opens the list of open-source libraries.
  * @param onOpenDiagnostics opens the "send diagnostics" screen.
  */
@@ -78,7 +81,9 @@ fun ProfileScreen(
     onOpenSync: () -> Unit,
     onOpenSharing: () -> Unit,
     onOpenLibraries: () -> Unit,
-    onOpenDiagnostics: () -> Unit
+    onOpenDiagnostics: () -> Unit,
+    accountName: String? = null,
+    onOpenAccount: () -> Unit = {}
 ) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -93,7 +98,9 @@ fun ProfileScreen(
         onOpenSync = onOpenSync,
         onOpenSharing = onOpenSharing,
         onOpenLibraries = onOpenLibraries,
-        onOpenDiagnostics = onOpenDiagnostics
+        onOpenDiagnostics = onOpenDiagnostics,
+        accountName = accountName,
+        onOpenAccount = onOpenAccount
     )
 }
 
@@ -114,7 +121,9 @@ private fun ProfileContent(
     onOpenSync: () -> Unit,
     onOpenSharing: () -> Unit,
     onOpenLibraries: () -> Unit,
-    onOpenDiagnostics: () -> Unit
+    onOpenDiagnostics: () -> Unit,
+    accountName: String? = null,
+    onOpenAccount: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -157,6 +166,17 @@ private fun ProfileContent(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
             },
             modifier = Modifier.clickable(onClick = onOpenSharing)
+        )
+        ListItem(
+            headlineContent = { Text("Account") },
+            supportingContent = {
+                Text(accountName?.let { "Signed in as $it" } ?: "Sign in to sync as the couple or a coordinator")
+            },
+            leadingContent = { Icon(Icons.Filled.AccountCircle, contentDescription = null) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenAccount)
         )
         ListItem(
             headlineContent = { Text("Partner sync") },
@@ -385,6 +405,8 @@ private fun ProfileContentPreview() {
         onOpenSync = {},
         onOpenSharing = {},
         onOpenLibraries = {},
-        onOpenDiagnostics = {}
+        onOpenDiagnostics = {},
+        accountName = null,
+        onOpenAccount = {}
     )
 }

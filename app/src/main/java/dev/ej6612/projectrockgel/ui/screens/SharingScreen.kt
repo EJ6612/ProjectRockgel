@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ej6612.projectrockgel.sync.group.EndReason
 import dev.ej6612.projectrockgel.sync.group.GroupClient
 import dev.ej6612.projectrockgel.sync.group.GroupState
 import dev.ej6612.projectrockgel.sync.group.InviteLink
@@ -79,7 +80,8 @@ import java.time.format.FormatStyle
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SharingScreen(viewModel: SharingViewModel, onBack: () -> Unit) {
+fun SharingScreen(viewModel: SharingViewModel, onOpenAccount: () -> Unit, onBack: () -> Unit) {
+    val account by viewModel.account.collectAsStateWithLifecycle()
     val group by viewModel.group.collectAsStateWithLifecycle()
     val pendingJoin by viewModel.pendingJoin.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -117,6 +119,17 @@ fun SharingScreen(viewModel: SharingViewModel, onBack: () -> Unit) {
             status.problem?.let { problem ->
                 ProblemCard(problem, onDismiss = viewModel::dismissProblem)
             }
+            status.notice?.let { notice ->
+                Card(modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(notice, modifier = Modifier.weight(1f))
+                        TextButton(onClick = viewModel::dismissProblem) { Text("OK") }
+                    }
+                }
+            }
 
             val current = group
             val pending = pendingJoin
@@ -126,6 +139,9 @@ fun SharingScreen(viewModel: SharingViewModel, onBack: () -> Unit) {
                 else -> NotInGroup(
                     busy = status.busy,
                     incomingLink = incomingLink,
+                    accountName = account?.username,
+                    needsAccount = viewModel::needsAccountFor,
+                    onOpenAccount = onOpenAccount,
                     onCreate = viewModel::createGroup,
                     onJoin = { link -> viewModel.join(link) }
                 )
@@ -162,6 +178,9 @@ private fun ProblemCard(problem: String, onDismiss: () -> Unit) {
 private fun NotInGroup(
     busy: Boolean,
     incomingLink: String?,
+    accountName: String?,
+    needsAccount: (String) -> Boolean,
+    onOpenAccount: () -> Unit,
     onCreate: () -> Unit,
     onJoin: (String) -> Unit
 ) {
@@ -189,21 +208,38 @@ private fun NotInGroup(
         modifier = Modifier.fillMaxWidth()
     )
     JoinConsent(link)
-    Button(
-        onClick = { onJoin(link) },
-        enabled = !busy && joinServerHost(link) != null,
-        modifier = Modifier.fillMaxWidth()
-    ) { Text("Agree and ask to join") }
+    // A partner or coordinator joins with their account (R12.1).
+    if (accountName == null && joinServerHost(link) != null && needsAccount(link)) {
+        Text(
+            "You're invited as ${InviteLink.parse(link)?.let { roleName(it.role) } ?: "a member"}. " +
+                    "Sign in or create an account first, so the plan syncs to all your devices."
+        )
+        Button(onClick = onOpenAccount, modifier = Modifier.fillMaxWidth()) { Text("Sign in or create an account") }
+    } else {
+        Button(
+            onClick = { onJoin(link) },
+            enabled = !busy && joinServerHost(link) != null,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Agree and ask to join") }
+    }
 
     HorizontalDivider()
 
     SectionTitle("Start a wedding team")
     Text("For the couple: start a team, then invite your partner, coordinator and viewers.")
-    OutlinedButton(
-        onClick = { showConsent = true },
-        enabled = !busy,
-        modifier = Modifier.fillMaxWidth()
-    ) { Text("Start a team") }
+    if (accountName == null) {
+        Text("Starting a team needs an account, so the plan syncs to all your devices.")
+        OutlinedButton(onClick = onOpenAccount, modifier = Modifier.fillMaxWidth()) {
+            Text("Sign in or create an account")
+        }
+    } else {
+        Text("You'll start it as $accountName.", style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(
+            onClick = { showConsent = true },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Start a team") }
+    }
 
     if (showConsent) {
         StartTeamDialog(
@@ -312,10 +348,21 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
     if (group.removed) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("You're no longer in this wedding team", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "A partner removed this phone from the team, so it no longer syncs. " +
-                            "The plan as it was stays on this phone."
+                    if (group.endReason == EndReason.SignedOut) "This phone was signed out"
+                    else "You're no longer in this wedding team",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    when (group.endReason) {
+                        EndReason.SignedOut ->
+                            "Your account was signed out on this phone, from another device or the web portal, " +
+                                    "so it no longer syncs. Sign in again to carry on."
+                        EndReason.Gone ->
+                            "A partner removed you from the team, or the team was deleted from the server, " +
+                                    "so this phone no longer syncs."
+                        else -> "A partner removed you from the team, so this phone no longer syncs."
+                    } + " The plan as it was stays on this phone."
                 )
                 Button(onClick = viewModel::leaveGroup, enabled = !status.busy) { Text("OK") }
             }
@@ -328,6 +375,9 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
             Text("You're the ${roleName(group.role).lowercase()}", style = MaterialTheme.typography.titleMedium)
             group.group.server?.let { server ->
                 Text("Syncs through ${runCatching { URI(server).host }.getOrNull() ?: server}")
+            }
+            viewModel.account.value?.takeIf { group.accountId != null }?.let { account ->
+                Text("Signed in as ${account.username}", style = MaterialTheme.typography.bodyMedium)
             }
             Text(
                 if (group.lastSyncAt == 0L) "Not synced yet" else "Last synced ${formatTime(group.lastSyncAt)}",
