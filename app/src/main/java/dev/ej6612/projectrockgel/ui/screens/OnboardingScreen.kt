@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
@@ -31,10 +32,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,16 +52,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.RestoreState
+import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 
-/** The pages of onboarding, in the order the user sees them. */
-private enum class OnboardingStep { Welcome, Details, Notifications }
+/**
+ * The pages of onboarding. Welcome, Details and Notifications are the usual
+ * order; Invite and Waiting are the way in for someone with an invite link
+ * (SRS R11.2c), who goes on to Details once approved.
+ */
+private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Waiting }
 
 /**
  * The setup form shown the first time the app opens (SRS 5.1).
@@ -70,6 +81,12 @@ private enum class OnboardingStep { Welcome, Details, Notifications }
  *    Skipped on Android 12 and earlier, where apps don't need to ask, and
  *    when access was already given.
  *
+ * Someone with an invite to a wedding team taps "I have an invite" on the
+ * Welcome page instead: they paste the link and their name, agree to the
+ * team's server, and wait for approval, comparing a code (SRS R11.2c,
+ * R11.2d). Once approved they carry on at the details page, which the
+ * team's sync fills in.
+ *
  * Nothing is saved until the last page. Saving a complete profile is what
  * ends onboarding: MainActivity then shows the full app (SRS testing b.f).
  *
@@ -80,13 +97,63 @@ private enum class OnboardingStep { Welcome, Details, Notifications }
  * @param viewModel holds the form. The same one the Edit profile screen uses.
  * @param restoreViewModel restores a backup, without saving its details:
  *   they go into the form and are saved when onboarding finishes.
+ * @param joinViewModel joins a wedding team with an invite link ("I have an invite").
  */
 @Composable
-fun OnboardingScreen(viewModel: ProfileEditViewModel, restoreViewModel: BackupViewModel) {
+fun OnboardingScreen(
+    viewModel: ProfileEditViewModel,
+    restoreViewModel: BackupViewModel,
+    joinViewModel: SharingViewModel
+) {
     val context = LocalContext.current
+    val group by joinViewModel.group.collectAsStateWithLifecycle()
+    val pendingJoin by joinViewModel.pendingJoin.collectAsStateWithLifecycle()
+    val joinStatus by joinViewModel.status.collectAsStateWithLifecycle()
+    val incomingLink by joinViewModel.incomingLink.collectAsStateWithLifecycle()
 
-    // Saveable so the current page survives screen rotation.
-    var step by rememberSaveable { mutableStateOf(OnboardingStep.Welcome) }
+    // Saveable so the current page survives screen rotation. A join waiting
+    // for an answer, or one approved before the app closed, carries on.
+    var step by rememberSaveable {
+        mutableStateOf(
+            when {
+                joinViewModel.pendingJoin.value != null -> OnboardingStep.Waiting
+                joinViewModel.group.value != null -> OnboardingStep.Details
+                else -> OnboardingStep.Welcome
+            }
+        )
+    }
+    var inviteLink by rememberSaveable { mutableStateOf("") }
+
+    // An invite link opened from a message or the server's invite page.
+    LaunchedEffect(incomingLink) {
+        val link = incomingLink ?: return@LaunchedEffect
+        if (pendingJoin == null && group == null) {
+            inviteLink = link
+            step = OnboardingStep.Invite
+        }
+    }
+
+    // Asked to join: wait for the answer. Approved: the team's sync fills in
+    // what it can (the partner's name, the wedding date); the user checks the rest.
+    LaunchedEffect(pendingJoin != null, group != null) {
+        when {
+            group != null -> {
+                viewModel.followTeamDetails()
+                if (step == OnboardingStep.Invite || step == OnboardingStep.Waiting) step = OnboardingStep.Details
+            }
+            pendingJoin != null && step == OnboardingStep.Invite -> step = OnboardingStep.Waiting
+            // Declined, cancelled or expired: back to the link, with the problem shown.
+            pendingJoin == null && group == null && step == OnboardingStep.Waiting -> step = OnboardingStep.Invite
+        }
+    }
+
+    // While waiting, the answer is checked every few seconds.
+    if (step == OnboardingStep.Waiting) {
+        DisposableEffect(Unit) {
+            joinViewModel.screenShown(true)
+            onDispose { joinViewModel.screenShown(false) }
+        }
+    }
 
     // Missing details are only shown in red after the user tries to continue.
     var showErrors by rememberSaveable { mutableStateOf(false) }
@@ -117,9 +184,13 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel, restoreViewModel: BackupVi
         step = OnboardingStep.Details
     }
 
-    // Back goes to the previous page. On the first page it leaves the app as usual.
-    BackHandler(enabled = step != OnboardingStep.Welcome) {
-        step = OnboardingStep.entries[step.ordinal - 1]
+    // Back goes to the previous page. On the first page, and while waiting
+    // for approval (Cancel ends that), it leaves the app as usual.
+    BackHandler(enabled = step != OnboardingStep.Welcome && step != OnboardingStep.Waiting) {
+        step = when (step) {
+            OnboardingStep.Notifications -> OnboardingStep.Details
+            else -> OnboardingStep.Welcome
+        }
     }
 
     when (step) {
@@ -136,7 +207,64 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel, restoreViewModel: BackupVi
             onSecondary = {
                 if (restoreState == RestoreState.Idle) restoreLauncher.launch(arrayOf("*/*"))
             }
-        )
+        ) {
+            // SRS R11.2c: someone invited to a wedding team joins it straight away.
+            OutlinedButton(
+                onClick = { step = OnboardingStep.Invite },
+                enabled = restoreState == RestoreState.Idle,
+                modifier = Modifier.padding(top = 16.dp)
+            ) { Text("I have an invite") }
+        }
+
+        OnboardingStep.Invite -> OnboardingPage(
+            title = "Join a wedding team",
+            body = "Paste the invite link you were sent. The person who invited you sees your name.",
+            primaryLabel = "Agree and ask to join",
+            primaryEnabled = !joinStatus.busy && viewModel.form.yourName.isNotBlank() &&
+                    joinServerHost(inviteLink) != null,
+            onPrimary = {
+                joinViewModel.join(inviteLink, viewModel.form.yourName)
+            },
+            secondaryLabel = "Back",
+            onSecondary = { step = OnboardingStep.Welcome }
+        ) {
+            OutlinedTextField(
+                value = inviteLink,
+                onValueChange = { inviteLink = it },
+                label = { Text("Invite link") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp)
+            )
+            OutlinedTextField(
+                value = viewModel.form.yourName,
+                onValueChange = viewModel::updateYourName,
+                label = { Text("Your name") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                modifier = Modifier.fillMaxWidth()
+            )
+            JoinConsent(inviteLink)
+            JoinProblem(joinStatus.problem, onDismiss = joinViewModel::dismissProblem)
+        }
+
+        OnboardingStep.Waiting -> OnboardingPage(
+            title = "Waiting for approval",
+            body = "Ask the person who invited you to approve you. Their phone shows a code: " +
+                    "check it matches this one. If it doesn't, tap Cancel.",
+            primaryLabel = "Check now",
+            primaryEnabled = !joinStatus.busy,
+            onPrimary = joinViewModel::checkJoin,
+            secondaryLabel = "Cancel",
+            onSecondary = {
+                joinViewModel.cancelJoin()
+                step = OnboardingStep.Welcome
+            }
+        ) {
+            pendingJoin?.let { CodeText(it.code) }
+            JoinProblem(joinStatus.problem, onDismiss = joinViewModel::dismissProblem)
+        }
 
         OnboardingStep.Details -> OnboardingPage(
             title = "About your wedding",
@@ -206,6 +334,14 @@ fun OnboardingScreen(viewModel: ProfileEditViewModel, restoreViewModel: BackupVi
             }
         )
     }
+}
+
+/** A joining step's problem, e.g. a declined request, with a button to clear it. */
+@Composable
+private fun JoinProblem(problem: String?, onDismiss: () -> Unit) {
+    if (problem == null) return
+    Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+    TextButton(onClick = onDismiss) { Text("OK") }
 }
 
 /**

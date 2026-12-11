@@ -202,8 +202,12 @@ class GroupSyncManager private constructor(private val context: Context) {
 
     // ---- Joining (R11.2c) ----
 
-    /** Asks to join with a pasted or opened invite link. */
-    fun startJoin(linkText: String) = launchStep {
+    /**
+     * Asks to join with a pasted or opened invite link.
+     *
+     * @param name the name to show the inviter; null for the profile's.
+     */
+    fun startJoin(linkText: String, name: String? = null) = launchStep {
         if (store.group.value != null) throw ProblemException("This phone is already in a wedding team.")
         if (store.pendingJoin.value != null) return@launchStep
         val link = InviteLink.parse(linkText)
@@ -212,7 +216,7 @@ class GroupSyncManager private constructor(private val context: Context) {
             throw ProblemException("Joining a Wi-Fi-only team comes in a later update of Rockgel.")
         }
         val pending = try {
-            GroupJoin.start(link, plan.myName(), plan.memberId())
+            GroupJoin.start(link, name?.trim()?.takeIf { it.isNotEmpty() } ?: plan.myName(), plan.memberId())
         } catch (e: ServerException) {
             if (e.isGone) throw ProblemException(GONE_INVITE)
             throw e

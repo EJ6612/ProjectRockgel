@@ -223,9 +223,15 @@ class MainActivity : ComponentActivity() {
                                 // The profile is saved when onboarding finishes.
                                 factory = BackupViewModelFactory(application, restoreProfile = false)
                             )
+                            // "I have an invite": joining a wedding team (SRS R11.2c).
+                            val joinViewModel: SharingViewModel = viewModel(
+                                key = "onboarding_join",
+                                factory = SharingViewModelFactory(application)
+                            )
                             OnboardingScreen(
                                 viewModel = onboardingViewModel,
-                                restoreViewModel = restoreViewModel
+                                restoreViewModel = restoreViewModel,
+                                joinViewModel = joinViewModel
                             )
                         }
                         true -> {

@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.sync.group.GroupClient
 import dev.ej6612.projectrockgel.sync.group.GroupState
+import dev.ej6612.projectrockgel.sync.group.InviteLink
 import dev.ej6612.projectrockgel.sync.group.MyInvite
 import dev.ej6612.projectrockgel.sync.group.PendingJoin
 import dev.ej6612.projectrockgel.sync.group.Role
@@ -126,7 +127,7 @@ fun SharingScreen(viewModel: SharingViewModel, onBack: () -> Unit) {
                     busy = status.busy,
                     incomingLink = incomingLink,
                     onCreate = viewModel::createGroup,
-                    onJoin = viewModel::join
+                    onJoin = { link -> viewModel.join(link) }
                 )
             }
         }
@@ -187,11 +188,12 @@ private fun NotInGroup(
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
+    JoinConsent(link)
     Button(
         onClick = { onJoin(link) },
-        enabled = !busy && link.isNotBlank(),
+        enabled = !busy && joinServerHost(link) != null,
         modifier = Modifier.fillMaxWidth()
-    ) { Text("Ask to join") }
+    ) { Text("Agree and ask to join") }
 
     HorizontalDivider()
 
@@ -465,9 +467,38 @@ private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
 }
 
+/**
+ * What joining with [link] means, shown before connecting: which server the
+ * team syncs through (R13.5, R11.11c), or why the link can't be used.
+ */
+@Composable
+internal fun JoinConsent(link: String) {
+    if (link.isBlank()) return
+    val parsed = remember(link) { InviteLink.parse(link) }
+    val host = joinServerHost(link)
+    val (text, isProblem) = when {
+        parsed == null -> "That isn't a Rockgel invite link. Copy the whole link and try again." to true
+        host == null -> "Joining a Wi-Fi-only team comes in a later update of Rockgel." to true
+        else -> ("This team syncs through $host. Your plan is encrypted on this phone first: the " +
+                "server only passes on and briefly keeps data it can't read. It does see when your " +
+                "team's phones connect.") to false
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (isProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+/** The server an invite link joins through, e.g. "rockgel.ej6612.dev"; null if it isn't a server invite. */
+internal fun joinServerHost(link: String): String? {
+    val server = InviteLink.parse(link)?.server ?: return null
+    return runCatching { URI(server).host }.getOrNull() ?: server
+}
+
 /** A 6-digit code, shown "123 456" and read out digit by digit. */
 @Composable
-private fun CodeText(code: String) {
+internal fun CodeText(code: String) {
     Text(
         text = code.chunked(3).joinToString(" "),
         style = MaterialTheme.typography.displaySmall,

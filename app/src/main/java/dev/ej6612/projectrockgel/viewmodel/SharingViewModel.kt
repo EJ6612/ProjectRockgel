@@ -29,10 +29,13 @@ class SharingViewModel(application: Application) : ViewModel() {
     fun decline(inviteId: String) = manager.decline(inviteId)
     fun cancelInvite(inviteId: String) = manager.cancelInvite(inviteId)
 
-    fun join(link: String) {
+    /** Asks to join with [link]; [name] is shown to the inviter (null for the profile's name). */
+    fun join(link: String, name: String? = null) {
         manager.incomingLinkUsed()
-        manager.startJoin(link)
+        manager.startJoin(link, name)
     }
+
+    fun checkJoin() = manager.checkJoin()
 
     fun cancelJoin() = manager.cancelJoin()
     fun syncNow() = manager.syncNow()

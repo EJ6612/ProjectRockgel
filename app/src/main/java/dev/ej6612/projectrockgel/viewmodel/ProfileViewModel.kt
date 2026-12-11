@@ -145,6 +145,26 @@ class ProfileEditViewModel(
         form = profile
     }
 
+    private var followingTeam = false
+
+    /**
+     * After joining a wedding team: the team's first sync saves the
+     * partner's name and the wedding date, a moment later. Fills them into
+     * the form as they arrive, unless the user has typed them already.
+     */
+    fun followTeamDetails() {
+        if (followingTeam) return
+        followingTeam = true
+        viewModelScope.launch {
+            repository.profile.collect { stored ->
+                form = form.copy(
+                    partnerName = form.partnerName.ifBlank { stored.partnerName },
+                    weddingDate = form.weddingDate ?: stored.weddingDate
+                )
+            }
+        }
+    }
+
     /** Sets the wedding day (SRS 5.2.3, 6.1.3). */
     fun setWeddingDate(date: LocalDate) {
         form = form.copy(weddingDate = date)
