@@ -63,9 +63,20 @@ class SyncEngine(
 
     /** Everything that changed here after [sinceSeq], except what [peerId] itself sent. */
     suspend fun collectChanges(sinceSeq: Long, peerId: String): SyncChangeSet =
+        collect { dao.changesSince(sinceSeq, exceptDevice = peerId) }
+
+    /** The changes made on this phone after [sinceSeq] (group sync). */
+    suspend fun collectOwnChanges(sinceSeq: Long): SyncChangeSet =
+        collect { dao.changesBy(sinceSeq, dao.deviceId()) }
+
+    /** Every row, with who changed it last and when (a group sync snapshot). */
+    suspend fun collectAll(): SyncChangeSet =
+        collect { dao.changesSince(0, exceptDevice = "") }
+
+    private suspend fun collect(metas: suspend () -> List<SyncMeta>): SyncChangeSet =
         database.withTransaction {
             val upTo = dao.latestSeq()
-            val changes = dao.changesSince(sinceSeq, exceptDevice = peerId).mapNotNull { meta ->
+            val changes = metas().mapNotNull { meta ->
                 val table = SyncTable.byTableName(meta.tableName) ?: return@mapNotNull null
                 val row = if (meta.deleted) null else readRow(table, meta.rowKey)
                 SyncChange(
@@ -91,9 +102,14 @@ class SyncEngine(
      * transaction. A row that can't be saved (such as a checklist item
      * whose checklist was deleted here) is skipped.
      *
+     * @param isNewer whether a change replaces this phone's version (null if
+     *   none). Group sync breaks ties its own way (see RoomPlanData).
      * @return how many rows changed here.
      */
-    suspend fun applyChanges(changeSet: SyncChangeSet): Int {
+    suspend fun applyChanges(
+        changeSet: SyncChangeSet,
+        isNewer: (SyncChange, SyncMeta?) -> Boolean = ::lastWriterWins
+    ): Int {
         // Parents first when saving; children first when deleting.
         val ordered = changeSet.changes
             .mapNotNull { change -> SyncTable.byTableName(change.table)?.let { it to change } }
@@ -142,7 +158,7 @@ class SyncEngine(
     }
 
     /** True if [change] should replace this phone's version ([local], null if none). */
-    private fun isNewer(change: SyncChange, local: SyncMeta?): Boolean {
+    private fun lastWriterWins(change: SyncChange, local: SyncMeta?): Boolean {
         if (local == null) return true
         if (change.updatedAt != local.updatedAt) return change.updatedAt > local.updatedAt
         return change.deviceId > local.deviceId

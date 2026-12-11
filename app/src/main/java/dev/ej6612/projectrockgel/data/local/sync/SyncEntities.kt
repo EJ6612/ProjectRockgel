@@ -41,7 +41,8 @@ data class SyncMeta(
  * read.
  *
  * @property deviceId random, made when the database is created; never
- *   leaves the phone except to a paired partner.
+ *   leaves the phone except to a paired partner, or as this phone's member
+ *   id in a sharing group (see RoomPlanData).
  * @property applying true while changes from the partner are being saved,
  *   so the triggers don't record them as this phone's own changes.
  */
