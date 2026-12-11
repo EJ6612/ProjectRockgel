@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -62,6 +63,7 @@ private object AboutInfo {
  * @param onEditProfile opens the dedicated edit profile screen.
  * @param onOpenBackup opens the Backup & restore screen.
  * @param onOpenSync opens the Partner sync screen.
+ * @param onOpenSharing opens the Wedding team screen.
  * @param onOpenLibraries opens the list of open-source libraries.
  * @param onOpenDiagnostics opens the "send diagnostics" screen.
  */
@@ -71,6 +73,7 @@ fun ProfileScreen(
     onEditProfile: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenSharing: () -> Unit,
     onOpenLibraries: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -84,6 +87,7 @@ fun ProfileScreen(
         onEditProfile = onEditProfile,
         onOpenBackup = onOpenBackup,
         onOpenSync = onOpenSync,
+        onOpenSharing = onOpenSharing,
         onOpenLibraries = onOpenLibraries,
         onOpenDiagnostics = onOpenDiagnostics
     )
@@ -103,6 +107,7 @@ private fun ProfileContent(
     onEditProfile: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenSharing: () -> Unit,
     onOpenLibraries: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -138,6 +143,15 @@ private fun ProfileContent(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
             },
             modifier = Modifier.clickable(onClick = onOpenBackup)
+        )
+        ListItem(
+            headlineContent = { Text("Wedding team") },
+            supportingContent = { Text("Share your plan with your partner and team online") },
+            leadingContent = { Icon(Icons.Filled.Groups, contentDescription = null) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenSharing)
         )
         ListItem(
             headlineContent = { Text("Partner sync") },
@@ -355,6 +369,7 @@ private fun ProfileContentPreview() {
         onEditProfile = {},
         onOpenBackup = {},
         onOpenSync = {},
+        onOpenSharing = {},
         onOpenLibraries = {},
         onOpenDiagnostics = {}
     )

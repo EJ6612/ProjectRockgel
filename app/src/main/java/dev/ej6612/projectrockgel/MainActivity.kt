@@ -39,6 +39,7 @@ import dev.ej6612.projectrockgel.ui.screens.OnboardingScreen
 import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
+import dev.ej6612.projectrockgel.ui.screens.SharingScreen
 import dev.ej6612.projectrockgel.ui.screens.SyncScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.VendorEditorScreen
@@ -59,6 +60,9 @@ import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
+import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
+import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
+import dev.ej6612.projectrockgel.viewmodel.SharingViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
 import dev.ej6612.projectrockgel.viewmodel.SyncViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.VendorEditorViewModel
@@ -92,6 +96,7 @@ private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
 private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 private const val ROUTE_PROFILE_BACKUP = "profile/backup"
 private const val ROUTE_PROFILE_SYNC = "profile/sync"
+private const val ROUTE_PROFILE_SHARING = "profile/sharing"
 
 // Calendar sub-screens. "date" and "time" are optional: the day a new event
 // starts on, as an ISO date such as 2027-04-17, and its start time, such as
@@ -153,7 +158,7 @@ class MainActivity : ComponentActivity() {
         val launchedFromRecents =
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (savedInstanceState == null && !launchedFromRecents) {
-            pageToOpen = PageToOpen.from(intent)
+            pageToOpen = PageToOpen.from(intent) ?: PageToOpen.fromInviteLink(this, intent)
         }
 
         val preferencesRepository = UserPreferencesRepository.getInstance(applicationContext)
@@ -234,6 +239,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SyncManager.getInstance(this).onAppVisible()
+        GroupSyncManager.getInstance(this).onAppVisible()
     }
 
     override fun onStop() {
@@ -246,7 +252,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        PageToOpen.from(intent)?.let { pageToOpen = it }
+        (PageToOpen.from(intent) ?: PageToOpen.fromInviteLink(this, intent))?.let { pageToOpen = it }
     }
 
     companion object {
@@ -264,6 +270,8 @@ sealed interface PageToOpen {
     data class EventPage(val eventId: String) : PageToOpen
     data class ChecklistPage(val checklistId: String) : PageToOpen
     data object SyncPage : PageToOpen
+    /** An invite link (rockgel://join/...) opened from a message or the server's invite page. */
+    data object SharingPage : PageToOpen
 
     companion object {
         /** The page [intent] asks for, or null if none. */
@@ -272,6 +280,17 @@ sealed interface PageToOpen {
             intent.getStringExtra(MainActivity.EXTRA_OPEN_CHECKLIST_ID)?.let { return ChecklistPage(it) }
             if (intent.getBooleanExtra(MainActivity.EXTRA_OPEN_SYNC, false)) return SyncPage
             return null
+        }
+
+        /**
+         * Handles an invite link [intent] opened: hands it to the Sharing
+         * screen and returns that page; null if [intent] has none.
+         */
+        fun fromInviteLink(context: android.content.Context, intent: Intent): PageToOpen? {
+            val data = intent.data ?: return null
+            if (intent.action != Intent.ACTION_VIEW || data.scheme != "rockgel" || data.host != "join") return null
+            GroupSyncManager.getInstance(context).openIncomingLink(data.toString())
+            return SharingPage
         }
     }
 }
@@ -350,6 +369,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             is PageToOpen.ChecklistPage ->
                 ROUTE_CHECKLISTS to checklistDetailRoute(page.checklistId)
             PageToOpen.SyncPage -> ROUTE_PROFILE to ROUTE_PROFILE_SYNC
+            PageToOpen.SharingPage -> ROUTE_PROFILE to ROUTE_PROFILE_SHARING
         }
         navController.navigate(tabRoute) {
             popUpTo(navController.graph.startDestinationId) {
@@ -359,7 +379,9 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             restoreState = true
         }
         // Partner sync may already be open: don't open it twice.
-        navController.navigate(pageRoute) { launchSingleTop = pageToOpen is PageToOpen.SyncPage }
+        navController.navigate(pageRoute) {
+            launchSingleTop = pageToOpen is PageToOpen.SyncPage || pageToOpen is PageToOpen.SharingPage
+        }
         onPageOpened()
     }
 
@@ -717,6 +739,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
                     onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
                     onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
+                    onOpenSharing = { navController.navigate(ROUTE_PROFILE_SHARING) },
                     onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
                     onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) }
                 )
@@ -757,6 +780,17 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
                 SyncScreen(
                     viewModel = syncViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // Sharing with the wedding team through the server (SRS R11).
+            composable(ROUTE_PROFILE_SHARING) {
+                val sharingViewModel: SharingViewModel = viewModel(
+                    factory = SharingViewModelFactory(context.applicationContext as Application)
+                )
+                SharingScreen(
+                    viewModel = sharingViewModel,
                     onBack = { navController.popBackStack() }
                 )
             }

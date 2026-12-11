@@ -1,0 +1,54 @@
+package dev.ej6612.projectrockgel.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import dev.ej6612.projectrockgel.sync.group.GroupState
+import dev.ej6612.projectrockgel.sync.group.PendingJoin
+import dev.ej6612.projectrockgel.sync.group.Role
+import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
+import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
+import kotlinx.coroutines.flow.StateFlow
+
+/** Drives the Sharing screen. The work itself is done by [GroupSyncManager]. */
+class SharingViewModel(application: Application) : ViewModel() {
+
+    private val manager = GroupSyncManager.getInstance(application)
+
+    val group: StateFlow<GroupState?> = manager.group
+    val pendingJoin: StateFlow<PendingJoin?> = manager.pendingJoin
+    val status: StateFlow<SharingStatus> = manager.status
+
+    /** An invite link opened from outside the app, waiting to be used. */
+    val incomingLink: StateFlow<String?> = manager.incomingLink
+
+    fun createGroup(server: String = GroupSyncManager.DEFAULT_SERVER) = manager.createGroup(server)
+    fun createInvite(role: Role) = manager.createInvite(role)
+    fun inviteLink(inviteId: String): String? = manager.inviteLink(inviteId)
+    fun approve(inviteId: String) = manager.approve(inviteId)
+    fun decline(inviteId: String) = manager.decline(inviteId)
+    fun cancelInvite(inviteId: String) = manager.cancelInvite(inviteId)
+
+    fun join(link: String) {
+        manager.incomingLinkUsed()
+        manager.startJoin(link)
+    }
+
+    fun cancelJoin() = manager.cancelJoin()
+    fun syncNow() = manager.syncNow()
+    fun forgetGroup() = manager.forgetGroup()
+    fun dismissProblem() = manager.dismissProblem()
+    fun screenShown(shown: Boolean) = manager.onSharingScreenShown(shown)
+}
+
+class SharingViewModelFactory(private val application: Application) : ViewModelProvider.Factory {
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(SharingViewModel::class.java)) {
+            return SharingViewModel(application) as T
+        }
+
+        throw IllegalArgumentException("Unknown ViewModel class")
+    }
+}
