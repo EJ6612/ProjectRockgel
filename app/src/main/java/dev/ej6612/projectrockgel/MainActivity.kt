@@ -61,6 +61,7 @@ import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
+import dev.ej6612.projectrockgel.sync.group.Role
 import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModelFactory
@@ -173,6 +174,8 @@ class MainActivity : ComponentActivity() {
 
         // The wedding team this phone is in, if any: a viewer can only look.
         val groupFlow = GroupSyncManager.getInstance(applicationContext).group
+        // A coordinator or viewer only gives their own name (SRS R11.2c).
+        val nameOnlyFlow = GroupSyncManager.getInstance(applicationContext).nameOnly
 
         setContent {
             // null until the saved theme has been read. Drawing nothing for
@@ -211,12 +214,16 @@ class MainActivity : ComponentActivity() {
                     // over (SRS testing b.a, b.f). Checking the saved profile,
                     // rather than a separate "onboarded" flag, means existing
                     // users who already set their profile skip it.
-                    when (profile?.isComplete) {
+                    val nameOnly by nameOnlyFlow.collectAsStateWithLifecycle()
+                    when (profile?.isCompleteFor(nameOnly)) {
                         null -> Unit // Still loading: draw nothing.
                         false -> {
                             val onboardingViewModel: ProfileEditViewModel = viewModel(
                                 key = "onboarding",
-                                factory = ProfileEditViewModelFactory(preferencesRepository)
+                                factory = ProfileEditViewModelFactory(
+                                    preferencesRepository,
+                                    nameOnly = nameOnlyFlow
+                                )
                             )
                             val restoreViewModel: BackupViewModel = viewModel(
                                 key = "onboarding_restore",
@@ -751,8 +758,15 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             }
 
             composable(ROUTE_PROFILE) {
+                // A coordinator or viewer sees the couple's names from the team.
+                val group by GroupSyncManager.getInstance(context.applicationContext)
+                    .group.collectAsStateWithLifecycle()
+                val teamCouple = group?.takeIf { it.role != Role.Partner }?.roster
+                    ?.filter { it.role == Role.Partner }
+                    ?.joinToString(" & ") { it.name }
                 ProfileScreen(
                     viewModel = profileViewModel,
+                    teamCouple = teamCouple,
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
                     onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
                     onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
@@ -769,7 +783,8 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                     factory = ProfileEditViewModelFactory(
                         preferencesRepository,
                         // While paired, the partner's name comes from their phone.
-                        pairing = SyncManager.getInstance(context.applicationContext).pairing
+                        pairing = SyncManager.getInstance(context.applicationContext).pairing,
+                        nameOnly = GroupSyncManager.getInstance(context.applicationContext).nameOnly
                     )
                 )
 

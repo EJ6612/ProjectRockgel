@@ -34,6 +34,8 @@ import java.time.LocalDate
  *
  * @param showErrors marks missing required information in red. Callers turn
  *   it on only after the user tries to continue with something missing.
+ * @param nameOnly shows only "Your name", for a coordinator or viewer in a
+ *   wedding team: the couple's names and the date are the team's.
  */
 @Composable
 fun ProfileFormFields(
@@ -43,7 +45,8 @@ fun ProfileFormFields(
     onWeddingDateChange: (LocalDate) -> Unit,
     showErrors: Boolean,
     modifier: Modifier = Modifier,
-    partnerNameLocked: Boolean = false
+    partnerNameLocked: Boolean = false,
+    nameOnly: Boolean = false
 ) {
     // Saveable so the date picker survives screen rotation.
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
@@ -56,68 +59,75 @@ fun ProfileFormFields(
             label = "Your name",
             value = form.yourName,
             onValueChange = onYourNameChange,
-            showError = showErrors && form.yourName.isBlank()
-        )
-        // While paired, the partner's name is the one they set on their own
-        // phone; it can be edited again after unpairing.
-        val locked = partnerNameLocked
-        NameField(
-            label = "Your partner's name",
-            value = form.partnerName,
-            onValueChange = onPartnerNameChange,
-            showError = showErrors && form.partnerName.isBlank(),
-            enabled = !locked,
-            note = if (locked) {
-                "Set by your partner on their phone. To change it here, stop syncing in Partner sync."
+            showError = showErrors && form.yourName.isBlank(),
+            note = if (nameOnly && !LocalCanEdit.current) {
+                "The team sees the name you joined with."
             } else {
                 null
             }
         )
+        if (!nameOnly) {
+            // While paired, the partner's name is the one they set on their own
+            // phone; it can be edited again after unpairing.
+            val locked = partnerNameLocked
+            NameField(
+                label = "Your partner's name",
+                value = form.partnerName,
+                onValueChange = onPartnerNameChange,
+                showError = showErrors && form.partnerName.isBlank(),
+                enabled = !locked,
+                note = if (locked) {
+                    "Set by your partner on their phone. To change it here, stop syncing in Partner sync."
+                } else {
+                    null
+                }
+            )
 
-        // SRS 5.2.3 / 6.1.3 and 2.1.1: the wedding date (one day).
-        Text(
-            text = "Wedding date",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
-        )
+            // SRS 5.2.3 / 6.1.3 and 2.1.1: the wedding date (one day).
+            Text(
+                text = "Wedding date",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
+            )
 
-        val weddingDate = form.weddingDate
-        Text(
-            text = weddingDate?.let(::formatWeddingDate) ?: "Not set yet.",
-            style = if (weddingDate != null) {
-                MaterialTheme.typography.bodyLarge
+            val weddingDate = form.weddingDate
+            Text(
+                text = weddingDate?.let(::formatWeddingDate) ?: "Not set yet.",
+                style = if (weddingDate != null) {
+                    MaterialTheme.typography.bodyLarge
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+                // "Not set yet" turns red once the user has tried to continue without it.
+                color = when {
+                    weddingDate != null -> MaterialTheme.colorScheme.onSurface
+                    showErrors -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+
+            // The date is part of the plan: a viewer in a wedding team can't change it (SRS R11.1d).
+            if (LocalCanEdit.current) {
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Icon(Icons.Filled.CalendarToday, contentDescription = null)
+                    Text(
+                        text = if (weddingDate == null) "Set date" else "Change date",
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
             } else {
-                MaterialTheme.typography.bodyMedium
-            },
-            // "Not set yet" turns red once the user has tried to continue without it.
-            color = when {
-                weddingDate != null -> MaterialTheme.colorScheme.onSurface
-                showErrors -> MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-        )
-
-        // The date is part of the plan: a viewer in a wedding team can't change it (SRS R11.1d).
-        if (LocalCanEdit.current) {
-            OutlinedButton(
-                onClick = { showDatePicker = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-            ) {
-                Icon(Icons.Filled.CalendarToday, contentDescription = null)
                 Text(
-                    text = if (weddingDate == null) "Set date" else "Change date",
-                    modifier = Modifier.padding(start = 8.dp)
+                    text = "Set by the couple.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        } else {
-            Text(
-                text = "Set by the couple.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 

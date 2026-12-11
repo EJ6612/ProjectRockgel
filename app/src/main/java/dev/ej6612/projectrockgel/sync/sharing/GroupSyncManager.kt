@@ -25,7 +25,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -78,6 +81,16 @@ class GroupSyncManager private constructor(private val context: Context) {
 
     /** A join waiting for the inviter, or null. */
     val pendingJoin: StateFlow<PendingJoin?> = store.pendingJoin
+
+    /**
+     * True for a coordinator or viewer: their profile is just their own
+     * name, because the couple's names and the date are the team's.
+     */
+    val nameOnly: StateFlow<Boolean> = store.group
+        .map { isNameOnly(it) }
+        .stateIn(scope, SharingStarted.Eagerly, isNameOnly(store.group.value))
+
+    private fun isNameOnly(state: GroupState?) = state != null && state.role != Role.Partner
 
     private var watching: Job? = null
 

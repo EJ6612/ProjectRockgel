@@ -110,6 +110,8 @@ fun OnboardingScreen(
     val pendingJoin by joinViewModel.pendingJoin.collectAsStateWithLifecycle()
     val joinStatus by joinViewModel.status.collectAsStateWithLifecycle()
     val incomingLink by joinViewModel.incomingLink.collectAsStateWithLifecycle()
+    // A coordinator or viewer gives only their own name (SRS R11.2c).
+    val nameOnly by viewModel.nameOnly.collectAsStateWithLifecycle()
 
     // Saveable so the current page survives screen rotation. A join waiting
     // for an answer, or one approved before the app closed, carries on.
@@ -133,20 +135,6 @@ fun OnboardingScreen(
         }
     }
 
-    // Asked to join: wait for the answer. Approved: the team's sync fills in
-    // what it can (the partner's name, the wedding date); the user checks the rest.
-    LaunchedEffect(pendingJoin != null, group != null) {
-        when {
-            group != null -> {
-                viewModel.followTeamDetails()
-                if (step == OnboardingStep.Invite || step == OnboardingStep.Waiting) step = OnboardingStep.Details
-            }
-            pendingJoin != null && step == OnboardingStep.Invite -> step = OnboardingStep.Waiting
-            // Declined, cancelled or expired: back to the link, with the problem shown.
-            pendingJoin == null && group == null && step == OnboardingStep.Waiting -> step = OnboardingStep.Invite
-        }
-    }
-
     // While waiting, the answer is checked every few seconds.
     if (step == OnboardingStep.Waiting) {
         DisposableEffect(Unit) {
@@ -160,6 +148,37 @@ fun OnboardingScreen(
 
     // Saves the profile, which finishes onboarding.
     val finish: () -> Unit = { viewModel.save(onSaved = {}) }
+
+    // After the details: ask for notifications if needed, else finish.
+    val afterDetails: () -> Unit = {
+        if (ReminderNotifications.needsPermission(context)) {
+            step = OnboardingStep.Notifications
+        } else {
+            finish()
+        }
+    }
+
+    // Asked to join: wait for the answer. Approved: the team's sync fills in
+    // what it can (the partner's name, the wedding date); the user checks the rest.
+    LaunchedEffect(pendingJoin != null, group != null) {
+        when {
+            group != null -> {
+                viewModel.followTeamDetails()
+                if (step == OnboardingStep.Invite || step == OnboardingStep.Waiting) step = OnboardingStep.Details
+            }
+            pendingJoin != null && step == OnboardingStep.Invite -> step = OnboardingStep.Waiting
+            // Declined, cancelled or expired: back to the link, with the problem shown.
+            pendingJoin == null && step == OnboardingStep.Waiting -> step = OnboardingStep.Invite
+        }
+    }
+
+    // A coordinator or viewer gives only their name, typed when asking to
+    // join: they skip the details page (also after a restart that lands there).
+    LaunchedEffect(step, nameOnly, viewModel.isLoaded) {
+        if (step == OnboardingStep.Details && nameOnly && viewModel.isLoaded && viewModel.isFormComplete) {
+            afterDetails()
+        }
+    }
 
     // The system's "Allow notifications?" pop-up. Whatever the user answers,
     // onboarding then finishes; they can change it later in phone Settings.
@@ -186,7 +205,11 @@ fun OnboardingScreen(
 
     // Back goes to the previous page. On the first page, and while waiting
     // for approval (Cancel ends that), it leaves the app as usual.
-    BackHandler(enabled = step != OnboardingStep.Welcome && step != OnboardingStep.Waiting) {
+    // A coordinator or viewer has no details page to go back to.
+    BackHandler(
+        enabled = step != OnboardingStep.Welcome && step != OnboardingStep.Waiting &&
+                !(nameOnly && step == OnboardingStep.Notifications)
+    ) {
         step = when (step) {
             OnboardingStep.Notifications -> OnboardingStep.Details
             else -> OnboardingStep.Welcome
@@ -273,13 +296,7 @@ fun OnboardingScreen(
             // Wait until any saved details have been loaded into the form.
             primaryEnabled = viewModel.isLoaded && !viewModel.isSaving,
             onPrimary = {
-                if (!viewModel.form.isComplete) {
-                    showErrors = true
-                } else if (ReminderNotifications.needsPermission(context)) {
-                    step = OnboardingStep.Notifications
-                } else {
-                    finish()
-                }
+                if (!viewModel.isFormComplete) showErrors = true else afterDetails()
             },
             secondaryLabel = "Back",
             onSecondary = { step = OnboardingStep.Welcome }
@@ -291,7 +308,8 @@ fun OnboardingScreen(
                 onPartnerNameChange = viewModel::updatePartnerName,
                 onWeddingDateChange = viewModel::setWeddingDate,
                 showErrors = showErrors,
-                modifier = Modifier.padding(top = 16.dp)
+                modifier = Modifier.padding(top = 16.dp),
+                nameOnly = nameOnly
             )
         }
 
