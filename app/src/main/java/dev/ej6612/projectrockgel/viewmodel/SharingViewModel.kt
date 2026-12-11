@@ -39,7 +39,8 @@ class SharingViewModel(application: Application) : ViewModel() {
 
     fun cancelJoin() = manager.cancelJoin()
     fun syncNow() = manager.syncNow()
-    fun forgetGroup() = manager.forgetGroup()
+    fun removeMember(memberId: String) = manager.removeMember(memberId)
+    fun leaveGroup() = manager.leaveGroup()
     fun dismissProblem() = manager.dismissProblem()
     fun screenShown(shown: Boolean) = manager.onSharingScreenShown(shown)
 }

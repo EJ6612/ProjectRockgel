@@ -185,8 +185,25 @@ class CloudApi(val server: String) {
     /**
      * Makes one request. A 2xx answer is returned; anything else throws
      * [ServerException], and no answer at all throws [IOException].
+     *
+     * The server allows each key 60 requests a minute, counted in whole
+     * minutes (R11.8d). A burst, such as removing a member from a large
+     * group, can go over: a refused request did nothing, so it is sent again
+     * once the next minute starts, up to twice.
      */
     private fun call(method: String, path: String, key: ByteArray? = null, body: Body? = null): Response {
+        var attempt = 0
+        while (true) {
+            try {
+                return callOnce(method, path, key, body)
+            } catch (e: ServerException) {
+                if (!e.isTooManyRequests || attempt++ >= RATE_LIMIT_RETRIES) throw e
+                Thread.sleep(MINUTE_MS - System.currentTimeMillis() % MINUTE_MS + CLOCK_MARGIN_MS)
+            }
+        }
+    }
+
+    private fun callOnce(method: String, path: String, key: ByteArray?, body: Body?): Response {
         val connection = URL(server + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
@@ -234,6 +251,10 @@ class CloudApi(val server: String) {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 60_000
         private const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+        private const val RATE_LIMIT_RETRIES = 2
+        private const val MINUTE_MS = 60_000L
+        // The phone's clock and the server's may differ a little.
+        private const val CLOCK_MARGIN_MS = 2_000L
     }
 }
 

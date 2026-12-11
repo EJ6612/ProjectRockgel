@@ -22,6 +22,10 @@ import java.security.PrivateKey
  * @property invites the open invites, this phone's and other members' (R11.1b).
  * @property myInvites invites this phone made, with their secrets.
  * @property lastSyncAt when the last online sync finished, milliseconds since 1970.
+ * @property left members who said they are leaving, until a partner removes them.
+ * @property removal a removal this phone started and hasn't finished.
+ * @property removed true once this phone finds it is no longer in the group
+ *   (removed, or its group was deleted): it stops syncing.
  */
 @Serializable
 data class GroupState(
@@ -44,7 +48,10 @@ data class GroupState(
     val weddingDateSent: Long = 0,
     val invites: List<OpenInvite> = emptyList(),
     val myInvites: List<MyInvite> = emptyList(),
-    val lastSyncAt: Long = 0
+    val lastSyncAt: Long = 0,
+    val left: List<String> = emptyList(),
+    val removal: PendingRemoval? = null,
+    val removed: Boolean = false
 ) {
     @Transient private var signingKeyCache: PrivateKey? = null
     @Transient private var agreementKeyCache: PrivateKey? = null
@@ -67,6 +74,35 @@ data class GroupState(
     /** Open invites that haven't expired, as of [now]. */
     fun liveInvites(now: Long): List<OpenInvite> = invites.filter { it.expiresAt > now }
 }
+
+/**
+ * A removal in progress on the remover's phone ("Removing a member"). Every
+ * step is saved as it is done, so a removal cut short carries on at the
+ * next sync, with the same new secret.
+ *
+ * @property removed the member ids being removed.
+ * @property oldSecret `G` of the epoch being left, whose mailbox is deleted last.
+ * @property secret `G'`.
+ * @property roster the new member list.
+ * @property readers each remaining member's reader id on the new mailbox, by member id.
+ * @property created the new mailbox exists, with grants and readers.
+ * @property rekeys the inbox messages sent so far, by member id, base64url.
+ * @property switched this phone has moved to the new epoch.
+ * @property announced the snapshot and rekey bundle are on the new mailbox.
+ */
+@Serializable
+data class PendingRemoval(
+    val removed: List<String>,
+    val oldSecret: String,
+    val secret: String,
+    val epoch: Int,
+    val roster: List<Member>,
+    val readers: Map<String, String>,
+    val created: Boolean = false,
+    val rekeys: Map<String, String> = emptyMap(),
+    val switched: Boolean = false,
+    val announced: Boolean = false
+)
 
 /** An open invite, counted toward the role limits until it closes or expires (R11.1b). */
 @Serializable

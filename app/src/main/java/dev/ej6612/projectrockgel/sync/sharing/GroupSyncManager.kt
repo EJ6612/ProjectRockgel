@@ -6,16 +6,13 @@ import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.sync.SyncEngine
 import dev.ej6612.projectrockgel.sync.group.CloudApi
 import dev.ej6612.projectrockgel.sync.group.GroupClient
-import dev.ej6612.projectrockgel.sync.group.GroupCrypto
 import dev.ej6612.projectrockgel.sync.group.GroupJoin
 import dev.ej6612.projectrockgel.sync.group.GroupProtocolException
 import dev.ej6612.projectrockgel.sync.group.GroupState
 import dev.ej6612.projectrockgel.sync.group.InviteLink
 import dev.ej6612.projectrockgel.sync.group.InviteNotAllowedException
 import dev.ej6612.projectrockgel.sync.group.PendingJoin
-import dev.ej6612.projectrockgel.sync.group.PhoneSecret
 import dev.ej6612.projectrockgel.sync.group.Role
-import dev.ej6612.projectrockgel.sync.group.SECRET_BYTES
 import dev.ej6612.projectrockgel.sync.group.ServerException
 import dev.ej6612.projectrockgel.sync.group.UnknownFormatException
 import kotlinx.coroutines.CoroutineScope
@@ -292,20 +289,21 @@ class GroupSyncManager private constructor(private val context: Context) {
         }
     }
 
+    /** Removes a member from the team, with a new group secret (R11.6f). Partners only. */
+    fun removeMember(memberId: String) = launchStep {
+        currentClient()?.removeMember(memberId, plan)
+    }
+
     /**
-     * Forgets the group on this phone and deletes its inbox from the
-     * server. The plan itself stays. Leaving properly, so the others see it,
-     * comes in a later step of this feature.
+     * Leaves the team ("Leaving"), or, once this phone was removed, tidies
+     * up: the server forgets this phone's inbox, and this phone forgets the
+     * team's keys. The plan itself stays on the phone.
      */
-    fun forgetGroup() = launchStep {
-        val state = store.group.value ?: return@launchStep
-        val server = state.group.server
-        val phone = state.phoneSecret?.let { PhoneSecret(GroupCrypto.unb64(it, SECRET_BYTES)) }
-        if (server != null && phone != null) {
-            runCatching { CloudApi(server).deleteMailbox(phone.inboxKey, phone.inboxId) }
-        }
+    fun leaveGroup() = launchStep {
+        val client = currentClient() ?: return@launchStep
+        client.leave(plan)
         store.clearGroup()
-        client = null
+        this.client = null
         _status.value = SharingStatus()
         GroupSyncWorker.cancel(context)
     }

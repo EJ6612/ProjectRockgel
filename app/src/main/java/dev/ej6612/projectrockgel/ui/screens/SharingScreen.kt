@@ -304,7 +304,24 @@ private fun WaitingToJoin(pending: PendingJoin, onCancel: () -> Unit) {
 @Composable
 private fun InGroup(group: GroupState, status: SharingStatus, viewModel: SharingViewModel) {
     var showInvite by rememberSaveable { mutableStateOf(false) }
-    var confirmForget by rememberSaveable { mutableStateOf(false) }
+    var confirmLeave by rememberSaveable { mutableStateOf(false) }
+    // The member id of the person to remove, while asking to confirm.
+    var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // This phone was removed, or its team was deleted: it no longer syncs.
+    if (group.removed) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("You're no longer in this wedding team", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "A partner removed this phone from the team, so it no longer syncs. " +
+                            "The plan as it was stays on this phone."
+                )
+                Button(onClick = viewModel::leaveGroup, enabled = !status.busy) { Text("OK") }
+            }
+        }
+        return
+    }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -329,10 +346,24 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
 
     SectionTitle("People")
     group.roster.sortedBy { it.role.ordinal }.forEach { member ->
+        val isMe = member.id == group.myId
+        val hasLeft = member.id in group.left
         ListItem(
-            headlineContent = { Text(if (member.id == group.myId) "${member.name} (you)" else member.name) },
-            supportingContent = { Text(roleName(member.role)) },
-            leadingContent = { Icon(Icons.Filled.Person, contentDescription = null) }
+            headlineContent = { Text(if (isMe) "${member.name} (you)" else member.name) },
+            supportingContent = {
+                Text(if (hasLeft) "${roleName(member.role)} · left the team" else roleName(member.role))
+            },
+            leadingContent = { Icon(Icons.Filled.Person, contentDescription = null) },
+            // R11.6f: a partner removes anyone else, e.g. a lost phone, or a viewer who left.
+            trailingContent = if (group.role == Role.Partner && !isMe && member.role != Role.Vendor) {
+                {
+                    TextButton(onClick = { confirmRemove = member.id }, enabled = !status.busy) {
+                        Text("Remove")
+                    }
+                }
+            } else {
+                null
+            }
         )
     }
 
@@ -358,7 +389,7 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
     }
 
     HorizontalDivider()
-    TextButton(onClick = { confirmForget = true }) { Text("Leave on this phone") }
+    TextButton(onClick = { confirmLeave = true }, enabled = !status.busy) { Text("Leave the team") }
 
     if (showInvite) {
         InviteRoleDialog(
@@ -369,23 +400,49 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
             onDismiss = { showInvite = false }
         )
     }
-    if (confirmForget) {
+    if (confirmLeave) {
+        val otherPartners = group.roster.count { it.role == Role.Partner && it.id != group.myId }
+        val consequence = when {
+            group.roster.size <= 1 -> "You're the only one in the team, so the team ends."
+            !group.role.canEdit -> "A partner will then remove you from the team's list."
+            group.role == Role.Partner && otherPartners == 0 ->
+                "You're the only partner: after you leave, nobody can invite or remove people."
+            else -> "The others are told, and a partner's phone removes you from the team."
+        }
         AlertDialog(
-            onDismissRequest = { confirmForget = false },
-            title = { Text("Leave on this phone?") },
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("Leave the team?") },
+            text = {
+                Text("This phone stops syncing with the team. The plan as it is stays on this phone. $consequence")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLeave = false
+                    viewModel.leaveGroup()
+                }) { Text("Leave") }
+            },
+            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Cancel") } }
+        )
+    }
+    confirmRemove?.let { memberId ->
+        val name = group.member(memberId)?.name ?: "them"
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            title = { Text("Remove $name?") },
             text = {
                 Text(
-                    "This phone stops syncing with the team. Your plan stays on this phone. " +
-                            "The others still list you until leaving a team fully comes in a later update."
+                    "Their phone stops syncing and can't see any later changes. What it already " +
+                            "has stays on it. Everyone else's phone moves to a new key, which can " +
+                            "take a few moments."
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmForget = false
-                    viewModel.forgetGroup()
-                }) { Text("Leave") }
+                    confirmRemove = null
+                    viewModel.removeMember(memberId)
+                }) { Text("Remove") }
             },
-            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } }
         )
     }
 }

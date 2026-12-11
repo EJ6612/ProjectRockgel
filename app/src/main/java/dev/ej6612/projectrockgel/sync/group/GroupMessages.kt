@@ -175,7 +175,9 @@ data class ChangesPayload(
 /**
  * A roster change ("The roster").
  *
- * @property action "add", "update" (a member's own name or inbox send key) or "remove".
+ * @property action "add", "update" (a member's own name or inbox send key) or
+ *   "remove". A member removing themselves is leaving ("Leaving"): the next
+ *   partner's phone to sync then removes them with a new group secret.
  */
 @Serializable
 @SerialName("roster")
@@ -222,6 +224,39 @@ data class InvitePayload(
     }
 }
 
+/**
+ * A new group secret after a member was removed (R11.6f, "Removing a
+ * member"), sent to each remaining member's inbox, signed by the remover.
+ *
+ * @property secret `G'`, base64url.
+ * @property epoch the new epoch.
+ * @property roster the new member list.
+ * @property reader the reader id the remover registered for the recipient
+ *   on the new group mailbox, so it misses nothing sent there before it
+ *   switches.
+ */
+@Serializable
+@SerialName("rekey")
+data class RekeyPayload(
+    val secret: String,
+    val epoch: Int,
+    val roster: List<Member>,
+    val reader: String? = null
+) : Payload
+
+/**
+ * Every remaining member's `rekey`, as the exact inbox message sent to them,
+ * on the new group mailbox: kept for passing on over Wi-Fi to a member who
+ * missed theirs (R12.5c).
+ */
+@Serializable
+@SerialName("rekey-bundle")
+data class RekeyBundlePayload(val epoch: Int, val rekeys: List<SealedRekey>) : Payload
+
+/** @property sealed the inbox message sent to [member], base64url. */
+@Serializable
+data class SealedRekey(val member: String, val sealed: String)
+
 /** A partner's choice to keep online sync on for 30 more days (R11.4f). */
 @Serializable
 @SerialName("sync-extend")
@@ -254,7 +289,7 @@ fun decodePayload(bytes: ByteArray): Payload? {
 fun encodePayload(payload: Payload): ByteArray =
     groupJson.encodeToString(Payload.serializer(), payload).toByteArray(Charsets.UTF_8)
 
-private val KNOWN_TYPES = setOf("changes", "roster", "snapshot", "invite", "sync-extend")
+private val KNOWN_TYPES = setOf("changes", "roster", "snapshot", "invite", "sync-extend", "rekey", "rekey-bundle")
 
 // ---- Joining ----
 

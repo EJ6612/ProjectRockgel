@@ -131,12 +131,8 @@ class GroupClient(
 
         val joinerKeyHash = joinRequest.phoneKeyHash?.let { GroupCrypto.unb64(it, 32) }
             ?: throw GroupProtocolException("The join request has no phone key")
-        val grantRole = when (mine.role) {
-            Role.Partner -> "owner"
-            Role.Coordinator -> "writer"
-            Role.Viewer -> "reader"
-            Role.Vendor -> throw InviteNotAllowedException(InviteNotAllowedException.Reason.NotYetSupported)
-        }
+        val grantRole = grantRole(mine.role)
+            ?: throw InviteNotAllowedException(InviteNotAllowedException.Reason.NotYetSupported)
         val mailbox = groupSecret.mailboxId
         api.grant(phone.phoneKey, mailbox, joinerKeyHash, grantRole)
 
@@ -212,22 +208,38 @@ class GroupClient(
      * checks and applies everyone else's, from the inbox and the group
      * mailbox, acknowledging as it goes.
      */
-    suspend fun sync(plan: PlanData): SyncResult = mutex.withLock {
-        // Approvals a dropped connection interrupted.
-        state.myInvites.filter { it.member != null }.forEach { finishApproval(it, plan) }
-        dropExpiredInvites()
+    suspend fun sync(plan: PlanData): SyncResult = mutex.withLock { syncLocked(plan) }
 
-        var sent = 0
-        if (state.role.canEdit) {
-            sent = sendOwnChanges(plan)
-            shareOwnName(plan)
-        }
-
+    private suspend fun syncLocked(plan: PlanData, retried: Boolean = false): SyncResult {
+        if (state.removed) return SyncResult(0, 0)
         var applied = 0
-        applied += fetchInbox(plan)
-        applied += fetchGroup(plan)
+        var sent = 0
+        try {
+            // A removal this phone started and didn't finish.
+            state.removal?.let { continueRemoval(it, plan) }
+            // The inbox first: it may hold a new group secret ("Removing a member").
+            applied += fetchInbox(plan)
+            // Approvals a dropped connection interrupted.
+            state.myInvites.filter { it.member != null }.forEach { finishApproval(it, plan) }
+            dropExpiredInvites()
+            if (state.role.canEdit) {
+                sent = sendOwnChanges(plan)
+                shareOwnName(plan)
+            }
+            applied += fetchGroup(plan)
+            removeLeavers(plan)
+        } catch (e: GroupMailboxGoneException) {
+            // The group mailbox is gone or shut to this phone: either the
+            // group moved to a new secret, whose rekey is now in the inbox
+            // (sent before the old mailbox was deleted), or this phone was removed.
+            val epoch = state.epoch
+            applied += fetchInbox(plan)
+            if (state.epoch != epoch && !retried) return syncLocked(plan, retried = true)
+            update(state.copy(removed = true))
+            return SyncResult(applied, sent)
+        }
         update(state.copy(lastSyncAt = now()))
-        SyncResult(applied, sent)
+        return SyncResult(applied, sent)
     }
 
     private suspend fun sendOwnChanges(plan: PlanData): Int {
@@ -264,16 +276,27 @@ class GroupClient(
         val reader = state.groupReader?.let { GroupCrypto.unb64(it, ID_BYTES) }
         var applied = 0
         while (true) {
-            val page = api.fetch(phone.phoneKey, secret.mailboxId, state.groupAfter)
+            val page = groupCall { api.fetch(phone.phoneKey, secret.mailboxId, state.groupAfter) }
             for (message in page.messages) {
                 applied += handle(plan, message.body, viaInbox = false)
+                // A rekey can't arrive here, but a snapshot after one can
+                // carry on into the next page safely: stop if the epoch moved.
+                if (state.secret?.mailboxId?.contentEquals(secret.mailboxId) != true) return applied
             }
             val last = page.messages.lastOrNull()?.seq ?: break
-            if (reader != null) api.ack(phone.phoneKey, secret.mailboxId, reader, last)
+            if (reader != null) groupCall { api.ack(phone.phoneKey, secret.mailboxId, reader, last) }
             update(state.copy(groupAfter = last))
             if (!page.more) break
         }
         return applied
+    }
+
+    /** Runs a call on the group mailbox, turning "gone" answers into [GroupMailboxGoneException]. */
+    private inline fun <T> groupCall(call: () -> T): T = try {
+        call()
+    } catch (e: ServerException) {
+        if (e.isUnauthorized || e.status == 403 || e.status == 404) throw GroupMailboxGoneException(e.status)
+        throw e
     }
 
     private suspend fun fetchInbox(plan: PlanData): Int {
@@ -349,12 +372,18 @@ class GroupClient(
                 0
             }
             is SyncExtendPayload -> 0 // Phase 2: sync ending after the wedding.
+            is RekeyPayload -> {
+                if (viaInbox) applyRekey(sender, payload, plan)
+                0
+            }
+            // Kept for passing on over Wi-Fi, which comes with Wi-Fi sync (R12.5c).
+            is RekeyBundlePayload -> 0
         }
     }
 
     private fun applyRoster(sender: Member, change: RosterPayload) {
         val member = change.member
-        if (member.id == state.myId && change.action != RosterPayload.REMOVE) return
+        if (member.id == state.myId) return
         when (change.action) {
             RosterPayload.ADD -> {
                 // Partners add anyone; the coordinator adds vendor accounts only (R11.1c).
@@ -370,7 +399,12 @@ class GroupClient(
                     if (it.id == member.id) member.copy(role = it.role, vendorId = it.vendorId) else it
                 }))
             }
-            // Removing a member, with its new group secret, is the next step of this feature.
+            RosterPayload.REMOVE -> {
+                // A member saying they leave ("Leaving"); a partner's phone then
+                // removes them with a new group secret (removeLeavers).
+                if (member.id != sender.id || member.id in state.left) return
+                update(state.copy(left = state.left + member.id))
+            }
         }
     }
 
@@ -388,6 +422,224 @@ class GroupClient(
     private suspend fun updatePartnerName(plan: PlanData) {
         if (state.role != Role.Partner) return
         state.otherPartner?.name?.takeIf { it.isNotBlank() }?.let { plan.setPartnerName(it) }
+    }
+
+    // ---- Removing and leaving (R11.6f) ----
+
+    /**
+     * Removes [memberId] from the group: a new group secret, a new group
+     * mailbox the removed phone can't use, and the old one deleted
+     * ("Removing a member"). Partners remove partners, the coordinator and
+     * viewers. Safe to repeat if it fails partway: the next sync finishes it.
+     */
+    suspend fun removeMember(memberId: String, plan: PlanData) = mutex.withLock {
+        if (state.role != Role.Partner) throw InviteNotAllowedException(InviteNotAllowedException.Reason.NotAllowed)
+        require(memberId != state.myId) { "To leave, use leave()" }
+        // Up to date first, so the snapshot for the new mailbox is complete.
+        syncLocked(plan)
+        if (state.removed) return@withLock
+        val target = state.member(memberId) ?: return@withLock
+        if (target.role == Role.Vendor) {
+            throw InviteNotAllowedException(InviteNotAllowedException.Reason.NotYetSupported)
+        }
+        startRemoval(listOf(memberId), plan)
+    }
+
+    /**
+     * Leaves the group ("Leaving"). A partner or coordinator tells the group
+     * first, so a partner's phone removes them; a viewer can't send, so a
+     * partner removes them from the Sharing screen. Then this phone stops
+     * reading the group mailbox and deletes its inbox. The caller then
+     * forgets the group's keys.
+     *
+     * @throws IOException if the group couldn't be told; nothing was changed.
+     */
+    suspend fun leave(plan: PlanData) = mutex.withLock {
+        val phone = phone
+        if (!state.removed) {
+            // Send this phone's last changes; not needed to leave.
+            try {
+                syncLocked(plan)
+            } catch (e: IOException) {
+                // Leaving is told below, or fails there.
+            }
+        }
+        if (!state.removed) {
+            val me = state.me
+            if (state.roster.size <= 1) {
+                // The only member: the group ends with this phone.
+                runCatching { api.deleteMailbox(phone.phoneKey, groupSecret.mailboxId) }
+            } else if (state.role.canEdit && me != null) {
+                sendToGroup(RosterPayload(RosterPayload.REMOVE, me))
+            }
+            state.groupReader?.let { reader ->
+                runCatching { api.removeReader(phone.phoneKey, groupSecret.mailboxId, GroupCrypto.unb64(reader, ID_BYTES)) }
+            }
+            state.myInvites.forEach { runCatching { api.cancelInvite(phone.phoneKey, it.inviteSecret.token) } }
+        }
+        runCatching { api.deleteMailbox(phone.inboxKey, phone.inboxId) }
+        update(state.copy(removed = true))
+    }
+
+    // Members who said they leave are removed by one partner's phone: the
+    // remaining partner with the lowest member id, so two don't do it at once.
+    private suspend fun removeLeavers(plan: PlanData) {
+        if (state.role != Role.Partner || state.removal != null) return
+        val leavers = state.left.filter { state.member(it) != null }
+        if (leavers.isEmpty()) return
+        val remover = state.roster.filter { it.role == Role.Partner && it.id !in leavers }.minByOrNull { it.id }
+        if (remover?.id == state.myId) startRemoval(leavers, plan)
+    }
+
+    private suspend fun startRemoval(memberIds: List<String>, plan: PlanData) {
+        val roster = state.roster.filterNot { it.id in memberIds }
+        val readers = roster.filter { it.role != Role.Vendor }
+            .associate { it.id to GroupCrypto.b64(GroupCrypto.randomBytes(ID_BYTES)) }
+        val removal = PendingRemoval(
+            removed = memberIds,
+            oldSecret = state.groupSecret ?: throw IllegalStateException("No group secret"),
+            secret = GroupCrypto.b64(GroupSecret.generate().bytes),
+            epoch = state.epoch + 1,
+            roster = roster,
+            readers = readers
+        )
+        update(state.copy(removal = removal))
+        continueRemoval(removal, plan)
+    }
+
+    private suspend fun continueRemoval(start: PendingRemoval, plan: PlanData) {
+        var r = start
+        val phone = phone
+        val newSecret = GroupSecret(GroupCrypto.unb64(r.secret, SECRET_BYTES))
+        val oldSecret = GroupSecret(GroupCrypto.unb64(r.oldSecret, SECRET_BYTES))
+        fun save(next: PendingRemoval) {
+            r = next
+            update(state.copy(removal = next))
+        }
+
+        // 1. The new mailbox, with each remaining member's access and reader.
+        if (!r.created) {
+            api.createMailbox(phone.phoneKey, newSecret.mailboxId)
+            for (member in r.roster) {
+                if (member.id == state.myId) continue
+                val hash = member.phoneKeyHash?.let { GroupCrypto.unb64(it, 32) } ?: continue
+                api.grant(phone.phoneKey, newSecret.mailboxId, hash, grantRole(member.role) ?: continue)
+            }
+            r.readers.values.forEach { api.addReader(phone.phoneKey, newSecret.mailboxId, GroupCrypto.unb64(it, ID_BYTES)) }
+            save(r.copy(created = true))
+        }
+
+        // 2. The new secret to each remaining member's inbox, signed in the old epoch.
+        if (!r.switched) {
+            for (member in r.roster) {
+                if (member.id == state.myId || member.role == Role.Vendor || member.id in r.rekeys) continue
+                val inboxId = member.inboxId?.let { GroupCrypto.unb64(it, 32) }
+                val sendKey = member.inboxSendKey?.let { GroupCrypto.unb64(it, 32) }
+                if (inboxId == null || sendKey == null) {
+                    save(r.copy(rekeys = r.rekeys + (member.id to "")))
+                    continue
+                }
+                val body = Envelopes.forInbox(
+                    encodePayload(RekeyPayload(r.secret, r.epoch, r.roster, r.readers[member.id])),
+                    state.myIdBytes, state.epoch, state.signingKey, inboxId, GroupCrypto.unb64(member.agreementPub)
+                )
+                try {
+                    api.send(sendKey, inboxId, body)
+                } catch (e: ServerException) {
+                    // Their inbox is gone (e.g. a viewer who left): they get it over Wi-Fi, or never.
+                    if (!(e.isUnauthorized || e.status == 403 || e.status == 404)) throw e
+                }
+                save(r.copy(rekeys = r.rekeys + (member.id to GroupCrypto.b64(body))))
+            }
+
+            // 3. This phone moves to the new epoch.
+            r = r.copy(switched = true)
+            update(
+                state.copy(
+                    groupSecret = r.secret,
+                    epoch = r.epoch,
+                    roster = r.roster,
+                    groupReader = r.readers[state.myId],
+                    groupAfter = 0,
+                    invites = emptyList(),
+                    left = state.left - r.removed.toSet(),
+                    removal = r
+                )
+            )
+        }
+
+        // 4. The plan and the rekeys on the new mailbox; this phone's open invites again.
+        if (!r.announced) {
+            snapshotPayloads(plan).forEach(::sendToGroup)
+            sendToGroup(
+                RekeyBundlePayload(
+                    r.epoch,
+                    r.rekeys.filterValues { it.isNotEmpty() }.map { (id, body) -> SealedRekey(id, body) }
+                )
+            )
+            announceMyInvites()
+            save(r.copy(announced = true))
+        }
+
+        // 5. The old mailbox goes, and with it the removed phones' access.
+        try {
+            api.deleteMailbox(phone.phoneKey, oldSecret.mailboxId)
+        } catch (e: ServerException) {
+            if (e.status != 404) throw e
+        }
+        update(state.copy(removal = null))
+    }
+
+    /** A remaining member's side of a removal: move to the new secret and mailbox. */
+    private suspend fun applyRekey(sender: Member, rekey: RekeyPayload, plan: PlanData) {
+        // Only partners remove partners, the coordinator and viewers (R11.1c).
+        if (sender.role != Role.Partner || rekey.epoch <= state.epoch) return
+        val me = rekey.roster.firstOrNull { it.id == state.myId } ?: return
+        val newSecret = try {
+            GroupSecret(GroupCrypto.unb64(rekey.secret, SECRET_BYTES))
+        } catch (e: GroupProtocolException) {
+            return
+        }
+        val reader = rekey.reader?.let { runCatching { GroupCrypto.unb64(it, ID_BYTES) }.getOrNull() }
+            ?: GroupCrypto.randomBytes(ID_BYTES).also { api.addReader(phone.phoneKey, newSecret.mailboxId, it) }
+        update(
+            state.copy(
+                groupSecret = rekey.secret,
+                epoch = rekey.epoch,
+                roster = rekey.roster,
+                role = me.role,
+                groupReader = GroupCrypto.b64(reader),
+                groupAfter = 0,
+                invites = emptyList(),
+                left = state.left.filter { id -> rekey.roster.any { it.id == id } }
+            )
+        )
+        // Changes sent to the old mailbox may not have reached the remover:
+        // send this phone's from the last 30 days again (duplicates are harmless).
+        if (state.role.canEdit) {
+            val since = now() - RESEND_MS
+            val recent = plan.localChanges(0).changes.filter { it.stamp.wallMillis >= since }
+            chunk(recent).forEach { sendToGroup(ChangesPayload(it)) }
+        }
+        announceMyInvites()
+        updatePartnerName(plan)
+    }
+
+    // After a move to a new epoch, the group hears again about this phone's open invites.
+    private fun announceMyInvites() {
+        val t = now()
+        val open = state.myInvites.filter { it.member == null && it.expiresAt > t }
+        for (mine in open) {
+            sendToGroup(InvitePayload(InvitePayload.OPEN, mine.id, mine.role, mine.vendorId, mine.expiresAt))
+        }
+        update(state.copy(invites = state.invites + open.map { OpenInvite(it.id, it.role, it.vendorId, it.expiresAt) }))
+    }
+
+    private fun grantRole(role: Role): String? = when (role) {
+        Role.Partner -> "owner"
+        Role.Coordinator -> "writer"
+        Role.Viewer -> "reader"
+        Role.Vendor -> null
     }
 
     // ---- Helpers ----
@@ -436,10 +688,21 @@ class GroupClient(
     private suspend fun sendSnapshot(member: Member, plan: PlanData) {
         val inboxId = member.inboxId?.let { GroupCrypto.unb64(it, 32) } ?: return
         val sendKey = member.inboxSendKey?.let { GroupCrypto.unb64(it, 32) } ?: return
+        for (payload in snapshotPayloads(plan)) {
+            val body = Envelopes.forInbox(
+                encodePayload(payload), state.myIdBytes, state.epoch, state.signingKey,
+                inboxId, GroupCrypto.unb64(member.agreementPub)
+            )
+            api.send(sendKey, inboxId, body)
+        }
+    }
+
+    /** The whole plan and roster, in parts small enough for one message each. */
+    private suspend fun snapshotPayloads(plan: PlanData): List<SnapshotPayload> {
         val snapshot = plan.snapshot()
         val parts = chunk(snapshot.changes).ifEmpty { listOf(emptyList()) }
-        parts.forEachIndexed { index, part ->
-            val payload = SnapshotPayload(
+        return parts.mapIndexed { index, part ->
+            SnapshotPayload(
                 group = state.group,
                 epoch = state.epoch,
                 roster = state.roster,
@@ -448,11 +711,6 @@ class GroupClient(
                 part = index + 1,
                 parts = parts.size
             )
-            val body = Envelopes.forInbox(
-                encodePayload(payload), state.myIdBytes, state.epoch, state.signingKey,
-                inboxId, GroupCrypto.unb64(member.agreementPub)
-            )
-            api.send(sendKey, inboxId, body)
         }
     }
 
@@ -462,7 +720,7 @@ class GroupClient(
             encodePayload(payload), state.myIdBytes, state.epoch, state.signingKey,
             secret.mailboxId, secret.encryptKey
         )
-        api.send(phone.phoneKey, secret.mailboxId, body)
+        groupCall { api.send(phone.phoneKey, secret.mailboxId, body) }
     }
 
     private fun replaceInvite(mine: MyInvite) {
@@ -496,6 +754,8 @@ class GroupClient(
         const val MAX_PARTNERS = 2
         const val MAX_NAME_CHARS = 100
         const val INVITE_TTL_MS = 72 * 3_600_000L
+        /** After a new group secret, a member sends its changes from this long ago again. */
+        private const val RESEND_MS = 30 * 24 * 3_600_000L
         /** The most payload bytes in one message; a server message is at most 4 MiB, and base64 adds a third. */
         private const val MAX_PART_BYTES = 2_000_000
 
@@ -588,6 +848,12 @@ class GroupClient(
         }
     }
 }
+
+/**
+ * The group mailbox answered 401, 403 or 404: the group moved to a new
+ * secret, or this phone is no longer in it.
+ */
+class GroupMailboxGoneException(val status: Int) : IOException("The group mailbox answered $status")
 
 /** This member may not make that invite. */
 class InviteNotAllowedException(val reason: Reason) : Exception(reason.name) {

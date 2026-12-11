@@ -177,6 +177,79 @@ class GroupServerTest {
     }
 
     @Test
+    fun removeLeaveAndReplaceALostPhone() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+
+        val alicePlan = MemoryPlan(newId(), "Alice")
+        alicePlan.edit("events", "e1", "Ceremony")
+        val alice = GroupClient(GroupClient.createServerGroup(server, alicePlan.id, "Alice", 0), save = {})
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner)
+        val carolPlan = MemoryPlan(newId(), "Carol")
+        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator)
+        val danPlan = MemoryPlan(newId(), "Dan")
+        val dan = join(alice, alicePlan, danPlan, Role.Viewer)
+        val everyone = listOf(alice to alicePlan, bob to bobPlan, carol to carolPlan, dan to danPlan)
+        everyone.forEach { (client, plan) -> client.sync(plan) }
+        assertTrue(everyone.all { (client, _) -> client.state.roster.size == 4 })
+
+        // Alice removes Dan, the viewer: everyone else moves to epoch 2.
+        alice.removeMember(danPlan.id, alicePlan)
+        assertEquals(2, alice.state.epoch)
+        assertEquals(null, alice.state.removal)
+        for ((client, plan) in listOf(bob to bobPlan, carol to carolPlan, dan to danPlan)) client.sync(plan)
+        assertEquals(2, bob.state.epoch)
+        assertEquals(2, carol.state.epoch)
+        assertEquals(listOf("Alice", "Bob", "Carol"), bob.state.roster.map { it.name })
+        assertTrue("Dan should find he was removed", dan.state.removed)
+
+        // Sync carries on without Dan.
+        carolPlan.edit("events", "e2", "First dance")
+        carol.sync(carolPlan)
+        alice.sync(alicePlan)
+        bob.sync(bobPlan)
+        assertEquals(mapOf("e1" to "Ceremony", "e2" to "First dance"), bobPlan.titles())
+        assertEquals(alicePlan.titles(), bobPlan.titles())
+        assertTrue(danPlan.titles()["e2"] == null)
+
+        // Carol leaves; the partner with the lower member id removes her at its next sync.
+        carol.leave(carolPlan)
+        assertTrue(carol.state.removed)
+        alice.sync(alicePlan)
+        bob.sync(bobPlan)
+        alice.sync(alicePlan)
+        bob.sync(bobPlan)
+        assertEquals(3, alice.state.epoch)
+        assertEquals(3, bob.state.epoch)
+        assertEquals(listOf("Alice", "Bob"), alice.state.roster.map { it.name })
+        assertEquals(listOf("Alice", "Bob"), bob.state.roster.map { it.name })
+        assertTrue(alice.state.left.isEmpty())
+
+        // Bob loses his phone: Alice removes it, which frees the partner
+        // place, and invites his new phone, which gets the whole plan.
+        try {
+            alice.createInvite(Role.Partner)
+            throw AssertionError("a third partner was invited")
+        } catch (e: InviteNotAllowedException) {
+            assertEquals(InviteNotAllowedException.Reason.RoleFull, e.reason)
+        }
+        alice.removeMember(bobPlan.id, alicePlan)
+        bob.sync(bobPlan)
+        assertTrue("The lost phone is shut out", bob.state.removed)
+        val newBobPlan = MemoryPlan(newId(), "Bob")
+        val newBob = join(alice, alicePlan, newBobPlan, Role.Partner)
+        newBob.sync(newBobPlan)
+        assertEquals(alicePlan.titles(), newBobPlan.titles())
+        assertEquals(4, newBob.state.epoch)
+
+        // The lost phone can't read or send any more.
+        bobPlan.edit("events", "e1", "Hijacked")
+        bob.sync(bobPlan)
+        alice.sync(alicePlan)
+        assertEquals("Ceremony", alicePlan.titles()["e1"])
+    }
+
+    @Test
     fun declinedJoinIsGone() = runBlocking {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
         val alicePlan = MemoryPlan(newId(), "Alice")
