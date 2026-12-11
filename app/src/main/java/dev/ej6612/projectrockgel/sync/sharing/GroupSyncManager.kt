@@ -20,10 +20,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -33,6 +37,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -52,7 +57,7 @@ data class SharingStatus(
 /**
  * Sharing the plan with the wedding team through the Rockgel server (SRS
  * R11): creating a group, inviting, joining and syncing. One per app, for
- * the Sharing screen and the background job ([GroupSyncWorker]).
+ * the Sharing screen and the wedding-day background job ([GroupSyncWorker]).
  *
  * The protocol itself is in the sync.group package, which has no Android
  * code; this connects it to the database, the encrypted store and the
@@ -167,7 +172,6 @@ class GroupSyncManager private constructor(private val context: Context) {
             sentUpToSeq = database.syncDao().latestSeq()
         )
         store.saveGroup(state)
-        GroupSyncWorker.schedule(context)
     }
 
     // ---- Inviting (R11.2) ----
@@ -250,7 +254,6 @@ class GroupSyncManager private constructor(private val context: Context) {
                 store.saveGroup(progress.state)
                 store.savePendingJoin(null)
                 GroupJoin.confirm(pending)
-                GroupSyncWorker.schedule(context)
                 // The snapshot is waiting in this phone's inbox.
                 syncOnce()
             }
@@ -305,7 +308,6 @@ class GroupSyncManager private constructor(private val context: Context) {
         store.clearGroup()
         this.client = null
         _status.value = SharingStatus()
-        GroupSyncWorker.cancel(context)
     }
 
     // ---- While the Sharing screen is open ----
@@ -336,12 +338,42 @@ class GroupSyncManager private constructor(private val context: Context) {
         }
     }
 
-    /** The app came on screen: sync if it has been a while. */
+    /**
+     * The app came on screen: sync, unless it did within the last minute
+     * (switching apps back and forth). Away from the wedding day, this is
+     * when the plan syncs.
+     */
     fun onAppVisible() {
         val state = store.group.value ?: return
-        GroupSyncWorker.schedule(context)
+        scope.launch { updateBackgroundSync() }
+        if (state.removed) return
         if (System.currentTimeMillis() - state.lastSyncAt > VISIBLE_SYNC_AFTER_MS) {
             scope.launch { syncInBackground() }
+        }
+    }
+
+    // ---- Background syncs, on the wedding day only ----
+
+    /** The wedding day while in a team, or null: when to sync in the background. */
+    private fun backgroundSyncDay(): Flow<LocalDate?> =
+        combine(
+            store.group.map { it != null && !it.removed },
+            preferences.profile.map { it.weddingDate }
+        ) { inTeam, date -> if (inTeam) date else null }
+            .distinctUntilChanged()
+
+    /** True if today is the wedding day and this phone is in a team. */
+    suspend fun isWeddingDay(): Boolean = backgroundSyncDay().first() == LocalDate.now()
+
+    /** Starts, moves or stops the background syncs for today's date. */
+    suspend fun updateBackgroundSync() {
+        GroupSyncWorker.planFor(context, backgroundSyncDay().first())
+    }
+
+    init {
+        // Joining, leaving, and a new wedding date (from the team too).
+        scope.launch {
+            backgroundSyncDay().collect { GroupSyncWorker.planFor(context, it) }
         }
     }
 
