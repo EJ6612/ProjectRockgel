@@ -5,18 +5,24 @@ import kotlinx.serialization.Transient
 import java.security.PrivateKey
 
 /**
- * Everything this phone keeps about its sync group. Stored encrypted with a
+ * Everything this device keeps about its sync group. Stored encrypted with a
  * Keystore key on Android (it holds the group secret and private keys).
  *
- * @property myId this phone's member id (16 bytes, base64url).
- * @property signingPrivate this phone's ECDSA private key, PKCS#8, base64url.
- * @property phoneSecret `P` (server-first groups).
+ * @property myId the member id (16 bytes, base64url).
+ * @property deviceId this device's id; for a member with no account (a
+ *   viewer), the same as [myId].
+ * @property signingPrivate the member's identity ECDSA private key, PKCS#8, base64url.
+ * @property agreementPrivate the member's identity ECDH private key.
+ * @property deviceSigningPrivate this device's own signing key; for a viewer, the identity key.
+ * @property accountId the member's account, for partners and the coordinator; null for a viewer.
+ * @property deviceSecret `P`, whose device key is this device's server access.
+ * @property inboxSecret `I`, which sets the member's personal inbox.
  * @property groupSecret `G` for [epoch] (not for vendors).
- * @property groupReader this phone's reader id on the group mailbox.
- * @property inboxReader this phone's reader id on its own inbox.
+ * @property groupReader this device's reader id on the group mailbox.
+ * @property inboxReader this device's reader id on the member's inbox.
  * @property groupAfter the last group mailbox message handled.
  * @property inboxAfter the last inbox message handled.
- * @property sentUpToSeq this phone's own changes up to this change number
+ * @property sentUpToSeq this device's own changes up to this change number
  *   have been sent (see [PlanData.localChanges]).
  * @property weddingDateSent the wedding date's change time last sent or received.
  * @property invites the open invites, this phone's and other members' (R11.1b).
@@ -24,19 +30,27 @@ import java.security.PrivateKey
  * @property lastSyncAt when the last online sync finished, milliseconds since 1970.
  * @property left members who said they are leaving, until a partner removes them.
  * @property removal a removal this phone started and hasn't finished.
- * @property removed true once this phone finds it is no longer in the group
- *   (removed, or its group was deleted): it stops syncing.
+ * @property deviceAnnounced false on a device that signed in to an account
+ *   already in the team, until it has told the team ("Signing in on a new device").
+ * @property inKeyring the team is in the account's keyring.
+ * @property removed true once this device finds it is no longer in the group:
+ *   it stops syncing. [endReason] says why.
  */
 @Serializable
 data class GroupState(
     val group: GroupRecord,
     val myId: String,
+    val deviceId: String,
     val role: Role,
     val signingPrivate: String,
     val signingPublic: String,
     val agreementPrivate: String,
     val agreementPublic: String,
-    val phoneSecret: String? = null,
+    val deviceSigningPrivate: String,
+    val deviceSigningPublic: String,
+    val accountId: String? = null,
+    val deviceSecret: String? = null,
+    val inboxSecret: String? = null,
     val groupSecret: String? = null,
     val epoch: Int = 1,
     val roster: List<Member> = emptyList(),
@@ -51,20 +65,33 @@ data class GroupState(
     val lastSyncAt: Long = 0,
     val left: List<String> = emptyList(),
     val removal: PendingRemoval? = null,
-    val removed: Boolean = false
+    val deviceAnnounced: Boolean = true,
+    val inKeyring: Boolean = false,
+    val removed: Boolean = false,
+    val endReason: EndReason? = null
 ) {
     @Transient private var signingKeyCache: PrivateKey? = null
+    @Transient private var deviceKeyCache: PrivateKey? = null
     @Transient private var agreementKeyCache: PrivateKey? = null
 
     val me: Member? get() = roster.firstOrNull { it.id == myId }
     val myIdBytes: ByteArray get() = GroupCrypto.unb64(myId, ID_BYTES)
+    val deviceIdBytes: ByteArray get() = GroupCrypto.unb64(deviceId, ID_BYTES)
+
+    /** The member's identity signing key, which vouches for its devices. */
     val signingKey: PrivateKey
         get() = signingKeyCache ?: GroupCrypto.privateKey(GroupCrypto.unb64(signingPrivate)).also { signingKeyCache = it }
+    val deviceSigningKey: PrivateKey
+        get() = deviceKeyCache ?: GroupCrypto.privateKey(GroupCrypto.unb64(deviceSigningPrivate)).also { deviceKeyCache = it }
     val agreementKey: PrivateKey
         get() = agreementKeyCache ?: GroupCrypto.privateKey(GroupCrypto.unb64(agreementPrivate)).also { agreementKeyCache = it }
     val agreementPublicBytes: ByteArray get() = GroupCrypto.unb64(agreementPublic)
-    val phone: PhoneSecret? get() = phoneSecret?.let { PhoneSecret(GroupCrypto.unb64(it, SECRET_BYTES)) }
+    val device: DeviceSecret? get() = deviceSecret?.let { DeviceSecret(GroupCrypto.unb64(it, SECRET_BYTES)) }
+    val inbox: InboxSecret? get() = inboxSecret?.let { InboxSecret(GroupCrypto.unb64(it, SECRET_BYTES)) }
     val secret: GroupSecret? get() = groupSecret?.let { GroupSecret(GroupCrypto.unb64(it, SECRET_BYTES)) }
+
+    /** Signs what this device sends. */
+    val signer: Envelopes.Signer get() = Envelopes.Signer(myIdBytes, deviceIdBytes, deviceSigningKey)
 
     fun member(id: String): Member? = roster.firstOrNull { it.id == id }
 
@@ -73,6 +100,27 @@ data class GroupState(
 
     /** Open invites that haven't expired, as of [now]. */
     fun liveInvites(now: Long): List<OpenInvite> = invites.filter { it.expiresAt > now }
+
+    /** This team as the account's keyring holds it. */
+    fun keyringTeam(): KeyringTeam =
+        KeyringTeam(group = group, server = group.server, role = role, memberId = myId, secret = groupSecret, epoch = epoch)
+}
+
+/** Why a device stopped syncing with its team. */
+@Serializable
+enum class EndReason {
+    /** A partner removed this member (a viewer's key was then forgotten: 401), or the member left on another device. */
+    Removed,
+    /**
+     * The group mailbox is gone (404) and no new secret came: this member
+     * was removed (the old mailbox is deleted), or the team's data was
+     * deleted from the server (R12.7e). The device can't tell which.
+     */
+    Gone,
+    /** This device was signed out of its account (R12.4e). */
+    SignedOut,
+    /** The member left on this device. */
+    Left
 }
 
 /**
@@ -84,7 +132,8 @@ data class GroupState(
  * @property oldSecret `G` of the epoch being left, whose mailbox is deleted last.
  * @property secret `G'`.
  * @property roster the new member list.
- * @property readers each remaining member's reader id on the new mailbox, by member id.
+ * @property readers the reader id registered on the new mailbox for each
+ *   remaining member's devices: by member id, then by device id.
  * @property created the new mailbox exists, with grants and readers.
  * @property rekeys the inbox messages sent so far, by member id, base64url.
  * @property switched this phone has moved to the new epoch.
@@ -97,7 +146,7 @@ data class PendingRemoval(
     val secret: String,
     val epoch: Int,
     val roster: List<Member>,
-    val readers: Map<String, String>,
+    val readers: Map<String, Map<String, String>>,
     val created: Boolean = false,
     val rekeys: Map<String, String> = emptyMap(),
     val switched: Boolean = false,
@@ -136,9 +185,10 @@ data class MyInvite(
 }
 
 /**
- * A join in progress on the joining phone, kept so it survives the app
+ * A join in progress on the joining device, kept so it survives the app
  * closing while the inviter decides (R11.2d: either phone can repeat its step).
  *
+ * @property accountId the joiner's account; null for a viewer.
  * @property request the exact encrypted join request bytes, base64url, so a
  *   repeat sends the same bytes and both phones keep the same code.
  */
@@ -146,13 +196,19 @@ data class MyInvite(
 data class PendingJoin(
     val server: String,
     val secret: String,
+    val role: Role,
     val name: String,
     val myId: String,
+    val deviceId: String,
     val signingPrivate: String,
     val signingPublic: String,
     val agreementPrivate: String,
     val agreementPublic: String,
-    val phoneSecret: String,
+    val deviceSigningPrivate: String,
+    val deviceSigningPublic: String,
+    val accountId: String? = null,
+    val deviceSecret: String,
+    val inboxSecret: String,
     val inboxReader: String,
     val request: String,
     val code: String
@@ -165,8 +221,8 @@ data class PendingJoin(
  * DataStore (see RoomPlanData); in tests, a map.
  */
 interface PlanData {
-    /** This phone's member id, which it also stamps its own changes with. */
-    suspend fun memberId(): String
+    /** This device's id (16 bytes, base64url), which it stamps its own changes with. */
+    suspend fun deviceId(): String
 
     /**
      * Changes made on this phone after change number [afterSeq], and the

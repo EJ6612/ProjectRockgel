@@ -3,9 +3,12 @@ package dev.ej6612.projectrockgel.viewmodel
 import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.group.GroupState
+import dev.ej6612.projectrockgel.sync.group.InviteLink
 import dev.ej6612.projectrockgel.sync.group.PendingJoin
 import dev.ej6612.projectrockgel.sync.group.Role
+import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +17,10 @@ import kotlinx.coroutines.flow.StateFlow
 class SharingViewModel(application: Application) : ViewModel() {
 
     private val manager = GroupSyncManager.getInstance(application)
+    private val accounts = AccountManager.getInstance(application)
+
+    /** The account this device is signed in to, or null: partners and the coordinator need one (R12.1a). */
+    val account: StateFlow<AccountState?> = accounts.account
 
     val group: StateFlow<GroupState?> = manager.group
     val pendingJoin: StateFlow<PendingJoin?> = manager.pendingJoin
@@ -22,7 +29,10 @@ class SharingViewModel(application: Application) : ViewModel() {
     /** An invite link opened from outside the app, waiting to be used. */
     val incomingLink: StateFlow<String?> = manager.incomingLink
 
-    fun createGroup(server: String = GroupSyncManager.DEFAULT_SERVER) = manager.createGroup(server)
+    fun createGroup() = manager.createGroup()
+
+    /** True if joining with [link] needs this device to sign in first. */
+    fun needsAccountFor(link: String): Boolean = InviteLink.parse(link)?.let(accounts::needsAccountFor) ?: false
     fun createInvite(role: Role) = manager.createInvite(role)
     fun inviteLink(inviteId: String): String? = manager.inviteLink(inviteId)
     fun approve(inviteId: String) = manager.approve(inviteId)

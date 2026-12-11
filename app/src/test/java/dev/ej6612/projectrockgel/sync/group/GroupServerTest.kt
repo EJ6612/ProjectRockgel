@@ -5,20 +5,24 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * Runs the whole server-first flow against a real Rockgel server. Skipped
- * unless ROCKGEL_TEST_SERVER is set, e.g. to a local copy run with
- * ROCKGEL_ADDR=127.0.0.1:18080 (plain http is fine for a test).
+ * Runs the whole server-first flow against a real Rockgel server, version 2:
+ * accounts, several devices, teams. Skipped unless ROCKGEL_TEST_SERVER is
+ * set, e.g. to a local copy run with ROCKGEL_ADDR=127.0.0.1:18080 and
+ * ROCKGEL_POW_BITS=8 (plain http is fine for a test). The test makes more
+ * accounts than the server's 5 an hour from one address allows, so run it
+ * against a copy with that limit raised.
  */
 class GroupServerTest {
 
     private val server: String = System.getenv("ROCKGEL_TEST_SERVER").orEmpty()
 
-    /** A plan kept in maps, with the same rules as the app's. */
+    /** A plan on one device, kept in maps, with the same rules as the app's. */
     private class MemoryPlan(val id: String, var name: String) : PlanData {
         val items = linkedMapOf<Pair<String, String>, ItemChange>()
         private val log = mutableListOf<Pair<Long, ItemChange>>()
@@ -46,7 +50,7 @@ class GroupServerTest {
             items.values.filter { it.op == ItemChange.OP_UPSERT }
                 .associate { it.key to (it.row?.get("title") as? JsonPrimitive)?.content }
 
-        override suspend fun memberId() = id
+        override suspend fun deviceId() = id
         override suspend fun localChanges(afterSeq: Long) =
             LocalChanges(log.filter { it.first > afterSeq }.map { it.second }, weddingDate, seq)
         override suspend fun snapshot() = LocalChanges(items.values.toList(), weddingDate, seq)
@@ -75,12 +79,35 @@ class GroupServerTest {
 
     private fun newId() = GroupCrypto.b64(GroupCrypto.randomBytes(ID_BYTES))
 
-    /** Invites [name] as [role] and returns the joined phone's client. */
+    private val password = "purple tulips at noon"
+
+    /** A new account, signed in on the device of [plan]. Quick key steps: the server can't tell. */
+    private fun newAccount(plan: MemoryPlan): AccountState {
+        val username = plan.name + GroupCrypto.randomBytes(5).joinToString("") { "%02x".format(it) }
+        return Accounts.create(
+            server, username, password, AccountCrypto.generateRecoveryCode(), NewDevice(plan.id, "${plan.name}'s phone"),
+            iterations = ITERATIONS
+        )
+    }
+
+    /** Signs [account]'s user in on another device, the one of [plan]. */
+    private fun signInAgain(account: AccountState, plan: MemoryPlan): AccountState {
+        val progress = Accounts.signIn(server, account.username, password, false, NewDevice(plan.id, "Tablet"), ITERATIONS)
+        return (progress as Accounts.SignInProgress.Done).account
+    }
+
+    /** The team, written to the account's keyring as the app does. */
+    private fun keep(account: AccountState, client: GroupClient): AccountState =
+        Accounts.updateKeyring(account) { it.withTeam(client.state.keyringTeam()) }
+
+    /** Invites someone as [role] and returns the joined device's client. */
     private suspend fun join(
-        inviter: GroupClient, inviterPlan: MemoryPlan, plan: MemoryPlan, role: Role
+        inviter: GroupClient, inviterPlan: MemoryPlan, plan: MemoryPlan, role: Role, account: AccountState?
     ): GroupClient {
         val link = inviter.createInvite(role)
-        val pending = GroupJoin.start(link, plan.name, plan.id)
+        // (The test server is plain http, which InviteLink.parse refuses, so only the text is checked.)
+        assertTrue(link.toLink().contains("/join#v2.${InviteLink.roleName(role)}."))
+        val pending = GroupJoin.start(link, plan.name, plan.id, account)
         assertTrue(GroupJoin.poll(pending) is GroupJoin.Progress.Waiting)
 
         val inviteId = GroupCrypto.b64(link.secret.id)
@@ -93,11 +120,27 @@ class GroupServerTest {
 
         val member = inviter.approveInvite(inviteId, inviterPlan)
         assertEquals(role, member.role)
+        assertEquals(account?.accountId, member.accountId)
 
         val approved = GroupJoin.poll(pending)
         assertTrue("$approved", approved is GroupJoin.Progress.Approved)
         GroupJoin.confirm(pending)
         return GroupClient((approved as GroupJoin.Progress.Approved).state, save = {})
+    }
+
+    private class Team(val server: String) {
+        lateinit var alicePlan: MemoryPlan
+        lateinit var alice: GroupClient
+        lateinit var aliceAccount: AccountState
+    }
+
+    private fun startTeam(): Team {
+        val team = Team(server)
+        team.alicePlan = MemoryPlan(newId(), "Alice")
+        team.aliceAccount = newAccount(team.alicePlan)
+        team.alice = GroupClient(GroupClient.createServerGroup(team.aliceAccount, "Alice", sentUpToSeq = 0), save = {})
+        team.aliceAccount = keep(team.aliceAccount, team.alice)
+        return team
     }
 
     @Test
@@ -108,15 +151,13 @@ class GroupServerTest {
         alicePlan.edit("events", "e1", "Ceremony")
         alicePlan.edit("events", "e2", "Reception")
         alicePlan.setDate("2027-04-17")
-        val alice = GroupClient(
-            GroupClient.createServerGroup(server, alicePlan.id, alicePlan.name, sentUpToSeq = 2),
-            save = {}
-        )
+        val aliceAccount = newAccount(alicePlan)
+        val alice = GroupClient(GroupClient.createServerGroup(aliceAccount, alicePlan.name, sentUpToSeq = 2), save = {})
 
         // Bob had planned a little on his own phone before joining.
         val bobPlan = MemoryPlan(newId(), "Bob")
         bobPlan.edit("vendors", "v1", "Florist")
-        val bob = join(alice, alicePlan, bobPlan, Role.Partner)
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, newAccount(bobPlan))
 
         // Bob gets the snapshot; his own plan merges in and goes to Alice.
         bob.sync(bobPlan)
@@ -130,11 +171,12 @@ class GroupServerTest {
         assertEquals("Bob", alicePlan.partnerName)
         assertEquals("Alice", bobPlan.partnerName)
 
-        // A coordinator joins and edits; a viewer joins and only reads.
+        // A coordinator joins and edits; a viewer joins, without an account, and only reads.
         val carolPlan = MemoryPlan(newId(), "Carol")
-        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator)
+        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator, newAccount(carolPlan))
         val danPlan = MemoryPlan(newId(), "Dan")
-        val dan = join(bob, bobPlan, danPlan, Role.Viewer)
+        val dan = join(bob, bobPlan, danPlan, Role.Viewer, null)
+        assertEquals(danPlan.id, dan.state.myId)
         carol.sync(carolPlan)
         dan.sync(danPlan)
         assertEquals(alicePlan.titles(), carolPlan.titles())
@@ -177,18 +219,19 @@ class GroupServerTest {
     }
 
     @Test
-    fun removeLeaveAndReplaceALostPhone() = runBlocking {
+    fun removeAndLeave() = runBlocking {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
 
-        val alicePlan = MemoryPlan(newId(), "Alice")
+        val t = startTeam()
+        val alice = t.alice
+        val alicePlan = t.alicePlan
         alicePlan.edit("events", "e1", "Ceremony")
-        val alice = GroupClient(GroupClient.createServerGroup(server, alicePlan.id, "Alice", 0), save = {})
         val bobPlan = MemoryPlan(newId(), "Bob")
-        val bob = join(alice, alicePlan, bobPlan, Role.Partner)
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, newAccount(bobPlan))
         val carolPlan = MemoryPlan(newId(), "Carol")
-        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator)
+        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator, newAccount(carolPlan))
         val danPlan = MemoryPlan(newId(), "Dan")
-        val dan = join(alice, alicePlan, danPlan, Role.Viewer)
+        val dan = join(alice, alicePlan, danPlan, Role.Viewer, null)
         val everyone = listOf(alice to alicePlan, bob to bobPlan, carol to carolPlan, dan to danPlan)
         everyone.forEach { (client, plan) -> client.sync(plan) }
         assertTrue(everyone.all { (client, _) -> client.state.roster.size == 4 })
@@ -202,6 +245,12 @@ class GroupServerTest {
         assertEquals(2, carol.state.epoch)
         assertEquals(listOf("Alice", "Bob", "Carol"), bob.state.roster.map { it.name })
         assertTrue("Dan should find he was removed", dan.state.removed)
+        assertEquals(EndReason.Gone, dan.state.endReason)
+
+        // Bob's and Carol's inbox send keys moved to epoch 2.
+        alice.sync(alicePlan)
+        val bobInbox = bob.state.inbox!!
+        assertEquals(GroupCrypto.b64(bobInbox.sendKey(2)), alice.state.member(bob.state.myId)!!.inboxSendKey)
 
         // Sync carries on without Dan.
         carolPlan.edit("events", "e2", "First dance")
@@ -215,52 +264,157 @@ class GroupServerTest {
         // Carol leaves; the partner with the lower member id removes her at its next sync.
         carol.leave(carolPlan)
         assertTrue(carol.state.removed)
-        alice.sync(alicePlan)
-        bob.sync(bobPlan)
-        alice.sync(alicePlan)
-        bob.sync(bobPlan)
+        repeat(2) {
+            alice.sync(alicePlan)
+            bob.sync(bobPlan)
+        }
         assertEquals(3, alice.state.epoch)
         assertEquals(3, bob.state.epoch)
         assertEquals(listOf("Alice", "Bob"), alice.state.roster.map { it.name })
         assertEquals(listOf("Alice", "Bob"), bob.state.roster.map { it.name })
         assertTrue(alice.state.left.isEmpty())
+    }
 
-        // Bob loses his phone: Alice removes it, which frees the partner
-        // place, and invites his new phone, which gets the whole plan.
-        try {
-            alice.createInvite(Role.Partner)
-            throw AssertionError("a third partner was invited")
-        } catch (e: InviteNotAllowedException) {
-            assertEquals(InviteNotAllowedException.Reason.RoleFull, e.reason)
-        }
-        alice.removeMember(bobPlan.id, alicePlan)
-        bob.sync(bobPlan)
-        assertTrue("The lost phone is shut out", bob.state.removed)
-        val newBobPlan = MemoryPlan(newId(), "Bob")
-        val newBob = join(alice, alicePlan, newBobPlan, Role.Partner)
-        newBob.sync(newBobPlan)
-        assertEquals(alicePlan.titles(), newBobPlan.titles())
-        assertEquals(4, newBob.state.epoch)
+    @Test
+    fun secondDeviceSignOutAndDeletedAccount() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
 
-        // The lost phone can't read or send any more.
-        bobPlan.edit("events", "e1", "Hijacked")
+        val t = startTeam()
+        val alice = t.alice
+        val alicePlan = t.alicePlan
+        alicePlan.edit("events", "e1", "Ceremony")
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        var bobAccount = newAccount(bobPlan)
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, bobAccount)
+        bobAccount = keep(bobAccount, bob)
         bob.sync(bobPlan)
         alice.sync(alicePlan)
-        assertEquals("Ceremony", alicePlan.titles()["e1"])
+
+        // Bob signs in on his tablet: the team comes from the keyring, the plan
+        // from a snapshot his phone sends after the tablet's device-add (R12.4b).
+        val tabletPlan = MemoryPlan(newId(), "Bob")
+        val tabletAccount = signInAgain(bobAccount, tabletPlan)
+        val keyringTeam = tabletAccount.keyring.teams.single()
+        assertEquals(bob.state.myId, keyringTeam.memberId)
+        val tablet = GroupClient(GroupClient.fromKeyring(tabletAccount, keyringTeam), save = {})
+        tablet.sync(tabletPlan)
+        assertTrue(tablet.state.deviceAnnounced)
+        assertTrue(tablet.state.roster.isEmpty())
+        bob.sync(bobPlan)
+        alice.sync(alicePlan)
+        assertEquals(2, alice.state.member(bob.state.myId)!!.devices.size)
+        tablet.sync(tabletPlan)
+        assertEquals(listOf("Alice", "Bob"), tablet.state.roster.map { it.name })
+        assertEquals(alicePlan.titles(), tabletPlan.titles())
+
+        // An edit on the tablet reaches Alice and Bob's phone, stamped with the tablet's id.
+        tabletPlan.edit("events", "e2", "Rehearsal")
+        tablet.sync(tabletPlan)
+        alice.sync(alicePlan)
+        bob.sync(bobPlan)
+        assertEquals("Rehearsal", alicePlan.titles()["e2"])
+        assertEquals("Rehearsal", bobPlan.titles()["e2"])
+        assertEquals(tabletPlan.id, alicePlan.items["events" to "e2"]!!.stamp.deviceId)
+
+        // Bob signs his phone out from the tablet (R12.4e). The team removes the
+        // device and moves to a new group secret, keeping both members.
+        val api = CloudApi(server)
+        api.signOutDevice(tabletAccount.key, bobAccount.deviceId, Accounts.loginKey(tabletAccount, password, ITERATIONS))
+        try {
+            bob.sync(bobPlan)
+            throw AssertionError("the signed-out phone still synced")
+        } catch (e: DeviceSignedOutException) {
+            assertEquals(EndReason.SignedOut, bob.state.endReason)
+        }
+        repeat(2) {
+            alice.sync(alicePlan)
+            tablet.sync(tabletPlan)
+        }
+        assertEquals(2, alice.state.epoch)
+        assertEquals(2, tablet.state.epoch)
+        assertEquals(listOf(tabletPlan.id), alice.state.member(bob.state.myId)!!.devices.map { it.id })
+        alicePlan.edit("events", "e3", "Brunch")
+        alice.sync(alicePlan)
+        tablet.sync(tabletPlan)
+        assertEquals("Brunch", tabletPlan.titles()["e3"])
+
+        // Bob deletes his account (R12.7): Alice's device removes him at its next sync.
+        api.deleteAccount(tabletAccount.key, Accounts.loginKey(tabletAccount, password, ITERATIONS))
+        alice.sync(alicePlan)
+        assertEquals(listOf("Alice"), alice.state.roster.map { it.name })
+        assertEquals(3, alice.state.epoch)
+        try {
+            tablet.sync(tabletPlan)
+            throw AssertionError("a deleted account's device still synced")
+        } catch (e: DeviceSignedOutException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun approvalPasswordAndKeyring() {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+        val phonePlan = MemoryPlan(newId(), "Erin")
+        val recoveryCode = AccountCrypto.generateRecoveryCode()
+        val username = "Erin" + GroupCrypto.randomBytes(5).joinToString("") { "%02x".format(it) }
+        val phone = Accounts.create(server, username, password, recoveryCode, NewDevice(phonePlan.id, "Phone"), ITERATIONS)
+        val api = CloudApi(server)
+        api.setRequireApproval(phone.key, true, null)
+
+        // A new device waits for the phone's approval, with the same code on both (R12.5).
+        val tablet = NewDevice(newId(), "Tablet")
+        val progress = Accounts.signIn(server, username, password, false, tablet, ITERATIONS)
+        val pending = (progress as Accounts.SignInProgress.NeedsApproval).pending
+        assertNull(Accounts.poll(pending))
+        val request = api.approvals(phone.key).single()
+        assertEquals(pending.code, request.code)
+        assertEquals("Tablet", request.name)
+        api.answerApproval(phone.key, request.id, true)
+        val tabletAccount = Accounts.poll(pending)!!
+        assertEquals(phone.keyring, tabletAccount.keyring)
+        assertEquals(2, api.account(phone.key).devices.size)
+
+        // A wrong password is refused.
+        try {
+            Accounts.signIn(server, username, "not the password", false, NewDevice(newId(), "X"), ITERATIONS)
+            throw AssertionError("signed in with a wrong password")
+        } catch (e: ServerException) {
+            assertTrue(e.isUnauthorized)
+        }
+
+        // Two devices change the keyring from the same version: neither change is lost.
+        val record = GroupRecord(SyncMethod.ServerFirst, server, 1)
+        val one = Accounts.updateKeyring(phone) { it.withTeam(KeyringTeam(record, server, Role.Partner, "m1", "s", 1)) }
+        val two = Accounts.updateKeyring(tabletAccount) { it.withTeam(KeyringTeam(record, server, Role.Partner, "m2", "s", 1)) }
+        assertEquals(setOf("m1", "m2"), two.keyring.teams.map { it.memberId }.toSet())
+        assertEquals(two.keyring, Accounts.refreshKeyring(one).keyring)
+
+        // The recovery code needs no approval, and sets a new password; other devices stay signed in.
+        val lost = Accounts.signIn(server, username, recoveryCode.lowercase(), true, NewDevice(newId(), "New phone"), ITERATIONS)
+        val recovered = (lost as Accounts.SignInProgress.Done).account
+        Accounts.changePassword(recovered, recoveryCode, true, "a brand new password", ITERATIONS)
+        val again = Accounts.signIn(server, username, "a brand new password", true.not(), NewDevice(newId(), "Y"), ITERATIONS)
+        assertTrue(again is Accounts.SignInProgress.NeedsApproval)
+        assertEquals(3, api.account(phone.key).devices.size)
+
+        api.deleteAccount(phone.key, Accounts.loginKey(phone, "a brand new password", ITERATIONS))
     }
 
     @Test
     fun declinedJoinIsGone() = runBlocking {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
-        val alicePlan = MemoryPlan(newId(), "Alice")
-        val alice = GroupClient(GroupClient.createServerGroup(server, alicePlan.id, "Alice", 0), save = {})
-        val link = alice.createInvite(Role.Viewer)
-        val pending = GroupJoin.start(link, "Eve", newId())
+        val t = startTeam()
+        val link = t.alice.createInvite(Role.Viewer)
+        val pending = GroupJoin.start(link, "Eve", newId(), null)
         val inviteId = GroupCrypto.b64(link.secret.id)
-        assertTrue(alice.checkInvite(inviteId) is GroupClient.InviteProgress.Requested)
-        alice.declineInvite(inviteId)
+        assertTrue(t.alice.checkInvite(inviteId) is GroupClient.InviteProgress.Requested)
+        t.alice.declineInvite(inviteId)
         assertTrue(GroupJoin.poll(pending) is GroupJoin.Progress.Gone)
-        assertTrue(alice.checkInvite(inviteId) is GroupClient.InviteProgress.Gone)
+        assertTrue(t.alice.checkInvite(inviteId) is GroupClient.InviteProgress.Gone)
         GroupJoin.abandon(pending)
+    }
+
+    private companion object {
+        const val ITERATIONS = 1000
     }
 }

@@ -5,7 +5,7 @@ import dev.ej6612.projectrockgel.sync.group.GroupCrypto.derive
 /*
  * The values each phone derives from its secrets (docs/sync-protocol.md,
  * "Keys"). A shared secret only sets a mailbox's address and encrypts what
- * is in it; access to the server is always this phone's own key.
+ * is in it; access to the server is always a device key or an account's grant.
  */
 
 /**
@@ -40,30 +40,42 @@ class VendorSecret(val bytes: ByteArray) {
 }
 
 /**
- * This phone's own secret `P`, which never leaves it. Every phone has its
- * own server access key (R11.8b), so one phone's access can be taken away
- * without touching anyone else's.
+ * This device's own secret `P`, which never leaves it. Every device has its
+ * own server access key (R11.8b), so one device can be signed out, or a
+ * viewer removed, without touching anyone else's.
  */
-class PhoneSecret(val bytes: ByteArray) {
+class DeviceSecret(val bytes: ByteArray) {
     init {
         require(bytes.size == SECRET_BYTES)
     }
 
-    /** Access to the group mailbox and vendor mailboxes. */
-    val phoneKey: ByteArray = derive(bytes, "rockgel/phone/access")
-    /** Its personal inbox, where a new group secret arrives after a removal. */
-    val inboxId: ByteArray = derive(bytes, "rockgel/inbox/mailbox")
-    /** Owns the inbox. */
-    val inboxKey: ByteArray = derive(bytes, "rockgel/inbox/access")
-    /** Shared with the group, so other members can send to the inbox. */
-    val inboxSendKey: ByteArray = derive(bytes, "rockgel/inbox/send")
+    /** The device key: this device's access to the server ("Keys"). */
+    val deviceKey: ByteArray = derive(bytes, "rockgel/device/access")
 
-    /** `SHA-256` of the phone key, the form other phones and the server know it by. */
-    val phoneKeyHash: ByteArray get() = GroupCrypto.sha256(phoneKey)
+    /** `SHA-256` of the device key, the form the server and other members know it by. */
+    val deviceKeyHash: ByteArray get() = GroupCrypto.sha256(deviceKey)
+
+    /** A viewer's inbox secret `I`; an account's is in its keyring. */
+    val viewerInboxSecret: InboxSecret get() = InboxSecret(derive(bytes, "rockgel/inbox/secret"))
 
     companion object {
-        fun generate() = PhoneSecret(GroupCrypto.randomBytes(SECRET_BYTES))
+        fun generate() = DeviceSecret(GroupCrypto.randomBytes(SECRET_BYTES))
     }
+}
+
+/**
+ * A member's inbox secret `I`: their personal inbox, where a new group
+ * secret or a snapshot arrives.
+ */
+class InboxSecret(val bytes: ByteArray) {
+    init {
+        require(bytes.size == SECRET_BYTES)
+    }
+
+    val inboxId: ByteArray = derive(bytes, "rockgel/inbox/mailbox")
+
+    /** Lets the group send to the inbox during [epoch]; replaced at every new epoch. */
+    fun sendKey(epoch: Int): ByteArray = derive(bytes, "rockgel/inbox/send/$epoch")
 }
 
 /** An invite's one-time secret `S` (docs/sync-protocol.md, "Joining"; R11.6d). */
@@ -99,5 +111,5 @@ class InviteSecret(val bytes: ByteArray) {
 }
 
 const val SECRET_BYTES = 32
-/** Member ids and reader ids. */
+/** Member ids, device ids and reader ids. */
 const val ID_BYTES = 16

@@ -23,9 +23,9 @@ import kotlinx.coroutines.flow.first
  * (SyncMeta), the same row format, the same saving. Two things differ:
  *
  * - IDs: the change records name phones by a hex ID; a group names the
- *   same 16 bytes in base64url, as the phone's member id.
+ *   same 16 bytes in base64url, as the device id.
  * - Ties: two changes stamped in the same millisecond are ordered by
- *   member id in base64url, as every member's phone does (Stamp), not by
+ *   device id in base64url, as every member's device does (Stamp), not by
  *   the hex ID, which can sort differently.
  */
 class RoomPlanData(
@@ -33,7 +33,7 @@ class RoomPlanData(
     private val preferences: UserPreferencesRepository
 ) : PlanData {
 
-    override suspend fun memberId(): String = toMemberId(engine.deviceId())
+    override suspend fun deviceId(): String = toGroupId(engine.deviceId())
 
     override suspend fun localChanges(afterSeq: Long): LocalChanges =
         engine.collectOwnChanges(afterSeq).toLocal()
@@ -41,7 +41,7 @@ class RoomPlanData(
     override suspend fun snapshot(): LocalChanges = engine.collectAll().toLocal()
 
     private suspend fun SyncChangeSet.toLocal(): LocalChanges {
-        val me = memberId()
+        val me = deviceId()
         return LocalChanges(
             changes = changes.mapNotNull { it.toItem() },
             // Stamped with this phone's id: a member sends only their own
@@ -69,20 +69,20 @@ class RoomPlanData(
         /** True if [change] should replace this phone's version, ordered as group Stamps. */
         fun isNewer(change: SyncChange, local: SyncMeta?): Boolean {
             if (local == null) return true
-            val theirs = Stamp(change.updatedAt, 0, toMemberIdOrHex(change.deviceId))
-            val mine = Stamp(local.updatedAt, 0, toMemberIdOrHex(local.deviceId))
+            val theirs = Stamp(change.updatedAt, 0, toGroupIdOrHex(change.deviceId))
+            val mine = Stamp(local.updatedAt, 0, toGroupIdOrHex(local.deviceId))
             return theirs > mine
         }
 
-        /** A change record's hex phone ID as a member id. */
-        fun toMemberId(deviceId: String): String = GroupCrypto.b64(fromHex(deviceId))
+        /** A change record's hex phone ID as a group device id. */
+        fun toGroupId(deviceId: String): String = GroupCrypto.b64(fromHex(deviceId))
 
-        private fun toMemberIdOrHex(deviceId: String): String =
-            runCatching { toMemberId(deviceId) }.getOrDefault(deviceId)
+        private fun toGroupIdOrHex(deviceId: String): String =
+            runCatching { toGroupId(deviceId) }.getOrDefault(deviceId)
 
-        /** A member id as a change record's hex phone ID; null if it isn't one. */
-        fun toDeviceId(memberId: String): String? = try {
-            GroupCrypto.unb64(memberId, ID_BYTES).joinToString("") { "%02x".format(it) }
+        /** A group device id as a change record's hex phone ID; null if it isn't one. */
+        fun toDeviceId(groupId: String): String? = try {
+            GroupCrypto.unb64(groupId, ID_BYTES).joinToString("") { "%02x".format(it) }
         } catch (e: GroupProtocolException) {
             null
         }
@@ -93,19 +93,19 @@ class RoomPlanData(
         }
 
         private fun SyncChange.toItem(): ItemChange? {
-            val memberId = runCatching { toMemberId(deviceId) }.getOrNull() ?: return null
+            val groupId = runCatching { toGroupId(deviceId) }.getOrNull() ?: return null
             val gone = deleted || row == null
             return ItemChange(
                 op = if (gone) ItemChange.OP_DELETE else ItemChange.OP_UPSERT,
                 table = table,
                 key = key,
-                stamp = Stamp(updatedAt, 0, memberId),
+                stamp = Stamp(updatedAt, 0, groupId),
                 row = if (gone) null else row
             )
         }
 
         private fun ItemChange.toSyncChange(): SyncChange? {
-            val device = toDeviceId(stamp.memberId) ?: return null
+            val device = toDeviceId(stamp.deviceId) ?: return null
             if (op != ItemChange.OP_UPSERT && op != ItemChange.OP_DELETE) return null
             return SyncChange(
                 table = table,

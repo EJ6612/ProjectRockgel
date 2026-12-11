@@ -7,9 +7,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * The Rockgel server's sync API (docs/cloud-api.md in the server repository;
- * SRS R11.8): mailboxes and invites. Every call is one HTTPS request,
- * blocking, so call it from a background thread.
+ * The Rockgel server's API, version 2 (docs/cloud-api.md in the server
+ * repository; SRS R11.8, R12): accounts, mailboxes and invites. Every call
+ * is one HTTPS request, blocking, so call it from a background thread.
+ *
+ * `key` is always a device key ("Device keys"): an account device's, or a
+ * viewer's.
  *
  * Plain JVM code (HttpURLConnection), so it is tested against a real server
  * on a computer.
@@ -23,8 +26,14 @@ class CloudApi(val server: String) {
         val service: String = "",
         val apiVersion: Int = 0,
         val serverVersion: String = "",
-        val maxMessageBytes: Int = 0
+        val maxMessageBytes: Int = 0,
+        val portal: String? = null,
+        val privacyPolicy: String? = null,
+        val termsOfUse: String? = null
     )
+
+    @Serializable
+    private data class KindBody(val kind: String)
 
     @Serializable
     private data class RoleBody(val role: String)
@@ -37,6 +46,9 @@ class CloudApi(val server: String) {
 
     @Serializable
     private data class AckBody(val reader: String, val upTo: Long)
+
+    @Serializable
+    private data class ReaderFor(val accountId: String? = null, val deviceId: String? = null, val keyHash: String? = null)
 
     @Serializable
     private data class TokenBody(val token: String)
@@ -74,85 +86,354 @@ class CloudApi(val server: String) {
     }
 
     /** The server's description; check it before saving an address (R11.11b). */
-    fun info(): Info = call("GET", "/v1/info").json(Info.serializer())
+    fun info(): Info = call("GET", "/v2/info").json(Info.serializer())
+
+    // ---- Accounts (R12) ----
+
+    @Serializable
+    data class Challenge(val challenge: String, val bits: Int, val expiresAt: String = "")
+
+    /** A device as it signs in: its id, `SHA-256` of its device key, a name and the platform. */
+    @Serializable
+    data class DeviceBody(val id: String, val keyHash: String, val name: String, val platform: String = "android")
+
+    @Serializable
+    private data class CreateBody(
+        val username: String,
+        val challenge: String,
+        val counter: String,
+        val loginKeyHash: String,
+        val recoveryKeyHash: String,
+        val wrappedByPassword: String,
+        val wrappedByRecovery: String,
+        val keyring: String,
+        val device: DeviceBody
+    )
+
+    @Serializable
+    private data class CreatedBody(val accountId: String, val keyringVersion: Long = 1)
+
+    @Serializable
+    private data class SignInBody(
+        val username: String,
+        val loginKey: String? = null,
+        val recoveryLoginKey: String? = null,
+        val device: DeviceBody
+    )
+
+    @Serializable
+    private data class SignedInBody(
+        val accountId: String = "",
+        val wrappedByPassword: String? = null,
+        val wrappedByRecovery: String? = null,
+        val keyring: String = "",
+        val keyringVersion: Long = 0,
+        val approval: String? = null,
+        val code: String? = null,
+        val expiresAt: String? = null
+    )
+
+    /** What signing in gives back. */
+    sealed interface SignIn {
+        /**
+         * Signed in: [wrappedKey] is the account key wrapped by the password,
+         * or by the recovery code if that was used.
+         */
+        class Done(val accountId: ByteArray, val wrappedKey: ByteArray, val keyring: ByteArray, val keyringVersion: Long) : SignIn
+
+        /** Waiting for a signed-in device to approve (R12.5): show [code], then poll with [approval]. */
+        class NeedsApproval(val approval: ByteArray, val code: String, val expiresAt: String) : SignIn
+    }
+
+    fun challenge(): Challenge = call("GET", "/v2/accounts/challenge").json(Challenge.serializer())
+
+    /** Creates an account with [device] as its first device. @return the account id and keyring version. */
+    fun createAccount(
+        username: String, challenge: ByteArray, counter: ByteArray, loginKeyHash: ByteArray, recoveryKeyHash: ByteArray,
+        wrappedByPassword: ByteArray, wrappedByRecovery: ByteArray, keyring: ByteArray, device: DeviceBody
+    ): Pair<ByteArray, Long> {
+        val body = CreateBody(
+            username, b(challenge), b(counter), b(loginKeyHash), b(recoveryKeyHash),
+            b(wrappedByPassword), b(wrappedByRecovery), b(keyring), device
+        )
+        val created = call("POST", "/v2/accounts", body = json(body, CreateBody.serializer())).json(CreatedBody.serializer())
+        return GroupCrypto.unb64(created.accountId) to created.keyringVersion
+    }
+
+    /** Signs [device] in with the password's login key, or the recovery code's ([recovery]). */
+    fun signIn(username: String, loginKey: ByteArray, recovery: Boolean, device: DeviceBody): SignIn {
+        val body = SignInBody(
+            username,
+            loginKey = if (recovery) null else b(loginKey),
+            recoveryLoginKey = if (recovery) b(loginKey) else null,
+            device = device
+        )
+        return signInAnswer(call("POST", "/v2/sessions", body = json(body, SignInBody.serializer())))
+    }
+
+    /** Checks a sign-in waiting for approval: null while waiting. @throws ServerException 410 if declined or expired. */
+    fun waitForApproval(approval: ByteArray): SignIn.Done? {
+        val response = call("GET", "/v2/sessions/${b(approval)}")
+        if (response.status == HttpURLConnection.HTTP_ACCEPTED) return null
+        return signInAnswer(response) as? SignIn.Done
+    }
+
+    private fun signInAnswer(response: Response): SignIn {
+        val body = response.json(SignedInBody.serializer())
+        if (response.status == HttpURLConnection.HTTP_ACCEPTED && body.approval != null) {
+            return SignIn.NeedsApproval(GroupCrypto.unb64(body.approval), body.code.orEmpty(), body.expiresAt.orEmpty())
+        }
+        val wrapped = body.wrappedByPassword ?: body.wrappedByRecovery
+            ?: throw IOException("The server's answer couldn't be read")
+        return SignIn.Done(GroupCrypto.unb64(body.accountId), GroupCrypto.unb64(wrapped), GroupCrypto.unb64(body.keyring), body.keyringVersion)
+    }
+
+    /** Signs this device out: its key stops working at once. */
+    fun signOut(key: ByteArray) {
+        call("DELETE", "/v2/sessions/self", key)
+    }
+
+    @Serializable
+    data class AccountDevice(
+        val id: String,
+        val name: String = "",
+        val platform: String = "",
+        val signedInAt: String = "",
+        val lastUsed: String = "",
+        val current: Boolean = false
+    )
+
+    @Serializable
+    data class SignInRecord(val at: String = "", val ip: String = "", val via: String = "")
+
+    @Serializable
+    data class Account(
+        val accountId: String = "",
+        val username: String = "",
+        val createdAt: String = "",
+        val requireApproval: Boolean = false,
+        val devices: List<AccountDevice> = emptyList(),
+        val signIns: List<SignInRecord> = emptyList()
+    )
+
+    fun account(key: ByteArray): Account = call("GET", "/v2/account", key).json(Account.serializer())
+
+    @Serializable
+    private data class KeyringBody(val keyring: String, val keyringVersion: Long = 0)
+
+    @Serializable
+    private data class PutKeyringBody(val keyring: String, val baseVersion: Long)
+
+    @Serializable
+    private data class KeyringVersionBody(val keyringVersion: Long = 0)
+
+    /** The sealed keyring and its version. */
+    fun keyring(key: ByteArray): Pair<ByteArray, Long> {
+        val body = call("GET", "/v2/account/keyring", key).json(KeyringBody.serializer())
+        return GroupCrypto.unb64(body.keyring) to body.keyringVersion
+    }
+
+    /**
+     * Replaces the keyring, if it is still at [baseVersion].
+     *
+     * @return the new version.
+     * @throws ServerException 409 if another device changed it first.
+     */
+    fun putKeyring(key: ByteArray, sealed: ByteArray, baseVersion: Long): Long =
+        call("PUT", "/v2/account/keyring", key, json(PutKeyringBody(b(sealed), baseVersion), PutKeyringBody.serializer()))
+            .json(KeyringVersionBody.serializer()).keyringVersion
+
+    @Serializable
+    private data class PasswordBody(
+        val currentLoginKey: String? = null,
+        val recoveryLoginKey: String? = null,
+        val newLoginKeyHash: String,
+        val wrappedByPassword: String
+    )
+
+    /** Changes the password, proven by the current password's login key or the recovery code's ([recovery]). */
+    fun changePassword(key: ByteArray, proof: ByteArray, recovery: Boolean, newLoginKeyHash: ByteArray, wrappedByPassword: ByteArray) {
+        val body = PasswordBody(
+            currentLoginKey = if (recovery) null else b(proof),
+            recoveryLoginKey = if (recovery) b(proof) else null,
+            newLoginKeyHash = b(newLoginKeyHash),
+            wrappedByPassword = b(wrappedByPassword)
+        )
+        call("PUT", "/v2/account/password", key, json(body, PasswordBody.serializer()))
+    }
+
+    @Serializable
+    private data class RecoveryBody(val currentLoginKey: String, val recoveryKeyHash: String, val wrappedByRecovery: String)
+
+    fun changeRecovery(key: ByteArray, currentLoginKey: ByteArray, recoveryKeyHash: ByteArray, wrappedByRecovery: ByteArray) {
+        val body = RecoveryBody(b(currentLoginKey), b(recoveryKeyHash), b(wrappedByRecovery))
+        call("PUT", "/v2/account/recovery", key, json(body, RecoveryBody.serializer()))
+    }
+
+    @Serializable
+    private data class SettingsBody(val requireApproval: Boolean, val currentLoginKey: String? = null)
+
+    /** Turning approval off needs [currentLoginKey]; turning it on doesn't. */
+    fun setRequireApproval(key: ByteArray, on: Boolean, currentLoginKey: ByteArray?) {
+        call("PUT", "/v2/account/settings", key, json(SettingsBody(on, currentLoginKey?.let(::b)), SettingsBody.serializer()))
+    }
+
+    @Serializable
+    private data class NameBody(val name: String)
+
+    fun renameDevice(key: ByteArray, name: String) {
+        call("PUT", "/v2/account/devices/self", key, json(NameBody(name), NameBody.serializer()))
+    }
+
+    @Serializable
+    private data class ProofBody(val currentLoginKey: String)
+
+    /** Signs out another device of the account (R12.4e). */
+    fun signOutDevice(key: ByteArray, deviceId: String, currentLoginKey: ByteArray) {
+        call("DELETE", "/v2/account/devices/$deviceId", key, json(ProofBody(b(currentLoginKey)), ProofBody.serializer()))
+    }
+
+    /** Deletes the account at once, with everything it has on the server (R12.7). */
+    fun deleteAccount(key: ByteArray, currentLoginKey: ByteArray) {
+        call("DELETE", "/v2/account", key, json(ProofBody(b(currentLoginKey)), ProofBody.serializer()))
+    }
+
+    @Serializable
+    data class Approval(
+        val id: String,
+        val kind: String = "device",
+        val name: String = "",
+        val ip: String = "",
+        val code: String = "",
+        val expiresAt: String = ""
+    )
+
+    @Serializable
+    private data class ApprovalList(val approvals: List<Approval> = emptyList())
+
+    @Serializable
+    private data class ApproveBody(val approve: Boolean)
+
+    /** Sign-ins waiting for this account's approval (R12.5). */
+    fun approvals(key: ByteArray): List<Approval> =
+        call("GET", "/v2/account/approvals", key).json(ApprovalList.serializer()).approvals
+
+    fun answerApproval(key: ByteArray, id: String, approve: Boolean) {
+        call("POST", "/v2/account/approvals/$id", key, json(ApproveBody(approve), ApproveBody.serializer()))
+    }
 
     // ---- Mailboxes ----
 
-    /** Creates a mailbox owned by [key]. Already owning it is fine. */
-    fun createMailbox(key: ByteArray, mailbox: ByteArray) {
-        call("PUT", "/v1/mailboxes/${b(mailbox)}", key)
+    /** Creates a mailbox of [kind] ("group", "vendor" or "inbox") owned by the caller. Already owning it is fine. */
+    fun createMailbox(key: ByteArray, mailbox: ByteArray, kind: String) {
+        call("PUT", "/v2/mailboxes/${b(mailbox)}", key, json(KindBody(kind), KindBody.serializer()))
     }
 
     fun deleteMailbox(key: ByteArray, mailbox: ByteArray) {
-        call("DELETE", "/v1/mailboxes/${b(mailbox)}", key)
+        call("DELETE", "/v2/mailboxes/${b(mailbox)}", key)
+    }
+
+    /** Gives an account a role on [mailbox] (owner only). */
+    fun grantAccount(key: ByteArray, mailbox: ByteArray, accountId: String, role: String) {
+        call("PUT", "/v2/mailboxes/${b(mailbox)}/grants/accounts/$accountId", key, json(RoleBody(role), RoleBody.serializer()))
+    }
+
+    fun revokeAccount(key: ByteArray, mailbox: ByteArray, accountId: String) {
+        call("DELETE", "/v2/mailboxes/${b(mailbox)}/grants/accounts/$accountId", key)
     }
 
     /** Gives the key whose SHA-256 is [keyHash] a role on [mailbox] (owner only). */
-    fun grant(key: ByteArray, mailbox: ByteArray, keyHash: ByteArray, role: String) {
-        call("PUT", "/v1/mailboxes/${b(mailbox)}/grants/${b(keyHash)}", key, json(RoleBody(role), RoleBody.serializer()))
+    fun grantKey(key: ByteArray, mailbox: ByteArray, keyHash: ByteArray, role: String) {
+        call("PUT", "/v2/mailboxes/${b(mailbox)}/grants/keys/${b(keyHash)}", key, json(RoleBody(role), RoleBody.serializer()))
     }
 
-    fun revoke(key: ByteArray, mailbox: ByteArray, keyHash: ByteArray) {
-        call("DELETE", "/v1/mailboxes/${b(mailbox)}/grants/${b(keyHash)}", key)
+    fun revokeKey(key: ByteArray, mailbox: ByteArray, keyHash: ByteArray) {
+        call("DELETE", "/v2/mailboxes/${b(mailbox)}/grants/keys/${b(keyHash)}", key)
     }
 
-    /** Registers this phone's reader id; returns the last sequence number it is treated as having. */
-    fun addReader(key: ByteArray, mailbox: ByteArray, reader: ByteArray): Long =
-        call("PUT", "/v1/mailboxes/${b(mailbox)}/readers/${b(reader)}", key).json(AckedBody.serializer()).ackedSeq
+    @Serializable
+    data class MemberAccount(val accountId: String, val username: String = "", val role: String = "", val devices: List<String> = emptyList())
+
+    @Serializable
+    data class MemberKey(val keyHash: String, val role: String = "")
+
+    /** Who may use a mailbox, as the server knows it. */
+    @Serializable
+    data class Members(val accounts: List<MemberAccount> = emptyList(), val keys: List<MemberKey> = emptyList())
+
+    fun members(key: ByteArray, mailbox: ByteArray): Members =
+        call("GET", "/v2/mailboxes/${b(mailbox)}/members", key).json(Members.serializer())
+
+    /**
+     * Registers a reader id; returns the last sequence number it is treated
+     * as having. With no [forAccount] or [forKeyHash], the reader is this
+     * device's; an owner can register one for another member's device.
+     */
+    fun addReader(
+        key: ByteArray, mailbox: ByteArray, reader: ByteArray,
+        forAccount: String? = null, forDevice: String? = null, forKeyHash: ByteArray? = null
+    ): Long {
+        val body = when {
+            forAccount != null -> json(ReaderFor(accountId = forAccount, deviceId = forDevice), ReaderFor.serializer())
+            forKeyHash != null -> json(ReaderFor(keyHash = b(forKeyHash)), ReaderFor.serializer())
+            else -> null
+        }
+        return call("PUT", "/v2/mailboxes/${b(mailbox)}/readers/${b(reader)}", key, body).json(AckedBody.serializer()).ackedSeq
+    }
 
     fun removeReader(key: ByteArray, mailbox: ByteArray, reader: ByteArray) {
-        call("DELETE", "/v1/mailboxes/${b(mailbox)}/readers/${b(reader)}", key)
+        call("DELETE", "/v2/mailboxes/${b(mailbox)}/readers/${b(reader)}", key)
     }
 
     /** Sends one encrypted message; returns its sequence number. */
     fun send(key: ByteArray, mailbox: ByteArray, body: ByteArray): Long =
-        call("POST", "/v1/mailboxes/${b(mailbox)}/messages", key, Body(body, OCTET)).json(SeqBody.serializer()).seq
+        call("POST", "/v2/mailboxes/${b(mailbox)}/messages", key, Body(body, OCTET)).json(SeqBody.serializer()).seq
 
     /** Messages after [after], oldest first. */
     fun fetch(key: ByteArray, mailbox: ByteArray, after: Long, limit: Int = 100): Page {
-        val list = call("GET", "/v1/mailboxes/${b(mailbox)}/messages?after=$after&limit=$limit", key)
+        val list = call("GET", "/v2/mailboxes/${b(mailbox)}/messages?after=$after&limit=$limit", key)
             .json(MessageList.serializer())
         return Page(list.messages.map { Message(it.seq, GroupCrypto.unb64(it.body)) }, list.more)
     }
 
     /** Records that [reader] has every message up to [upTo]. */
     fun ack(key: ByteArray, mailbox: ByteArray, reader: ByteArray, upTo: Long) {
-        call("POST", "/v1/mailboxes/${b(mailbox)}/ack", key, json(AckBody(b(reader), upTo), AckBody.serializer()))
+        call("POST", "/v2/mailboxes/${b(mailbox)}/ack", key, json(AckBody(b(reader), upTo), AckBody.serializer()))
     }
 
     // ---- Invites ----
 
-    /** Opens an invite for 72 hours; returns when it expires (ISO 8601). */
+    /** Opens an invite for 72 hours (account device keys only); returns when it expires (ISO 8601). */
     fun createInvite(key: ByteArray, token: ByteArray): String =
-        call("POST", "/v1/invites", key, json(TokenBody(b(token)), TokenBody.serializer()))
+        call("POST", "/v2/invites", key, json(TokenBody(b(token)), TokenBody.serializer()))
             .json(ExpiresBody.serializer()).expiresAt
 
     /** The joiner's encrypted join request. Repeating the same bytes is safe. */
     fun requestInvite(token: ByteArray, request: ByteArray) {
-        call("POST", "/v1/invites/${b(token)}/request", body = Body(request, OCTET))
+        call("POST", "/v2/invites/${b(token)}/request", body = Body(request, OCTET))
     }
 
     fun inviteStatus(key: ByteArray, token: ByteArray): InviteStatus {
-        val status = call("GET", "/v1/invites/${b(token)}", key).json(InviteStatusBody.serializer())
+        val status = call("GET", "/v2/invites/${b(token)}", key).json(InviteStatusBody.serializer())
         return InviteStatus(status.state, status.joinRequest?.let(GroupCrypto::unb64))
     }
 
     /** Stores the sealed welcome. Repeating the same bytes is safe. */
     fun approveInvite(key: ByteArray, token: ByteArray, welcome: ByteArray) {
-        call("POST", "/v1/invites/${b(token)}/approve", key, Body(welcome, OCTET))
+        call("POST", "/v2/invites/${b(token)}/approve", key, Body(welcome, OCTET))
     }
 
     fun declineInvite(key: ByteArray, token: ByteArray) {
-        call("POST", "/v1/invites/${b(token)}/decline", key)
+        call("POST", "/v2/invites/${b(token)}/decline", key)
     }
 
     fun cancelInvite(key: ByteArray, token: ByteArray) {
-        call("DELETE", "/v1/invites/${b(token)}", key)
+        call("DELETE", "/v2/invites/${b(token)}", key)
     }
 
     /** The joiner checks for the answer. */
     fun inviteResponse(token: ByteArray): InviteAnswer {
-        val response = call("GET", "/v1/invites/${b(token)}/response")
+        val response = call("GET", "/v2/invites/${b(token)}/response")
         return if (response.status == HttpURLConnection.HTTP_OK) {
             InviteAnswer.Approved(response.body)
         } else {
@@ -162,7 +443,7 @@ class CloudApi(val server: String) {
 
     /** The joiner has stored the welcome: the invite is used and deleted. */
     fun confirmResponse(token: ByteArray) {
-        call("DELETE", "/v1/invites/${b(token)}/response")
+        call("DELETE", "/v2/invites/${b(token)}/response")
     }
 
     // ---- HTTP ----
@@ -189,7 +470,9 @@ class CloudApi(val server: String) {
      * The server allows each key 60 requests a minute, counted in whole
      * minutes (R11.8d). A burst, such as removing a member from a large
      * group, can go over: a refused request did nothing, so it is sent again
-     * once the next minute starts, up to twice.
+     * once the next minute starts, up to twice. Calls with no key (signing
+     * in, joining) have longer limits by IP address and username, so a
+     * refusal there is reported at once.
      */
     private fun call(method: String, path: String, key: ByteArray? = null, body: Body? = null): Response {
         var attempt = 0
@@ -197,7 +480,7 @@ class CloudApi(val server: String) {
             try {
                 return callOnce(method, path, key, body)
             } catch (e: ServerException) {
-                if (!e.isTooManyRequests || attempt++ >= RATE_LIMIT_RETRIES) throw e
+                if (!e.isTooManyRequests || key == null || attempt++ >= RATE_LIMIT_RETRIES) throw e
                 Thread.sleep(MINUTE_MS - System.currentTimeMillis() % MINUTE_MS + CLOCK_MARGIN_MS)
             }
         }
@@ -244,7 +527,7 @@ class CloudApi(val server: String) {
 
     companion object {
         /** The API versions this app speaks. */
-        const val API_VERSION = 1
+        const val API_VERSION = 2
         const val SERVICE = "rockgel-server"
         private const val JSON = "application/json"
         private const val OCTET = "application/octet-stream"
@@ -263,6 +546,7 @@ class CloudApi(val server: String) {
  * for a key it doesn't know, 410 for an invite that is gone.
  */
 class ServerException(val status: Int) : IOException("The server answered $status") {
+    val isConflict: Boolean get() = status == 409
     val isGone: Boolean get() = status == 410
     val isUnauthorized: Boolean get() = status == 401
     val isTooManyRequests: Boolean get() = status == 429
