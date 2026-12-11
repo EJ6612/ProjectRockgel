@@ -39,6 +39,7 @@ import dev.ej6612.projectrockgel.ui.calendar.CategoryBadge
 import dev.ej6612.projectrockgel.ui.calendar.eventReminderLabel
 import dev.ej6612.projectrockgel.ui.calendar.formatEditorDate
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import dev.ej6612.projectrockgel.viewmodel.EventDetailState
 
@@ -88,7 +89,8 @@ fun EventDetailScreen(
                     }
                 },
                 actions = {
-                    if (loaded != null) {
+                    // A viewer in a wedding team can only look (SRS R11.1d).
+                    if (loaded != null && LocalCanEdit.current) {
                         IconButton(onClick = onEdit) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit event")
                         }

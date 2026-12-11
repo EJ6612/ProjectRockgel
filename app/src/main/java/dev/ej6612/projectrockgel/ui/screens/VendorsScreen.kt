@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.model.Vendor
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
 
 /**
@@ -55,8 +56,11 @@ fun VendorsScreen(
         modifier = modifier,
         floatingActionButton = {
             // SRS 3.1.1: button to add a new vendor.
-            FloatingActionButton(onClick = onAddVendor) {
-                Icon(Icons.Filled.Add, contentDescription = "Add vendor")
+            // A viewer in a wedding team can only look (SRS R11.1d).
+            if (LocalCanEdit.current) {
+                FloatingActionButton(onClick = onAddVendor) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add vendor")
+                }
             }
         }
     ) { innerPadding ->

@@ -317,7 +317,7 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
             status.lastSyncChanges?.let { Text("$it changes received", style = MaterialTheme.typography.bodySmall) }
             if (!group.role.canEdit) {
                 Text(
-                    "You can see the plan. Changes you make on this phone aren't shared.",
+                    "As a viewer, you can see the plan but not change it.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

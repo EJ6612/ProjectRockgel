@@ -21,6 +21,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
 import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import java.time.LocalDate
 
 /**
@@ -97,16 +98,25 @@ fun ProfileFormFields(
             }
         )
 
-        OutlinedButton(
-            onClick = { showDatePicker = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-        ) {
-            Icon(Icons.Filled.CalendarToday, contentDescription = null)
+        // The date is part of the plan: a viewer in a wedding team can't change it (SRS R11.1d).
+        if (LocalCanEdit.current) {
+            OutlinedButton(
+                onClick = { showDatePicker = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+            ) {
+                Icon(Icons.Filled.CalendarToday, contentDescription = null)
+                Text(
+                    text = if (weddingDate == null) "Set date" else "Change date",
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+        } else {
             Text(
-                text = if (weddingDate == null) "Set date" else "Change date",
-                modifier = Modifier.padding(start = 8.dp)
+                text = "Set by the couple.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

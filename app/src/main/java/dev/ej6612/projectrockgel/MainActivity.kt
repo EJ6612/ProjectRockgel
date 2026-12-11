@@ -27,6 +27,7 @@ import androidx.navigation.navArgument
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.sync.SyncManager
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.ui.screens.BackupScreen
 import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
@@ -170,6 +171,9 @@ class MainActivity : ComponentActivity() {
         // The couple's profile, used to decide whether onboarding is needed.
         val profileFlow = preferencesRepository.profile
 
+        // The wedding team this phone is in, if any: a viewer can only look.
+        val groupFlow = GroupSyncManager.getInstance(applicationContext).group
+
         setContent {
             // null until the saved theme has been read. Drawing nothing for
             // that split second avoids a flash of the wrong theme at launch.
@@ -224,10 +228,17 @@ class MainActivity : ComponentActivity() {
                                 restoreViewModel = restoreViewModel
                             )
                         }
-                        true -> AppContent(
-                            pageToOpen = pageToOpen,
-                            onPageOpened = { pageToOpen = null }
-                        )
+                        true -> {
+                            val group by groupFlow.collectAsStateWithLifecycle()
+                            CompositionLocalProvider(
+                                LocalCanEdit provides (group?.role?.canEdit ?: true)
+                            ) {
+                                AppContent(
+                                    pageToOpen = pageToOpen,
+                                    onPageOpened = { pageToOpen = null }
+                                )
+                            }
+                        }
                     }
                 }
             }
