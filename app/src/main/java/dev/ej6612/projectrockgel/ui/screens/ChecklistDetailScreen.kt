@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.data.local.relation.ChecklistWithDetails
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.ChecklistDetailState
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
 
@@ -89,6 +90,8 @@ fun ChecklistDetailScreen(
 
     // The item being renamed (null = rename dialog closed).
     var renamingItem by remember { mutableStateOf<ChecklistItem?>(null) }
+    // A viewer in a wedding team can only look (SRS R11.1d).
+    val canEdit = LocalCanEdit.current
 
     Scaffold(
         topBar = {
@@ -106,7 +109,7 @@ fun ChecklistDetailScreen(
                     }
                 },
                 actions = {
-                    if (loaded != null) {
+                    if (loaded != null && canEdit) {
                         IconButton(onClick = onEdit) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit checklist")
                         }
@@ -166,6 +169,7 @@ private fun ChecklistDetailContent(
 ) {
     val items = details.sortedItems
     val timeFormatter = rememberCalendarTimeFormatter()
+    val canEdit = LocalCanEdit.current
 
     LazyColumn(
         // imePadding keeps the "New item" field above the keyboard.
@@ -197,7 +201,7 @@ private fun ChecklistDetailContent(
         if (items.isEmpty()) {
             item(key = "no-items") {
                 Text(
-                    text = "No items yet. Add one below.",
+                    text = if (canEdit) "No items yet. Add one below." else "No items yet.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
@@ -220,8 +224,10 @@ private fun ChecklistDetailContent(
         }
 
         // SRS 4.3.1: add an item at the bottom.
-        item(key = "add-item") {
-            AddItemField(onAdd = { title -> viewModel.addItem(details.checklist.id, title) })
+        if (canEdit) {
+            item(key = "add-item") {
+                AddItemField(onAdd = { title -> viewModel.addItem(details.checklist.id, title) })
+            }
         }
 
         // Linked events and vendors (SRS 4.2.4.4, 4.2.4.5). Tap one to open
@@ -310,6 +316,8 @@ private fun ChecklistItemRow(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    // Viewers see the items and their ticks, but can't change them.
+    val canEdit = LocalCanEdit.current
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         // The checkbox and text are one accessible checkbox.
@@ -318,13 +326,14 @@ private fun ChecklistItemRow(
                 .weight(1f)
                 .toggleable(
                     value = item.checked,
+                    enabled = canEdit,
                     role = Role.Checkbox,
                     onValueChange = { onToggle() }
                 )
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Checkbox(checked = item.checked, onCheckedChange = null)
+            Checkbox(checked = item.checked, onCheckedChange = null, enabled = canEdit)
             // SRS 4.3.4: the item is shown as normal text.
             Text(
                 text = item.title,
@@ -340,7 +349,7 @@ private fun ChecklistItemRow(
         }
 
         // ⋮ menu: rename (SRS 4.3.3), reorder (SRS 4.3.3.3), delete (SRS 4.3.2).
-        Box {
+        if (canEdit) Box {
             IconButton(onClick = { menuOpen = true }) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Options for ${item.title}")
             }

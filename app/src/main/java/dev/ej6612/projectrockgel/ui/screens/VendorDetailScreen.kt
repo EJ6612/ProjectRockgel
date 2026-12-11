@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.data.local.relation.VendorWithLinks
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.VendorDetailState
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
 
@@ -82,7 +83,8 @@ fun VendorDetailScreen(
                     }
                 },
                 actions = {
-                    if (loaded != null) {
+                    // A viewer in a wedding team can only look (SRS R11.1d).
+                    if (loaded != null && LocalCanEdit.current) {
                         IconButton(onClick = onEdit) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit vendor")
                         }

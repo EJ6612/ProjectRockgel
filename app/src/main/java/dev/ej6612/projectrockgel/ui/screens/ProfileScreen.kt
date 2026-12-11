@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -59,18 +60,23 @@ private object AboutInfo {
 /**
  * The Profile tab (SRS 6): the couple's info, app theme, backups, and About section.
  *
+ * @param teamCouple for a coordinator or viewer in a wedding team, the
+ *   couple's names from the team, e.g. "Alex & Sam"; null otherwise.
  * @param onEditProfile opens the dedicated edit profile screen.
  * @param onOpenBackup opens the Backup & restore screen.
  * @param onOpenSync opens the Partner sync screen.
+ * @param onOpenSharing opens the Wedding team screen.
  * @param onOpenLibraries opens the list of open-source libraries.
  * @param onOpenDiagnostics opens the "send diagnostics" screen.
  */
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel,
+    teamCouple: String? = null,
     onEditProfile: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenSharing: () -> Unit,
     onOpenLibraries: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -79,11 +85,13 @@ fun ProfileScreen(
 
     ProfileContent(
         profile = profile,
+        teamCouple = teamCouple,
         themeMode = themeMode,
         onThemeModeChange = viewModel::setThemeMode,
         onEditProfile = onEditProfile,
         onOpenBackup = onOpenBackup,
         onOpenSync = onOpenSync,
+        onOpenSharing = onOpenSharing,
         onOpenLibraries = onOpenLibraries,
         onOpenDiagnostics = onOpenDiagnostics
     )
@@ -98,11 +106,13 @@ fun ProfileScreen(
 @Composable
 private fun ProfileContent(
     profile: UserProfile?,
+    teamCouple: String?,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onEditProfile: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenSharing: () -> Unit,
     onOpenLibraries: () -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
@@ -119,7 +129,7 @@ private fun ProfileContent(
         )
 
         // SRS 6.1: the couple's basic info. Tapping the card opens the editor.
-        WeddingInfoCard(profile = profile, onClick = onEditProfile)
+        WeddingInfoCard(profile = profile, teamCouple = teamCouple, onClick = onEditProfile)
 
         // SRS 6.2.1: app theme.
         SectionHeader("Appearance")
@@ -138,6 +148,15 @@ private fun ProfileContent(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
             },
             modifier = Modifier.clickable(onClick = onOpenBackup)
+        )
+        ListItem(
+            headlineContent = { Text("Wedding team") },
+            supportingContent = { Text("Share your plan with your partner and team online") },
+            leadingContent = { Icon(Icons.Filled.Groups, contentDescription = null) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenSharing)
         )
         ListItem(
             headlineContent = { Text("Partner sync") },
@@ -170,10 +189,15 @@ private fun ProfileContent(
     }
 }
 
-/** Shows the partners' names and wedding date, or a prompt to add them. */
+/**
+ * Shows the partners' names and wedding date, or a prompt to add them. For
+ * a coordinator or viewer ([teamCouple] set), the couple's names and then
+ * the user's own.
+ */
 @Composable
 private fun WeddingInfoCard(
     profile: UserProfile?,
+    teamCouple: String?,
     onClick: () -> Unit
 ) {
     Card(
@@ -186,7 +210,7 @@ private fun WeddingInfoCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Your wedding",
+                    text = if (teamCouple != null) "The wedding" else "Your wedding",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -197,7 +221,7 @@ private fun WeddingInfoCard(
             // Nothing is shown in the body until the profile has loaded.
             if (profile != null) {
                 // Show whichever names are set, joined with "&".
-                val names = listOf(profile.yourName, profile.partnerName)
+                val names = teamCouple ?: listOf(profile.yourName, profile.partnerName)
                     .filter { it.isNotBlank() }
                     .joinToString(" & ")
 
@@ -206,6 +230,9 @@ private fun WeddingInfoCard(
                 } else {
                     if (names.isNotEmpty()) {
                         Text(text = names, style = MaterialTheme.typography.titleLarge)
+                    }
+                    if (teamCouple != null && profile.yourName.isNotBlank()) {
+                        Text("You: ${profile.yourName}", style = MaterialTheme.typography.bodyMedium)
                     }
 
                     val weddingDate = profile.weddingDate
@@ -350,11 +377,13 @@ private fun ProfileContentPreview() {
             partnerName = "Sam",
             weddingDate = LocalDate.of(2027, 4, 17)
         ),
+        teamCouple = null,
         themeMode = ThemeMode.System,
         onThemeModeChange = {},
         onEditProfile = {},
         onOpenBackup = {},
         onOpenSync = {},
+        onOpenSharing = {},
         onOpenLibraries = {},
         onOpenDiagnostics = {}
     )

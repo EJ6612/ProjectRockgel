@@ -38,6 +38,10 @@ interface SyncDao {
     @Query("SELECT * FROM sync_meta WHERE seq > :afterSeq AND device_id <> :exceptDevice ORDER BY seq")
     suspend fun changesSince(afterSeq: Long, exceptDevice: String): List<SyncMeta>
 
+    /** Changes [device] made after change number [afterSeq] (group sync sends only its own). */
+    @Query("SELECT * FROM sync_meta WHERE seq > :afterSeq AND device_id = :device ORDER BY seq")
+    suspend fun changesBy(afterSeq: Long, device: String): List<SyncMeta>
+
     @Query("SELECT * FROM sync_meta WHERE table_name = :table AND row_key = :key")
     suspend fun meta(table: String, key: String): SyncMeta?
 

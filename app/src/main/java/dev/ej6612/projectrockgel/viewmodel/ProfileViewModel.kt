@@ -77,7 +77,9 @@ class ProfileViewModelFactory(
  */
 class ProfileEditViewModel(
     private val repository: UserPreferencesRepository,
-    private val pairing: StateFlow<SyncPairing?> = MutableStateFlow(null)
+    private val pairing: StateFlow<SyncPairing?> = MutableStateFlow(null),
+    /** True for a coordinator or viewer in a wedding team, who only give their own name. */
+    val nameOnly: StateFlow<Boolean> = MutableStateFlow(false)
 ) : ViewModel() {
 
     /**
@@ -107,6 +109,10 @@ class ProfileEditViewModel(
 
     val hasUnsavedChanges: Boolean
         get() = isLoaded && form != initialForm
+
+    /** True if the form has everything required (only a name, for [nameOnly]). */
+    val isFormComplete: Boolean
+        get() = form.isCompleteFor(nameOnly.value)
 
     init {
         // Read the current profile once. first() takes a single value
@@ -145,6 +151,26 @@ class ProfileEditViewModel(
         form = profile
     }
 
+    private var followingTeam = false
+
+    /**
+     * After joining a wedding team: the team's first sync saves the
+     * partner's name and the wedding date, a moment later. Fills them into
+     * the form as they arrive, unless the user has typed them already.
+     */
+    fun followTeamDetails() {
+        if (followingTeam) return
+        followingTeam = true
+        viewModelScope.launch {
+            repository.profile.collect { stored ->
+                form = form.copy(
+                    partnerName = form.partnerName.ifBlank { stored.partnerName },
+                    weddingDate = form.weddingDate ?: stored.weddingDate
+                )
+            }
+        }
+    }
+
     /** Sets the wedding day (SRS 5.2.3, 6.1.3). */
     fun setWeddingDate(date: LocalDate) {
         form = form.copy(weddingDate = date)
@@ -156,11 +182,15 @@ class ProfileEditViewModel(
      */
     fun save(onSaved: () -> Unit) {
         val current = form
-        if (!current.isComplete || isSaving) return
+        if (!isFormComplete || isSaving) return
 
         isSaving = true
         viewModelScope.launch {
-            repository.updateProfile(current)
+            if (nameOnly.value) {
+                repository.setYourName(current.yourName)
+            } else {
+                repository.updateProfile(current)
+            }
             onSaved()
         }
     }
@@ -168,13 +198,14 @@ class ProfileEditViewModel(
 
 class ProfileEditViewModelFactory(
     private val repository: UserPreferencesRepository,
-    private val pairing: StateFlow<SyncPairing?> = MutableStateFlow(null)
+    private val pairing: StateFlow<SyncPairing?> = MutableStateFlow(null),
+    private val nameOnly: StateFlow<Boolean> = MutableStateFlow(false)
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(ProfileEditViewModel::class.java)) {
-            return ProfileEditViewModel(repository, pairing) as T
+            return ProfileEditViewModel(repository, pairing, nameOnly) as T
         }
 
         throw IllegalArgumentException("Unknown ViewModel class")

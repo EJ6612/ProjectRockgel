@@ -33,6 +33,7 @@ import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
 import dev.ej6612.projectrockgel.ui.calendar.formatShortDate
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
 
 /**
@@ -52,8 +53,11 @@ fun ChecklistsScreen(
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddChecklist) {
-                Icon(Icons.Filled.Add, contentDescription = "Add checklist")
+            // A viewer in a wedding team can only look (SRS R11.1d).
+            if (LocalCanEdit.current) {
+                FloatingActionButton(onClick = onAddChecklist) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add checklist")
+                }
             }
         }
     ) { innerPadding ->

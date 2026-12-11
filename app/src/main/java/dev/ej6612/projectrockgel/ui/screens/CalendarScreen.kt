@@ -101,6 +101,7 @@ import dev.ej6612.projectrockgel.ui.calendar.buildDaySchedule
 import dev.ej6612.projectrockgel.ui.calendar.formatEditorDate
 import dev.ej6612.projectrockgel.ui.calendar.readableTextColorOn
 import dev.ej6612.projectrockgel.ui.calendar.rememberCalendarTimeFormatter
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.CalendarUiState
 import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import kotlinx.coroutines.delay
@@ -174,6 +175,8 @@ fun CalendarScreen(
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     val today = rememberToday()
     val scope = rememberCoroutineScope()
+    // A viewer in a wedding team can only look (SRS R11.1d).
+    val canEdit = LocalCanEdit.current
 
     // The day on START_PAGE: the day the calendar was first opened. Fixed
     // (and kept across screen rotation) so each page always means the same day.
@@ -204,8 +207,10 @@ fun CalendarScreen(
         floatingActionButton = {
             // SRS 2.3.1.2 and 2.3.2.4: floating "create new event" button
             // (SRS 2.2.1: add a new event), starting on the day being shown.
-            FloatingActionButton(onClick = { onAddEvent(shownDate, null) }) {
-                Icon(Icons.Filled.Add, contentDescription = "Add event")
+            if (canEdit) {
+                FloatingActionButton(onClick = { onAddEvent(shownDate, null) }) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add event")
+                }
             }
         }
     ) { innerPadding ->
@@ -255,8 +260,10 @@ fun CalendarScreen(
                     onShowEverything = viewModel::showEverything
                 )
                 // SRS 2.4.5.2: opens the floating categories window.
-                IconButton(onClick = { showCategories = true }) {
-                    Icon(Icons.Filled.Category, contentDescription = "Categories")
+                if (canEdit) {
+                    IconButton(onClick = { showCategories = true }) {
+                        Icon(Icons.Filled.Category, contentDescription = "Categories")
+                    }
                 }
             }
 
@@ -290,7 +297,7 @@ fun CalendarScreen(
     }
 
     // SRS 2.4.5: floating categories window.
-    if (showCategories) {
+    if (showCategories && canEdit) {
         CategoriesDialog(
             categories = uiState.categories,
             onSave = viewModel::saveCategory,
@@ -789,6 +796,8 @@ private fun DayTimeline(
     val density = LocalDensity.current
     val pxPerMinute = with(density) { HOUR_HEIGHT.toPx() } / 60f
     val scrollState = rememberScrollState()
+    // Viewers can't add events by tapping the grid.
+    val canEdit = LocalCanEdit.current
 
     // Where the "Create new event" block starts, in minutes from midnight;
     // null when there isn't one.
@@ -853,8 +862,9 @@ private fun DayTimeline(
                     .fillMaxSize()
                     // Taps on empty space. Event and reminder blocks handle
                     // their own taps first, so these are only the gaps.
-                    .pointerInput(selectedDate, pxPerMinute) {
+                    .pointerInput(selectedDate, pxPerMinute, canEdit) {
                         detectTapGestures { offset ->
+                            if (!canEdit) return@detectTapGestures
                             newEventMinute = if (newEventMinute != null) {
                                 null // a tap outside the block removes it
                             } else {
@@ -1034,6 +1044,8 @@ private fun EventBlock(
     val currentOnShowDay by rememberUpdatedState(onShowDay)
     // Where the block is on screen, for picking it up.
     val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    // Viewers can't move events.
+    val canEdit = LocalCanEdit.current
 
     EventBlockSurface(
         event = placed.event,
@@ -1043,7 +1055,8 @@ private fun EventBlock(
         modifier = modifier
             .alpha(if (isHeld) 0f else 1f)
             .onGloballyPositioned { coordinates[0] = it }
-            .pointerInput(placed.event.id) {
+            .pointerInput(placed.event.id, canEdit) {
+                if (!canEdit) return@pointerInput
                 // Waits for a press and hold. A tap or a scroll ends it first.
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1059,7 +1072,7 @@ private fun EventBlock(
             // dragging.
             .semantics(mergeDescendants = true) {
                 stateDescription = "${category.name} category"
-                customActions = listOf(
+                if (canEdit) customActions = listOf(
                     CustomAccessibilityAction("Move 15 minutes earlier") {
                         currentOnMove(-DRAG_SNAP_MINUTES.toLong())
                         true

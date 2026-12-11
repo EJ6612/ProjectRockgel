@@ -47,6 +47,7 @@ fun ProfileEditScreen(
 ) {
     val form = viewModel.form
     val partnerNameLocked by viewModel.partnerNameLocked.collectAsStateWithLifecycle()
+    val nameOnly by viewModel.nameOnly.collectAsStateWithLifecycle()
 
     // Saveable so the dialog survives screen rotation.
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
@@ -80,7 +81,7 @@ fun ProfileEditScreen(
                 actions = {
                     TextButton(
                         onClick = {
-                            if (form.isComplete) {
+                            if (viewModel.isFormComplete) {
                                 viewModel.save(onSaved = onClose)
                             } else {
                                 showErrors = true
@@ -120,7 +121,8 @@ fun ProfileEditScreen(
                     onPartnerNameChange = viewModel::updatePartnerName,
                     onWeddingDateChange = viewModel::setWeddingDate,
                     showErrors = showErrors,
-                    partnerNameLocked = partnerNameLocked
+                    partnerNameLocked = partnerNameLocked,
+                    nameOnly = nameOnly
                 )
             }
         }

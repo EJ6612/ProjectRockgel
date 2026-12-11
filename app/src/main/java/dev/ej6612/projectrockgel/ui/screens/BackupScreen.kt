@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.backup.BackupCrypto
 import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
 import dev.ej6612.projectrockgel.viewmodel.RestoreState
 import java.time.Instant
@@ -200,11 +201,17 @@ fun BackupScreen(viewModel: BackupViewModel, onBack: () -> Unit) {
 
             // ---- Restore (SRS 7.2, test g.b) ----
             BackupSectionHeader("Restore")
+            // Restoring changes the plan, which a viewer in a wedding team can't (SRS R11.1d).
+            val canEdit = LocalCanEdit.current
             Text(
-                "Restoring replaces everything in the app with what is in the backup.",
+                if (canEdit) {
+                    "Restoring replaces everything in the app with what is in the backup."
+                } else {
+                    "As a viewer in a wedding team, you get the plan from the team, not from a backup."
+                },
                 style = MaterialTheme.typography.bodyMedium
             )
-            OutlinedButton(
+            if (canEdit) OutlinedButton(
                 onClick = { confirmRestore = true },
                 enabled = viewModel.restoreState == RestoreState.Idle,
                 modifier = Modifier.fillMaxWidth()

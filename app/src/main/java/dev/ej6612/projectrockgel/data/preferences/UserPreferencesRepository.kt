@@ -52,6 +52,14 @@ data class UserProfile(
         get() = yourName.isNotBlank() &&
                 partnerName.isNotBlank() &&
                 weddingDate != null
+
+    /**
+     * True once the required information is filled in. [nameOnly] for a
+     * coordinator or viewer in a wedding team, who only gives their own
+     * name: the couple's names and the date are the team's (SRS R11.2c).
+     */
+    fun isCompleteFor(nameOnly: Boolean): Boolean =
+        if (nameOnly) yourName.isNotBlank() else isComplete
 }
 
 /** How often automatic backups run (SRS 7.1). */
@@ -172,6 +180,11 @@ class UserPreferencesRepository private constructor(
             }
             writeProfile(prefs, profile)
         }
+    }
+
+    /** Saves only the user's own name (a coordinator or viewer in a wedding team). */
+    suspend fun setYourName(name: String) {
+        dataStore.edit { prefs -> prefs[Keys.YOUR_NAME] = name.trim() }
     }
 
     /**
