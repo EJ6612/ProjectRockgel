@@ -1,7 +1,5 @@
 package dev.ej6612.projectrockgel.ui.screens
 
-import android.Manifest
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,12 +24,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,8 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,7 +51,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.R
-import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.sync.group.GroupState
 import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
@@ -68,24 +60,23 @@ import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import kotlinx.coroutines.delay
 
 /**
- * The pages of onboarding. Welcome, Details and Notifications are the usual
- * order; Invite and Waiting are the way in for someone with an invite link
+ * The pages of onboarding. Welcome then Details is the usual order; Invite and Waiting are the way in for someone with an invite link
  * (SRS R11.2c), who goes on to Details once approved. Account signs in, for
  * a partner's or coordinator's invite or to carry on with an account's team
  * on a new phone (SRS R12). Team waits for that team's plan to arrive.
  */
-private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Waiting, Account, Team }
+private enum class OnboardingStep { Welcome, Details, Invite, Waiting, Account, Team }
 
 /**
  * The setup form shown the first time the app opens (SRS 5.1).
  *
- * Three pages:
+ * Two pages:
  * 1. Welcome, which also offers to restore a backup (SRS 5.3, 7.2).
  * 2. The couple's details: both names and the wedding date, all required
  *    (SRS 5.2).
- * 3. Asking for notification access, used for event reminders (SRS 1.3.1).
- *    Skipped on Android 12 and earlier, where apps don't need to ask, and
- *    when access was already given.
+ *
+ * Notification access (SRS 1.3.1) is asked for by MainActivity whenever the
+ * app starts, onboarding or not.
  *
  * Someone with an invite to a wedding team taps "I have an invite" on the
  * Welcome page instead: they paste the link and their name, agree to the
@@ -119,7 +110,6 @@ fun OnboardingScreen(
     joinViewModel: SharingViewModel,
     accountViewModel: AccountViewModel
 ) {
-    val context = LocalContext.current
     val group by joinViewModel.group.collectAsStateWithLifecycle()
     val pendingJoin by joinViewModel.pendingJoin.collectAsStateWithLifecycle()
     val joinStatus by joinViewModel.status.collectAsStateWithLifecycle()
@@ -185,14 +175,6 @@ fun OnboardingScreen(
     // Saves the profile, which finishes onboarding.
     val finish: () -> Unit = { viewModel.save(onSaved = {}) }
 
-    // After the details: ask for notifications if needed, else finish.
-    val afterDetails: () -> Unit = {
-        if (ReminderNotifications.needsPermission(context)) {
-            step = OnboardingStep.Notifications
-        } else {
-            finish()
-        }
-    }
 
     // Asked to join: wait for the answer. Approved: the team's sync fills in
     // what it can (the partner's name, the wedding date); the user checks the rest.
@@ -233,15 +215,9 @@ fun OnboardingScreen(
     // join: they skip the details page (also after a restart that lands there).
     LaunchedEffect(step, nameOnly, viewModel.isLoaded) {
         if (step == OnboardingStep.Details && nameOnly && viewModel.isLoaded && viewModel.isFormComplete) {
-            afterDetails()
+            finish()
         }
     }
-
-    // The system's "Allow notifications?" pop-up. Whatever the user answers,
-    // onboarding then finishes; they can change it later in phone Settings.
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { _ -> finish() }
 
     // Android's file picker, for restoring a backup. Any type is allowed,
     // because cloud apps don't always label .zip files the same way.
@@ -262,13 +238,10 @@ fun OnboardingScreen(
 
     // Back goes to the previous page. On the first page, and while waiting
     // for approval (Cancel ends that), it leaves the app as usual.
-    // A coordinator or viewer has no details page to go back to.
     BackHandler(
-        enabled = step != OnboardingStep.Welcome && step != OnboardingStep.Waiting &&
-                !(nameOnly && step == OnboardingStep.Notifications)
+        enabled = step != OnboardingStep.Welcome && step != OnboardingStep.Waiting
     ) {
         step = when (step) {
-            OnboardingStep.Notifications -> OnboardingStep.Details
             OnboardingStep.Account -> if (signInForInvite) OnboardingStep.Invite else OnboardingStep.Welcome
             else -> OnboardingStep.Welcome
         }
@@ -408,7 +381,7 @@ fun OnboardingScreen(
             // Wait until any saved details have been loaded into the form.
             primaryEnabled = viewModel.isLoaded && !viewModel.isSaving,
             onPrimary = {
-                if (!viewModel.isFormComplete) showErrors = true else afterDetails()
+                if (!viewModel.isFormComplete) showErrors = true else finish()
             },
             secondaryLabel = "Back",
             onSecondary = { step = OnboardingStep.Welcome }
@@ -424,24 +397,6 @@ fun OnboardingScreen(
                 nameOnly = nameOnly
             )
         }
-
-        OnboardingStep.Notifications -> OnboardingPage(
-            header = { PageIcon(Icons.Outlined.Notifications) },
-            title = "Stay on schedule",
-            body = "Allow notifications so the app can remind you before your events.",
-            primaryLabel = "Allow notifications",
-            primaryEnabled = !viewModel.isSaving,
-            onPrimary = {
-                // Only reached on Android 13+, see ReminderNotifications.needsPermission.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    finish()
-                }
-            },
-            secondaryLabel = "Not now",
-            onSecondary = finish
-        )
     }
 
     // An encrypted backup this phone has no code for (on a new phone, always).
@@ -583,18 +538,6 @@ private fun AppLogo() {
 }
 
 private val LOGO_SIZE = 112.dp
-
-/** A large icon in the theme's main colour, at the top of a page. */
-@Composable
-private fun PageIcon(icon: ImageVector) {
-    Icon(
-        imageVector = icon,
-        // Decorative: the title says what the page is about.
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(72.dp)
-    )
-}
 
 /** Ask for the team's plan this often while waiting for it. */
 private const val PLAN_POLL_MS = 15_000L

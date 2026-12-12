@@ -1,12 +1,15 @@
 package dev.ej6612.projectrockgel
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.ui.screens.AccountScreen
@@ -156,6 +160,11 @@ class MainActivity : ComponentActivity() {
     // it has been opened.
     private var pageToOpen by mutableStateOf<PageToOpen?>(null)
 
+    // The system's "Allow notifications?" pop-up (SRS 1.3.1). Whatever the
+    // user answers, the app carries on; reminders need it to show.
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -167,6 +176,16 @@ class MainActivity : ComponentActivity() {
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (savedInstanceState == null && !launchedFromRecents) {
             pageToOpen = PageToOpen.from(intent) ?: PageToOpen.fromInviteLink(this, intent)
+        }
+
+        // Every start, onboarding or not, asks for notification access while
+        // it isn't given, on Android 13+ where apps must ask. Not again after
+        // a rotation. Android itself stops showing the pop-up once the user
+        // has said no twice; Settings can still turn it on.
+        if (savedInstanceState == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ReminderNotifications.needsPermission(this)
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
         val preferencesRepository = UserPreferencesRepository.getInstance(applicationContext)
