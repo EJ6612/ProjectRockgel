@@ -9,7 +9,7 @@ import dev.ej6612.projectrockgel.data.WeddingColourRepository
 import dev.ej6612.projectrockgel.model.WeddingColour
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -21,14 +21,13 @@ import kotlinx.coroutines.launch
  */
 class WeddingColoursViewModel(private val repository: WeddingColourRepository) : ViewModel() {
 
-    /** The saved colours; null until they have been read. */
-    val colours: StateFlow<List<WeddingColour>?> = repository.colours
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    /** The ID of the accent colour; null for the usual colours. */
-    val accentId: StateFlow<String?> = repository.accent
-        .map { it?.id }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    /**
+     * The saved colours and the accent's ID (null for the usual colours),
+     * read together so neither shows before the other; null until read.
+     */
+    val state: StateFlow<WeddingColoursState?> = combine(repository.colours, repository.accent) { colours, accent ->
+        WeddingColoursState(colours, accent?.id)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
      * Adds [colour], and makes it the accent if [makeAccent]. Nothing is
@@ -63,6 +62,8 @@ class WeddingColoursViewModel(private val repository: WeddingColourRepository) :
         viewModelScope.launch { repository.setAccent(id) }
     }
 }
+
+data class WeddingColoursState(val colours: List<WeddingColour>, val accentId: String?)
 
 class WeddingColoursViewModelFactory(
     private val repository: WeddingColourRepository

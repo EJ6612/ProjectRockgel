@@ -49,7 +49,7 @@ object Tones {
      */
     fun tone(hue: Double, chroma: Double, tone: Double): Int {
         val lightness = toneToLightness(tone)
-        if (toRgb(lightness, chroma, hue) != null) return pack(toRgb(lightness, chroma, hue)!!)
+        toRgb(lightness, chroma, hue)?.let { return pack(it) }
         // The most chroma that fits, found by halving the gap.
         var low = 0.0
         var high = chroma

@@ -7,10 +7,10 @@ import dev.ej6612.projectrockgel.data.local.entity.EventVendorCrossRef
 import dev.ej6612.projectrockgel.data.local.entity.VendorChecklistCrossRef
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
 import dev.ej6612.projectrockgel.model.Category
+import dev.ej6612.projectrockgel.model.ColourHex
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.Vendor
 import dev.ej6612.projectrockgel.model.WeddingColour
-import dev.ej6612.projectrockgel.model.ColourHex
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem

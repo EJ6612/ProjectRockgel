@@ -81,13 +81,12 @@ fun WeddingColoursSection(modifier: Modifier = Modifier) {
     val viewModel: WeddingColoursViewModel = viewModel(
         factory = WeddingColoursViewModelFactory(WeddingColourRepository.create(context))
     )
-    val colours by viewModel.colours.collectAsStateWithLifecycle()
-    val accentId by viewModel.accentId.collectAsStateWithLifecycle()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     // Nothing to show until the saved colours are read, so a full list
     // never flashes up as empty.
-    colours?.let {
+    state?.let { (colours, accentId) ->
         WeddingColoursEditor(
-            colours = it,
+            colours = colours,
             accentId = accentId,
             canEdit = LocalCanEdit.current,
             onAdd = viewModel::add,
@@ -179,16 +178,22 @@ private fun WeddingColoursEditor(
 
     when (val open = form) {
         null -> Unit
-        ColourForm.New -> WeddingColourDialog(
-            initial = null,
-            isAccent = false,
-            onSave = { color, name, makeAccent ->
-                onAdd(WeddingColour(color = color, name = name), makeAccent)
-                form = null
-            },
-            onRemove = null,
-            onDismiss = { form = null }
-        )
+        ColourForm.New -> if (full || !canEdit) {
+            // Filled meanwhile, e.g. by a partner's colours arriving: the new
+            // one would be refused, so close the form rather than lose it quietly.
+            LaunchedEffect(open) { form = null }
+        } else {
+            WeddingColourDialog(
+                initial = null,
+                isAccent = false,
+                onSave = { color, name, makeAccent ->
+                    onAdd(WeddingColour(color = color, name = name), makeAccent)
+                    form = null
+                },
+                onRemove = null,
+                onDismiss = { form = null }
+            )
+        }
         is ColourForm.Edit -> {
             val colour = colours.firstOrNull { it.id == open.id }
             if (colour == null || !canEdit) {
@@ -316,6 +321,9 @@ private val PresetColours: List<PresetColour> = listOf(
     PresetColour(0xFFB57EDC.toInt(), "Lavender")
 )
 
+/** What a new colour starts as. */
+private val DefaultPreset = PresetColours.first { it.name == "Sage" }
+
 /**
  * The form for one colour: a preset, sliders or a hex code, an optional
  * name, and whether it is the app's accent.
@@ -333,14 +341,14 @@ private fun WeddingColourDialog(
     onRemove: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
-    val start = initial?.color ?: PresetColours[7].color
+    val start = initial?.color ?: DefaultPreset.color
     val startHsl = rgbToHsl(start)
     var color by rememberSaveable { mutableIntStateOf(start) }
     var hue by rememberSaveable { mutableFloatStateOf(startHsl[0]) }
     var saturation by rememberSaveable { mutableFloatStateOf(startHsl[1]) }
     var lightness by rememberSaveable { mutableFloatStateOf(startHsl[2]) }
     var hexText by rememberSaveable { mutableStateOf(ColourHex.format(start)) }
-    var name by rememberSaveable { mutableStateOf(initial?.name ?: PresetColours[7].name) }
+    var name by rememberSaveable { mutableStateOf(initial?.name ?: DefaultPreset.name) }
     var makeAccent by rememberSaveable { mutableStateOf(isAccent) }
 
     // The sliders and the hex code show the same colour: each sets the other.
