@@ -186,6 +186,12 @@ fun OnboardingScreen(
                     step = OnboardingStep.Details
                 } else if (step == OnboardingStep.Account) {
                     step = OnboardingStep.Team
+                } else if (step == OnboardingStep.Details && group?.waitsForPlan() == true &&
+                    !viewModel.hasUnsavedChanges
+                ) {
+                    // The account's team reached this phone after the details
+                    // page opened, and nothing was typed yet: wait for its plan.
+                    step = OnboardingStep.Team
                 }
             }
             pendingJoin != null && step == OnboardingStep.Invite -> step = OnboardingStep.Waiting
