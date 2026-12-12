@@ -696,6 +696,46 @@ class GroupClient(
         update(state.copy(removed = true, endReason = state.endReason ?: EndReason.Left))
     }
 
+    // ---- A team no phone has the plan of (R12.3) ----
+
+    /**
+     * The other accounts the server lists on the team's group mailbox, for a
+     * device still waiting for its first snapshot: whoever might yet have
+     * the plan. Their usernames come from the server, not the roster, which
+     * this device doesn't have.
+     */
+    fun otherAccounts(): List<CloudApi.MemberAccount> =
+        groupCall { api.members(key, groupSecret.mailboxId) }.accounts.filter { it.accountId != state.accountId }
+
+    /**
+     * Gives up waiting for a plan that no phone has, so the account can start
+     * the team again ("Starting again"). With nobody else on the server's
+     * member list, the old team is deleted from the server; otherwise only
+     * this device's readers go: the account stays on the old team's member
+     * list, and a partner can remove it there. This device then forgets
+     * the team; the caller takes it out of the keyring.
+     */
+    suspend fun abandon() = mutex.withLock {
+        if (state.removed) return@withLock
+        val others = try {
+            otherAccounts()
+        } catch (e: GroupMailboxGoneException) {
+            emptyList() // Already gone, or shut to this device.
+        }
+        if (others.isEmpty()) {
+            runCatching { api.deleteMailbox(key, groupSecret.mailboxId) }
+        } else {
+            state.groupReader?.let { reader ->
+                runCatching { api.removeReader(key, groupSecret.mailboxId, GroupCrypto.unb64(reader, ID_BYTES)) }
+            }
+        }
+        // The account's inbox stays: a new team uses it too.
+        state.inboxReader?.let { reader ->
+            runCatching { api.removeReader(key, inbox.inboxId, GroupCrypto.unb64(reader, ID_BYTES)) }
+        }
+        update(state.copy(removed = true, endReason = EndReason.Left))
+    }
+
     // Members who said they leave are removed by one partner's device, so two don't do it at once.
     private suspend fun removeLeavers(plan: PlanData) {
         if (state.role != Role.Partner || state.removal != null) return

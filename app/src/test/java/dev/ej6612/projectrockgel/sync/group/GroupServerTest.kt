@@ -396,6 +396,68 @@ class GroupServerTest {
     }
 
     @Test
+    fun startAgainWhenNoPhoneHasThePlan() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+
+        // Alice's team is only her; she reinstalls, so no phone has the plan.
+        val t = startTeam()
+        t.alicePlan.edit("events", "e1", "Ceremony")
+        t.alice.sync(t.alicePlan)
+        val freshPlan = MemoryPlan(newId(), "")
+        var freshAccount = signInAgain(t.aliceAccount, freshPlan)
+        val oldTeam = freshAccount.keyring.teams.single()
+        val waiting = GroupClient(GroupClient.fromKeyring(freshAccount, oldTeam), save = {})
+        waiting.sync(freshPlan)
+        assertTrue(waiting.state.roster.isEmpty())
+        assertTrue(waiting.otherAccounts().isEmpty())
+
+        // She starts again: nobody else is in it, so the old team is deleted from the server.
+        waiting.abandon()
+        assertTrue(waiting.state.removed)
+        freshAccount = Accounts.updateKeyring(freshAccount) { it.withoutTeam(oldTeam.server, oldTeam.memberId) }
+        assertTrue(Accounts.refreshKeyring(freshAccount).keyring.teams.isEmpty())
+        t.alice.sync(t.alicePlan)
+        assertTrue("the old team should be gone", t.alice.state.removed)
+
+        // A new team on the fresh phone, with the same account inbox, takes a partner.
+        freshPlan.name = "Alice"
+        val again = GroupClient(GroupClient.createServerGroup(freshAccount, "Alice", sentUpToSeq = 0), save = {})
+        freshPlan.edit("events", "e2", "Dinner")
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        val bob = join(again, freshPlan, bobPlan, Role.Partner, newAccount(bobPlan))
+        bob.sync(bobPlan)
+        assertEquals(listOf("Alice", "Bob"), bob.state.roster.map { it.name })
+        assertEquals(mapOf("e2" to "Dinner"), bobPlan.titles())
+    }
+
+    @Test
+    fun startingAgainKeepsATeamOthersAreIn() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+
+        val t = startTeam()
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        var bobAccount = newAccount(bobPlan)
+        val bob = join(t.alice, t.alicePlan, bobPlan, Role.Partner, bobAccount)
+        bobAccount = keep(bobAccount, bob)
+        bob.sync(bobPlan)
+        t.alice.sync(t.alicePlan)
+
+        // Bob reinstalls; the dialog names Alice, whose phone might have the plan.
+        val freshPlan = MemoryPlan(newId(), "")
+        val freshAccount = signInAgain(bobAccount, freshPlan)
+        val waiting = GroupClient(GroupClient.fromKeyring(freshAccount, freshAccount.keyring.teams.single()), save = {})
+        waiting.sync(freshPlan)
+        assertEquals(listOf(t.aliceAccount.username), waiting.otherAccounts().map { it.username })
+
+        // He starts again anyway: Alice's team carries on.
+        waiting.abandon()
+        t.alicePlan.edit("events", "e1", "Ceremony")
+        t.alice.sync(t.alicePlan)
+        assertTrue(!t.alice.state.removed)
+        assertEquals(listOf("Alice", "Bob"), t.alice.state.roster.map { it.name })
+    }
+
+    @Test
     fun approvalPasswordAndKeyring() {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
         val phonePlan = MemoryPlan(newId(), "Erin")

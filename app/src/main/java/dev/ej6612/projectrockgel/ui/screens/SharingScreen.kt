@@ -370,6 +370,36 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
         return
     }
 
+    // Signed in on this phone, and the team's plan hasn't come from another phone yet.
+    if (group.roster.isEmpty() && group.accountId != null) {
+        var askStartAgain by rememberSaveable { mutableStateOf(false) }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Waiting for your wedding plan", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Your plan comes from your partner's phone, or another phone you're signed in on. " +
+                            "It arrives once Rockgel is open on one of them."
+                )
+                Button(onClick = viewModel::syncNow, enabled = !status.busy) { Text("Check now") }
+                TextButton(onClick = { askStartAgain = true }, enabled = !status.busy) {
+                    Text("No phone has the plan?")
+                }
+            }
+        }
+        if (askStartAgain) {
+            StartAgainDialog(
+                role = group.role,
+                loadOthers = viewModel::othersInWaitingTeam,
+                onConfirm = {
+                    askStartAgain = false
+                    viewModel.startTeamAgain()
+                },
+                onDismiss = { askStartAgain = false }
+            )
+        }
+        return
+    }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("You're the ${roleName(group.role).lowercase()}", style = MaterialTheme.typography.titleMedium)
@@ -568,6 +598,70 @@ private fun InviteRoleDialog(onPick: (Role) -> Unit, onDismiss: () -> Unit) {
 }
 
 // ---- Pieces ----
+
+/**
+ * Asks before giving up on a team whose plan no phone has (R12.3). The plan
+ * only ever lived on the team's phones, so it can't be brought back: a
+ * partner gets a new team on this phone and invites the others again; a
+ * coordinator asks the couple for a new invite. Names the team's other
+ * accounts, whose phones might still have the plan.
+ *
+ * @param loadOthers the other accounts' usernames, or null if the server can't be reached.
+ */
+@Composable
+internal fun StartAgainDialog(
+    role: Role,
+    loadOthers: suspend () -> List<String>?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var loaded by remember { mutableStateOf(false) }
+    var others by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(Unit) {
+        others = loadOthers()
+        loaded = true
+    }
+    val partner = role == Role.Partner
+    val found = others
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (partner) "Start the team again?" else "Leave this team?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    !loaded -> Text("Checking who else is in your team…")
+                    found == null -> Text("Couldn't reach the server. Check your connection and try again.")
+                    found.isEmpty() -> Text(
+                        "Nobody else is in this team, so its plan was only on your old phone, and can't be " +
+                                "brought back."
+                    )
+                    else -> Text(
+                        "Also in this team: ${found.joinToString(", ")}. If one of their phones still has the " +
+                                "plan, open Rockgel on it instead, and the plan arrives here."
+                    )
+                }
+                if (loaded && found != null) {
+                    Text(
+                        if (partner) {
+                            "Starting again gives you a new, empty team on this phone. " +
+                                    (if (found.isEmpty()) "The old one is deleted from the server."
+                                    else "Invite the others to it. Anyone who still has the old team can remove you from it.")
+                        } else {
+                            "This phone leaves the team. Ask the couple for a new invite."
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = loaded && found != null) {
+                Text(if (partner) "Start again" else "Leave")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
 
 @Composable
 private fun SectionTitle(text: String) {

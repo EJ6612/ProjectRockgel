@@ -175,8 +175,10 @@ class GroupSyncManager private constructor(private val context: Context) {
      * Creates a server-first group on the account's server, with this
      * device's member as its first partner (R12.1a: partners have accounts).
      */
-    fun createGroup() = launchStep {
-        if (store.group.value != null) return@launchStep
+    fun createGroup() = launchStep { createGroupLocked() }
+
+    private suspend fun createGroupLocked() {
+        if (store.group.value != null) return
         val account = accounts.account.value ?: throw ProblemException("Sign in or create an account first.")
         checkServer(account.server)
         val name = plan.myName()
@@ -188,6 +190,44 @@ class GroupSyncManager private constructor(private val context: Context) {
         )
         store.saveGroup(state)
         keepInKeyring()
+    }
+
+    // ---- Starting again: a team no phone has the plan of (R12.3) ----
+
+    /**
+     * For a phone waiting for its team's plan: the usernames of the team's
+     * other accounts, who might still have it. Null while the server can't
+     * be reached.
+     */
+    suspend fun othersInWaitingTeam(): List<String>? = withContext(Dispatchers.IO) {
+        val client = currentClient() ?: return@withContext null
+        if (client.state.roster.isNotEmpty()) return@withContext null
+        try {
+            client.otherAccounts().map { it.username }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Gives up on a team whose plan no phone has, and starts it again on this
+     * phone: the old team leaves the keyring, and a partner gets a new team
+     * with this phone in it, to invite the others to again. A coordinator
+     * needs a new invite instead, so is left with no team.
+     */
+    fun startTeamAgain() = launchStep {
+        val client = currentClient() ?: return@launchStep
+        val state = client.state
+        if (state.roster.isNotEmpty()) return@launchStep // The plan came after all.
+        val account = accounts.account.value ?: throw ProblemException("Sign in first.")
+        client.abandon()
+        accounts.saveAccount(Accounts.updateKeyring(account) { it.withoutTeam(state.group.server, state.myId) })
+        store.clearGroup()
+        this.client = null
+        _status.value = SharingStatus()
+        if (state.role == Role.Partner) createGroupLocked()
     }
 
     // ---- Inviting (R11.2) ----

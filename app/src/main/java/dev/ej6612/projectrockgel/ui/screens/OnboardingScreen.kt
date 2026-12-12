@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.sync.group.GroupState
+import dev.ej6612.projectrockgel.sync.group.Role
 import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
@@ -204,8 +205,13 @@ fun OnboardingScreen(
     // a complete profile ends onboarding (MainActivity); details the team
     // doesn't have are asked for. The pause lets the plan's details save.
     val planArrived = group?.roster?.isNotEmpty() == true
-    LaunchedEffect(step, planArrived) {
+    LaunchedEffect(step, planArrived, group == null) {
         if (step != OnboardingStep.Team) return@LaunchedEffect
+        // Left the team (a coordinator starting again): the details are asked for.
+        if (group == null) {
+            step = OnboardingStep.Details
+            return@LaunchedEffect
+        }
         if (planArrived) {
             delay(PLAN_SETTLE_MS)
             if (!viewModel.isFormComplete) step = OnboardingStep.Details
@@ -377,6 +383,24 @@ fun OnboardingScreen(
             secondaryLabel = "Enter details myself",
             onSecondary = { step = OnboardingStep.Details }
         ) {
+            // The old phone was the only one with the plan (R12.3).
+            var askStartAgain by rememberSaveable { mutableStateOf(false) }
+            TextButton(
+                onClick = { askStartAgain = true },
+                enabled = !joinStatus.busy,
+                modifier = Modifier.padding(top = 16.dp)
+            ) { Text("No phone has the plan?") }
+            if (askStartAgain) {
+                StartAgainDialog(
+                    role = group?.role ?: Role.Partner,
+                    loadOthers = joinViewModel::othersInWaitingTeam,
+                    onConfirm = {
+                        askStartAgain = false
+                        joinViewModel.startTeamAgain()
+                    },
+                    onDismiss = { askStartAgain = false }
+                )
+            }
             JoinProblem(joinStatus.problem, onDismiss = joinViewModel::dismissProblem)
         }
 
