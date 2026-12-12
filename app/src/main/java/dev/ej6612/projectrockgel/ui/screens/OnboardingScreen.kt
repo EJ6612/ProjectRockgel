@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -58,20 +59,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.notifications.ReminderNotifications
+import dev.ej6612.projectrockgel.sync.group.GroupState
 import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.RestoreState
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
+import kotlinx.coroutines.delay
 
 /**
  * The pages of onboarding. Welcome, Details and Notifications are the usual
  * order; Invite and Waiting are the way in for someone with an invite link
  * (SRS R11.2c), who goes on to Details once approved. Account signs in, for
  * a partner's or coordinator's invite or to carry on with an account's team
- * on a new phone (SRS R12).
+ * on a new phone (SRS R12). Team waits for that team's plan to arrive.
  */
-private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Waiting, Account }
+private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Waiting, Account, Team }
 
 /**
  * The setup form shown the first time the app opens (SRS 5.1).
@@ -92,7 +95,9 @@ private enum class OnboardingStep { Welcome, Details, Notifications, Invite, Wai
  * creates one, before asking (SRS R12.1).
  *
  * Someone with an account taps "Sign in to your account": their account's
- * team, if any, carries on on this phone (SRS R12.3).
+ * team, if any, carries on on this phone (SRS R12.3). They wait for the
+ * team's plan, which brings their names and the wedding date and so ends
+ * onboarding; if it lacks any of them, they fill them in on the details page.
  *
  * Nothing is saved until the last page. Saving a complete profile is what
  * ends onboarding: MainActivity then shows the full app (SRS testing b.f).
@@ -130,6 +135,7 @@ fun OnboardingScreen(
         mutableStateOf(
             when {
                 joinViewModel.pendingJoin.value != null -> OnboardingStep.Waiting
+                joinViewModel.group.value?.waitsForPlan() == true -> OnboardingStep.Team
                 joinViewModel.group.value != null -> OnboardingStep.Details
                 else -> OnboardingStep.Welcome
             }
@@ -144,9 +150,15 @@ fun OnboardingScreen(
             accountStatus.waitingCode == null && !accountStatus.needsNewPassword
     LaunchedEffect(step, accountReady) {
         if (step == OnboardingStep.Account && accountReady) {
-            // The account's team, if it has one, comes from its keyring and
-            // moves this page on to Details (below).
-            step = if (signInForInvite) OnboardingStep.Invite else OnboardingStep.Details
+            // The account's team, if it has one, comes from its keyring, a
+            // moment after signing in: wait for its plan rather than ask.
+            val signedIn = account
+            val hasTeam = signedIn != null && signedIn.keyring.teams.any { it.server == signedIn.server }
+            step = when {
+                signInForInvite -> OnboardingStep.Invite
+                hasTeam || group != null -> OnboardingStep.Team
+                else -> OnboardingStep.Details
+            }
         }
     }
 
@@ -160,7 +172,7 @@ fun OnboardingScreen(
     }
 
     // While waiting, the answer is checked every few seconds.
-    if (step == OnboardingStep.Waiting) {
+    if (step == OnboardingStep.Waiting || step == OnboardingStep.Team) {
         DisposableEffect(Unit) {
             joinViewModel.screenShown(true)
             onDispose { joinViewModel.screenShown(false) }
@@ -188,13 +200,32 @@ fun OnboardingScreen(
         when {
             group != null -> {
                 viewModel.followTeamDetails()
-                if (step == OnboardingStep.Invite || step == OnboardingStep.Waiting || step == OnboardingStep.Account) {
+                if (step == OnboardingStep.Invite || step == OnboardingStep.Waiting) {
                     step = OnboardingStep.Details
+                } else if (step == OnboardingStep.Account) {
+                    step = OnboardingStep.Team
                 }
             }
             pendingJoin != null && step == OnboardingStep.Invite -> step = OnboardingStep.Waiting
             // Declined, cancelled or expired: back to the link, with the problem shown.
             pendingJoin == null && step == OnboardingStep.Waiting -> step = OnboardingStep.Invite
+        }
+    }
+
+    // Waiting for the team's plan: ask for it every so often. Once it's here,
+    // a complete profile ends onboarding (MainActivity); details the team
+    // doesn't have are asked for. The pause lets the plan's details save.
+    val planArrived = group?.roster?.isNotEmpty() == true
+    LaunchedEffect(step, planArrived) {
+        if (step != OnboardingStep.Team) return@LaunchedEffect
+        if (planArrived) {
+            delay(PLAN_SETTLE_MS)
+            if (!viewModel.isFormComplete) step = OnboardingStep.Details
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(PLAN_POLL_MS)
+            if (!joinViewModel.status.value.busy) joinViewModel.syncNow()
         }
     }
 
@@ -353,6 +384,20 @@ fun OnboardingScreen(
             }
         ) {
             pendingJoin?.let { CodeText(it.code) }
+            JoinProblem(joinStatus.problem, onDismiss = joinViewModel::dismissProblem)
+        }
+
+        OnboardingStep.Team -> OnboardingPage(
+            header = { CircularProgressIndicator() },
+            title = "Getting your wedding plan",
+            body = "Your plan comes from your partner's phone, or another phone you're signed in on. " +
+                    "It arrives once Rockgel is open on one of them.",
+            primaryLabel = "Check now",
+            primaryEnabled = !joinStatus.busy,
+            onPrimary = joinViewModel::syncNow,
+            secondaryLabel = "Enter details myself",
+            onSecondary = { step = OnboardingStep.Details }
+        ) {
             JoinProblem(joinStatus.problem, onDismiss = joinViewModel::dismissProblem)
         }
 
@@ -550,3 +595,12 @@ private fun PageIcon(icon: ImageVector) {
         modifier = Modifier.size(72.dp)
     )
 }
+
+/** Ask for the team's plan this often while waiting for it. */
+private const val PLAN_POLL_MS = 15_000L
+
+/** Time for a just-arrived plan's names and date to save. */
+private const val PLAN_SETTLE_MS = 2_000L
+
+/** An account's team on a new phone, whose first copy of the plan hasn't arrived. */
+private fun GroupState.waitsForPlan(): Boolean = accountId != null && roster.isEmpty() && !removed

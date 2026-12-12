@@ -263,6 +263,8 @@ class GroupClient(
             }
             // Until the roster arrives in a snapshot, nothing on the group mailbox can be checked.
             if (state.roster.isNotEmpty()) applied += fetchGroup(plan)
+            // A new phone takes the member's own name from the roster.
+            state.member(state.myId)?.name?.let { plan.fillMyName(it) }
             if (state.role == Role.Partner && state.roster.isNotEmpty()) {
                 checkServerMembers(plan)
                 removeLeavers(plan)
@@ -508,6 +510,7 @@ class GroupClient(
         val signingKey = sender.deviceSigningKey(opened.deviceId) ?: return null
         if (!opened.verifiedBy(signingKey)) return null
         update(state.copy(roster = payload.roster, role = me.role))
+        plan.fillMyName(me.name)
         return applySnapshotPlan(payload, plan)
     }
 

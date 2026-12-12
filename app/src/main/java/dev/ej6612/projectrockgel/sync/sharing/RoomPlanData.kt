@@ -65,6 +65,10 @@ class RoomPlanData(
 
     override suspend fun setPartnerName(name: String) = preferences.applyPartnersOwnName(name)
 
+    override suspend fun fillMyName(name: String) {
+        if (name.isNotBlank() && preferences.profile.first().yourName.isBlank()) preferences.setYourName(name)
+    }
+
     companion object {
         /** True if [change] should replace this phone's version, ordered as group Stamps. */
         fun isNewer(change: SyncChange, local: SyncMeta?): Boolean {

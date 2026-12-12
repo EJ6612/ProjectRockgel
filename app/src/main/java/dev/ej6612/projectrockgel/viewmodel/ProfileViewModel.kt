@@ -155,7 +155,8 @@ class ProfileEditViewModel(
 
     /**
      * After joining a wedding team: the team's first sync saves the
-     * partner's name and the wedding date, a moment later. Fills them into
+     * user's own name (if this phone has none), the partner's name and the
+     * wedding date, a moment later. Fills them into
      * the form as they arrive, unless the user has typed them already.
      */
     fun followTeamDetails() {
@@ -164,6 +165,7 @@ class ProfileEditViewModel(
         viewModelScope.launch {
             repository.profile.collect { stored ->
                 form = form.copy(
+                    yourName = form.yourName.ifBlank { stored.yourName },
                     partnerName = form.partnerName.ifBlank { stored.partnerName },
                     weddingDate = form.weddingDate ?: stored.weddingDate
                 )

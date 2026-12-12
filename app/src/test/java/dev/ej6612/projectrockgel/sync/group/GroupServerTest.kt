@@ -75,6 +75,9 @@ class GroupServerTest {
         override suspend fun setPartnerName(name: String) {
             partnerName = name
         }
+        override suspend fun fillMyName(name: String) {
+            if (this.name.isBlank()) this.name = name
+        }
     }
 
     private fun newId() = GroupCrypto.b64(GroupCrypto.randomBytes(ID_BYTES))
@@ -292,7 +295,8 @@ class GroupServerTest {
 
         // Bob signs in on his tablet: the team comes from the keyring, the plan
         // from a snapshot his phone sends after the tablet's device-add (R12.4b).
-        val tabletPlan = MemoryPlan(newId(), "Bob")
+        // A fresh install: no name yet.
+        val tabletPlan = MemoryPlan(newId(), "")
         val tabletAccount = signInAgain(bobAccount, tabletPlan)
         val keyringTeam = tabletAccount.keyring.teams.single()
         assertEquals(bob.state.myId, keyringTeam.memberId)
@@ -306,6 +310,9 @@ class GroupServerTest {
         tablet.sync(tabletPlan)
         assertEquals(listOf("Alice", "Bob"), tablet.state.roster.map { it.name })
         assertEquals(alicePlan.titles(), tabletPlan.titles())
+        // The names come with the team, which ends onboarding.
+        assertEquals("Bob", tabletPlan.name)
+        assertEquals("Alice", tabletPlan.partnerName)
 
         // An edit on the tablet reaches Alice and Bob's phone, stamped with the tablet's id.
         tabletPlan.edit("events", "e2", "Rehearsal")

@@ -246,6 +246,12 @@ interface PlanData {
 
     /** Another partner's own name, which replaces the one typed on this phone (R11.5a). */
     suspend fun setPartnerName(name: String)
+
+    /**
+     * The member's own name from the team, for a phone that has none yet:
+     * a new phone signed in to an account already in a team (R12.3).
+     */
+    suspend fun fillMyName(name: String) {}
 }
 
 /** @property upToSeq the newest change number included. */
