@@ -78,10 +78,31 @@ object BackupCrypto {
     fun newSalt(): ByteArray = ByteArray(SALT_BYTES).also(random::nextBytes)
 
     /** Encrypts [plain] with [code]. Returns nonce (12 bytes) + ciphertext + tag (16 bytes). */
-    fun encrypt(plain: ByteArray, code: String, salt: ByteArray, iterations: Int): ByteArray {
+    fun encrypt(plain: ByteArray, code: String, salt: ByteArray, iterations: Int): ByteArray =
+        seal(plain, deriveKey(code, salt, iterations))
+
+    /**
+     * Encrypts [plain] with a 32-byte key used as it is: the account's
+     * backup key, for cloud backups (SRS R11.7h). Same layout as [encrypt].
+     */
+    fun encryptWithKey(plain: ByteArray, key: ByteArray): ByteArray = seal(plain, aesKey(key))
+
+    /**
+     * Decrypts what [encryptWithKey] made.
+     *
+     * @throws WrongRecoveryCodeException if the key is wrong or the data was changed.
+     */
+    fun decryptWithKey(sealed: ByteArray, key: ByteArray): ByteArray = open(sealed, aesKey(key))
+
+    private fun aesKey(key: ByteArray): SecretKeySpec {
+        require(key.size == KEY_BITS / 8) { "A backup key is 32 bytes" }
+        return SecretKeySpec(key, "AES")
+    }
+
+    private fun seal(plain: ByteArray, key: SecretKeySpec): ByteArray {
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, deriveKey(code, salt, iterations), GCMParameterSpec(TAG_BITS, nonce))
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))
         cipher.updateAAD(ASSOCIATED_DATA)
         return nonce + cipher.doFinal(plain)
     }
@@ -94,10 +115,15 @@ object BackupCrypto {
      */
     fun decrypt(sealed: ByteArray, code: String, salt: ByteArray, iterations: Int): ByteArray {
         if (sealed.size < NONCE_BYTES + TAG_BITS / 8) throw WrongRecoveryCodeException()
+        return open(sealed, deriveKey(code, salt, iterations))
+    }
+
+    private fun open(sealed: ByteArray, key: SecretKeySpec): ByteArray {
+        if (sealed.size < NONCE_BYTES + TAG_BITS / 8) throw WrongRecoveryCodeException()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
             Cipher.DECRYPT_MODE,
-            deriveKey(code, salt, iterations),
+            key,
             GCMParameterSpec(TAG_BITS, sealed, 0, NONCE_BYTES)
         )
         cipher.updateAAD(ASSOCIATED_DATA)

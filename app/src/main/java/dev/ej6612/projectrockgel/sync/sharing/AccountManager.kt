@@ -2,6 +2,8 @@ package dev.ej6612.projectrockgel.sync.sharing
 
 import android.content.Context
 import android.os.Build
+import dev.ej6612.projectrockgel.backup.CloudBackupWorker
+import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.sync.group.AccountCrypto
 import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.group.Accounts
@@ -20,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -354,6 +357,10 @@ class AccountManager private constructor(private val context: Context) {
     private suspend fun forget(notice: String) {
         groups.forgetAccountTeam()
         store.clear()
+        // Cloud backup needs the account (R11.7a): it stops with it.
+        val preferences = UserPreferencesRepository.getInstance(context)
+        preferences.setCloudBackupOn(false)
+        CloudBackupWorker.schedule(context, on = false, frequency = preferences.backupPreferences.first().cloudBackupFrequency)
         _status.value = AccountStatus(notice = notice)
     }
 

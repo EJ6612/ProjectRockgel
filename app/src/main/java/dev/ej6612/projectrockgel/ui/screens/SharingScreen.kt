@@ -378,7 +378,8 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
                 Text("Waiting for your wedding plan", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Your plan comes from your partner's phone, or another phone you're signed in on. " +
-                            "It arrives once Rockgel is open on one of them."
+                            "It arrives once Rockgel is open on one of them. If you turned on cloud backup, " +
+                            "you can restore it instead, under Profile, Backup & restore."
                 )
                 Button(onClick = viewModel::syncNow, enabled = !status.busy) { Text("Check now") }
                 TextButton(onClick = { askStartAgain = true }, enabled = !status.busy) {
@@ -643,7 +644,8 @@ internal fun StartAgainDialog(
                 if (loaded && found != null) {
                     Text(
                         if (partner) {
-                            "Starting again gives you a new, empty team on this phone. " +
+                            "Starting again gives you a new team on this phone, with the plan as it is on this " +
+                                    "phone: restore a cloud backup first if you have one. " +
                                     (if (found.isEmpty()) "The old one is deleted from the server."
                                     else "Invite the others to it. Anyone who still has the old team can remove you from it.")
                         } else {

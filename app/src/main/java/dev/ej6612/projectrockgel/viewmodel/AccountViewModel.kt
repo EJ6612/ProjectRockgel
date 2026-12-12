@@ -3,10 +3,15 @@ package dev.ej6612.projectrockgel.viewmodel
 import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import dev.ej6612.projectrockgel.sync.sharing.AccountStatus
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 
 /** Drives the account screens (SRS R12). The work itself is done by [AccountManager]. */
 class AccountViewModel(application: Application) : ViewModel() {
@@ -17,6 +22,11 @@ class AccountViewModel(application: Application) : ViewModel() {
     val status: StateFlow<AccountStatus> = manager.status
     val defaultDeviceName: String get() = manager.defaultDeviceName
     val server: String get() = manager.server
+
+    /** True while cloud backup is on (SRS R11.7): the account then holds a copy of the plan. */
+    val cloudBackupOn: StateFlow<Boolean> = UserPreferencesRepository.getInstance(application).backupPreferences
+        .map { it.cloudBackupOn }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     fun loadServerInfo() = manager.loadServerInfo()
     fun createAccount(username: String, password: String, deviceName: String) =

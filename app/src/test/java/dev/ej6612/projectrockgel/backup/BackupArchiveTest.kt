@@ -88,6 +88,33 @@ class BackupArchiveTest {
     }
 
     @Test
+    fun cloud_roundTripWithTheAccountKey() {
+        val key = ByteArray(32) { it.toByte() }
+        val file = ByteArrayOutputStream().also {
+            BackupArchive.write(it, sample, "0.3.0", "2026-12-06T15:30:00Z", recoveryCode = null, accountKey = key)
+        }.toByteArray()
+        assertEquals(listOf("manifest.json", "data.json.enc"), entryNames(file))
+
+        val opened = BackupArchive.read(ByteArrayInputStream(file))
+        assertTrue(opened.isEncrypted)
+        assertTrue(opened.needsAccountKey)
+        assertEquals(BackupEncryption.KDF_ACCOUNT_KEY, opened.manifest.encryption!!.kdf)
+        assertEquals(sample, opened.decode(recoveryCode = null, accountKey = key))
+    }
+
+    @Test
+    fun cloud_wrongOrMissingKey_isAnotherAccount() {
+        val file = ByteArrayOutputStream().also {
+            BackupArchive.write(it, sample, "0.3.0", "2026-12-06T15:30:00Z", recoveryCode = "ignored", accountKey = ByteArray(32))
+        }.toByteArray()
+        val opened = BackupArchive.read(ByteArrayInputStream(file))
+        assertProblem(RestoreProblem.WrongAccount) { opened.decode(null) }
+        assertProblem(RestoreProblem.WrongAccount) { opened.decode(null, ByteArray(32) { 1 }) }
+        // A recovery code doesn't open a cloud backup.
+        assertProblem(RestoreProblem.WrongAccount) { opened.decode(BackupCrypto.generateRecoveryCode()) }
+    }
+
+    @Test
     fun encrypted_wrongOrMissingCode() {
         val opened = BackupArchive.read(ByteArrayInputStream(write(BackupCrypto.generateRecoveryCode())))
         assertProblem(RestoreProblem.WrongRecoveryCode) { opened.decode(null) }

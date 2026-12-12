@@ -14,6 +14,9 @@ import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.backup.AutoBackupWorker
 import dev.ej6612.projectrockgel.backup.BackupData
 import dev.ej6612.projectrockgel.backup.BackupRepository
+import dev.ej6612.projectrockgel.backup.CloudBackupException
+import dev.ej6612.projectrockgel.backup.CloudBackupRepository
+import dev.ej6612.projectrockgel.backup.CloudBackupWorker
 import dev.ej6612.projectrockgel.backup.OpenedBackup
 import dev.ej6612.projectrockgel.backup.RestoreException
 import dev.ej6612.projectrockgel.backup.RestoreProblem
@@ -21,6 +24,9 @@ import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
 import dev.ej6612.projectrockgel.data.preferences.BackupPreferences
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
+import dev.ej6612.projectrockgel.sync.group.AccountState
+import dev.ej6612.projectrockgel.sync.group.CloudApi
+import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +59,14 @@ sealed interface RestoreState {
     data class Restored(val profile: UserProfile?) : RestoreState
 }
 
+/** The account's cloud backups, while the user picks one to restore (SRS R11.7c). */
+sealed interface CloudList {
+    data object Closed : CloudList
+    data object Loading : CloudList
+    data class Loaded(val backups: List<CloudApi.BackupInfo>) : CloudList
+    data class Failed(val message: String) : CloudList
+}
+
 /**
  * Drives the Backup & restore screen (SRS 7) and the "Restore from a
  * backup" option in onboarding (SRS 5.3).
@@ -67,6 +81,18 @@ class BackupViewModel(
 
     private val repository = BackupRepository.getInstance(application)
     private val preferences = UserPreferencesRepository.getInstance(application)
+    private val cloud = CloudBackupRepository.getInstance(application)
+
+    /** The signed-in account, which cloud backups need (SRS R11.7a); null if none. */
+    val account: StateFlow<AccountState?> = AccountManager.getInstance(application).account
+
+    /** True while a cloud backup is uploading or the backups are being deleted. */
+    var isCloudWorking by mutableStateOf(false)
+        private set
+
+    /** The cloud backups to choose from, while restoring from the cloud. */
+    var cloudList by mutableStateOf<CloudList>(CloudList.Closed)
+        private set
 
     /** The backup settings; null until read. */
     val settings: StateFlow<BackupPreferences?> = preferences.backupPreferences
@@ -165,6 +191,97 @@ class BackupViewModel(
         }
     }
 
+    // ---- Cloud backups (SRS R11.7) ----
+
+    /**
+     * Turns cloud backup on, after the user agreed to the consent screen
+     * (R14.5), and backs up at once; or turns it off. Off stops automatic
+     * cloud backups; the ones on the server stay until deleted.
+     */
+    fun setCloudBackupOn(on: Boolean) {
+        viewModelScope.launch {
+            preferences.setCloudBackupOn(on)
+            val frequency = preferences.backupPreferences.first().cloudBackupFrequency
+            CloudBackupWorker.schedule(application, on, frequency)
+            if (on) backUpToCloudNow()
+        }
+    }
+
+    fun setCloudBackupFrequency(frequency: AutoBackupFrequency) {
+        viewModelScope.launch {
+            preferences.setCloudBackupFrequency(frequency)
+            CloudBackupWorker.schedule(application, preferences.backupPreferences.first().cloudBackupOn, frequency)
+        }
+    }
+
+    /** Uploads a cloud backup now (SRS R11.7b). */
+    fun backUpToCloudNow() {
+        if (isCloudWorking) return
+        isCloudWorking = true
+        viewModelScope.launch {
+            message = try {
+                cloud.backUpNow()
+                "Backed up to the cloud"
+            } catch (e: CloudBackupException) {
+                e.message
+            } finally {
+                isCloudWorking = false
+            }
+        }
+    }
+
+    /** Lists the account's cloud backups, to choose one to restore (SRS R11.7c). */
+    fun loadCloudBackups() {
+        cloudList = CloudList.Loading
+        viewModelScope.launch {
+            cloudList = try {
+                CloudList.Loaded(cloud.list())
+            } catch (e: CloudBackupException) {
+                CloudList.Failed(e.message ?: "Couldn't list your cloud backups.")
+            }
+        }
+    }
+
+    fun closeCloudList() {
+        cloudList = CloudList.Closed
+    }
+
+    /** Downloads the cloud backup [id] and restores it, as for a file (SRS R11.7c, R10). */
+    fun restoreFromCloud(id: String) {
+        if (restoreState == RestoreState.Working) return
+        cloudList = CloudList.Closed
+        restoreState = RestoreState.Working
+        viewModelScope.launch {
+            try {
+                val backup = cloud.open(id)
+                pendingBackup = backup
+                finishRestore(backup, typedCode = null)
+            } catch (e: RestoreException) {
+                fail(e.problem)
+            } catch (e: CloudBackupException) {
+                pendingBackup = null
+                restoreState = RestoreState.Idle
+                message = e.message
+            }
+        }
+    }
+
+    /** Deletes all of the account's cloud backups (SRS R11.7d). */
+    fun deleteAllCloudBackups() {
+        if (isCloudWorking) return
+        isCloudWorking = true
+        viewModelScope.launch {
+            message = try {
+                cloud.deleteAll()
+                "Your cloud backups were deleted"
+            } catch (e: CloudBackupException) {
+                e.message
+            } finally {
+                isCloudWorking = false
+            }
+        }
+    }
+
     /** Reads the backup at [uri] and restores it, asking for its code if needed. */
     fun startRestore(uri: Uri) {
         if (restoreState == RestoreState.Working) return
@@ -235,6 +352,8 @@ class BackupViewModel(
                 "This backup was made by a newer version of $appName. Update the app, then try again."
             RestoreProblem.Damaged -> "This backup is damaged and can't be restored. Nothing was changed."
             RestoreProblem.WrongRecoveryCode -> "Wrong recovery code. Nothing was changed."
+            RestoreProblem.WrongAccount ->
+                "This is a cloud backup of another account. Sign in to that account to restore it. Nothing was changed."
         }
     }
 

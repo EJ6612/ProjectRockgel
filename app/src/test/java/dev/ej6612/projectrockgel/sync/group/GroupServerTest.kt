@@ -458,6 +458,33 @@ class GroupServerTest {
     }
 
     @Test
+    fun cloudBackupsBelongToTheAccount() {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+        val phonePlan = MemoryPlan(newId(), "Erin")
+        val phone = newAccount(phonePlan)
+        val api = CloudApi(server)
+
+        // Four backups: the server keeps the newest three (R11.9a).
+        val files = (1..4).map { n -> ByteArray(1000 + n) { (it * n).toByte() } }
+        val uploaded = files.map { api.uploadBackup(phone.key, it, formatVersion = 1) }
+        assertEquals("Erin's phone", uploaded.last().device)
+        val listed = api.listBackups(phone.key)
+        assertEquals(uploaded.drop(1).reversed().map { it.id }, listed.map { it.id })
+
+        // Another device signed in to the account lists and downloads them (R11.7f).
+        val tablet = signInAgain(phone, MemoryPlan(newId(), "Erin"))
+        val (bytes, format) = api.downloadBackup(tablet.key, listed.first().id)
+        assertTrue(files.last().contentEquals(bytes))
+        assertEquals(1, format)
+
+        // Another account sees none of them.
+        assertTrue(api.listBackups(newAccount(MemoryPlan(newId(), "Finn")).key).isEmpty())
+
+        api.deleteAllBackups(tablet.key)
+        assertTrue(api.listBackups(phone.key).isEmpty())
+    }
+
+    @Test
     fun approvalPasswordAndKeyring() {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
         val phonePlan = MemoryPlan(newId(), "Erin")

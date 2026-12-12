@@ -48,18 +48,28 @@ data class BackupManifest(
     val encryption: BackupEncryption? = null
 )
 
-/** How the data is encrypted. See docs/backup-format.md. */
+/**
+ * How the data is encrypted. See docs/backup-format.md.
+ *
+ * [kdf] is [KDF_PBKDF2_SHA256] for a recovery code, with [iterations] and
+ * [salt]; or [KDF_ACCOUNT_KEY] for a cloud backup, encrypted with the
+ * account's backup key itself, which needs neither (SRS R11.7h).
+ */
 @Serializable
 data class BackupEncryption(
     val cipher: String = CIPHER_AES_256_GCM,
     val kdf: String = KDF_PBKDF2_SHA256,
-    val iterations: Int,
-    /** Base64 (standard alphabet, with padding). */
-    val salt: String
+    val iterations: Int = 0,
+    /** Base64 (standard alphabet, with padding); empty for [KDF_ACCOUNT_KEY]. */
+    val salt: String = ""
 ) {
+    val usesAccountKey: Boolean get() = kdf == KDF_ACCOUNT_KEY
+
     companion object {
         const val CIPHER_AES_256_GCM = "AES-256-GCM"
         const val KDF_PBKDF2_SHA256 = "PBKDF2-HMAC-SHA256"
+        /** No derivation: the key is the account's 32-byte backup key, from its keyring. */
+        const val KDF_ACCOUNT_KEY = "account-backup-key"
     }
 }
 

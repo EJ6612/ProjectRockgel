@@ -446,11 +446,72 @@ class CloudApi(val server: String) {
         call("DELETE", "/v2/invites/${b(token)}/response")
     }
 
+    // ---- Cloud backups (R11.7) ----
+
+    /** One cloud backup, as the server lists it: when, how big, and from which device. */
+    @Serializable
+    data class BackupInfo(
+        val id: String,
+        val createdAt: String = "",
+        val sizeBytes: Long = 0,
+        val formatVersion: Int = 0,
+        val device: String = ""
+    )
+
+    @Serializable
+    private data class BackupList(val backups: List<BackupInfo> = emptyList())
+
+    /**
+     * Uploads a backup file, already encrypted with the account's backup key
+     * (R11.7h). The server keeps the account's newest three.
+     */
+    fun uploadBackup(key: ByteArray, file: ByteArray, formatVersion: Int): BackupInfo =
+        call(
+            "POST", "/v2/backups", key, Body(file, OCTET),
+            Transfer(headers = mapOf(BACKUP_FORMAT_HEADER to formatVersion.toString()), readTimeoutMs = BACKUP_TIMEOUT_MS)
+        ).json(BackupInfo.serializer())
+
+    /** The account's cloud backups, newest first. */
+    fun listBackups(key: ByteArray): List<BackupInfo> =
+        call("GET", "/v2/backups", key).json(BackupList.serializer()).backups
+
+    /** Downloads a backup file and its format version. */
+    fun downloadBackup(key: ByteArray, id: String): Pair<ByteArray, Int?> {
+        val response = call(
+            "GET", "/v2/backups/${encodePath(id)}", key,
+            transfer = Transfer(
+                headers = mapOf("Accept" to OCTET),
+                readTimeoutMs = BACKUP_TIMEOUT_MS,
+                maxResponseBytes = MAX_BACKUP_BYTES
+            )
+        )
+        return response.body to response.headers[BACKUP_FORMAT_HEADER.lowercase()]?.toIntOrNull()
+    }
+
+    fun deleteBackup(key: ByteArray, id: String) {
+        call("DELETE", "/v2/backups/${encodePath(id)}", key)
+    }
+
+    /** Deletes every cloud backup of the account (R11.7d). */
+    fun deleteAllBackups(key: ByteArray) {
+        call("DELETE", "/v2/backups", key)
+    }
+
+    // A backup id is the server's; keep it to the characters a path allows.
+    private fun encodePath(id: String): String = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+
     // ---- HTTP ----
 
     private class Body(val bytes: ByteArray, val contentType: String)
 
-    private class Response(val status: Int, val body: ByteArray) {
+    /** How a request is sent: ordinary calls, or a backup's larger, slower transfer. */
+    private class Transfer(
+        val headers: Map<String, String> = emptyMap(),
+        val readTimeoutMs: Int = READ_TIMEOUT_MS,
+        val maxResponseBytes: Int = MAX_RESPONSE_BYTES
+    )
+
+    private class Response(val status: Int, val body: ByteArray, val headers: Map<String, String> = emptyMap()) {
         fun <T> json(serializer: kotlinx.serialization.KSerializer<T>): T = try {
             groupJson.decodeFromString(serializer, body.decodeToString())
         } catch (e: Exception) {
@@ -474,11 +535,13 @@ class CloudApi(val server: String) {
      * in, joining) have longer limits by IP address and username, so a
      * refusal there is reported at once.
      */
-    private fun call(method: String, path: String, key: ByteArray? = null, body: Body? = null): Response {
+    private fun call(
+        method: String, path: String, key: ByteArray? = null, body: Body? = null, transfer: Transfer = Transfer()
+    ): Response {
         var attempt = 0
         while (true) {
             try {
-                return callOnce(method, path, key, body)
+                return callOnce(method, path, key, body, transfer)
             } catch (e: ServerException) {
                 if (!e.isTooManyRequests || key == null || attempt++ >= RATE_LIMIT_RETRIES) throw e
                 Thread.sleep(MINUTE_MS - System.currentTimeMillis() % MINUTE_MS + CLOCK_MARGIN_MS)
@@ -486,15 +549,16 @@ class CloudApi(val server: String) {
         }
     }
 
-    private fun callOnce(method: String, path: String, key: ByteArray?, body: Body?): Response {
+    private fun callOnce(method: String, path: String, key: ByteArray?, body: Body?, transfer: Transfer): Response {
         val connection = URL(server + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
             connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = READ_TIMEOUT_MS
+            connection.readTimeout = transfer.readTimeoutMs
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             connection.setRequestProperty("Accept", JSON)
+            transfer.headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             key?.let { connection.setRequestProperty("Authorization", "Bearer ${b(it)}") }
             if (body != null) {
                 connection.doOutput = true
@@ -504,9 +568,13 @@ class CloudApi(val server: String) {
             }
             val status = connection.responseCode
             val stream: InputStream? = if (status in 200..299) connection.inputStream else connection.errorStream
-            val bytes = stream?.use { it.readLimited(MAX_RESPONSE_BYTES) } ?: ByteArray(0)
+            val bytes = stream?.use { it.readLimited(transfer.maxResponseBytes) } ?: ByteArray(0)
             if (status !in 200..299) throw ServerException(status)
-            return Response(status, bytes)
+            val headers = connection.headerFields.orEmpty()
+                .filterKeys { it != null }
+                .mapNotNull { (name, values) -> values.firstOrNull()?.let { name.lowercase() to it } }
+                .toMap()
+            return Response(status, bytes, headers)
         } finally {
             connection.disconnect()
         }
@@ -534,6 +602,10 @@ class CloudApi(val server: String) {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 60_000
         private const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+        /** The server refuses larger backups (R11.8d). */
+        const val MAX_BACKUP_BYTES = 32 * 1024 * 1024
+        private const val BACKUP_TIMEOUT_MS = 15 * 60_000
+        private const val BACKUP_FORMAT_HEADER = "Rockgel-Backup-Format"
         private const val RATE_LIMIT_RETRIES = 2
         private const val MINUTE_MS = 60_000L
         // The phone's clock and the server's may differ a little.

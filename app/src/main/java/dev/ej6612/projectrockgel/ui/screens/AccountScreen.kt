@@ -80,8 +80,9 @@ import java.time.format.FormatStyle
  * password, recovery code, signing out and deleting the account.
  */
 @Composable
-fun AccountScreen(viewModel: AccountViewModel, onBack: () -> Unit) {
+fun AccountScreen(viewModel: AccountViewModel, onOpenBackup: () -> Unit, onBack: () -> Unit) {
     val account by viewModel.account.collectAsStateWithLifecycle()
+    val cloudBackupOn by viewModel.cloudBackupOn.collectAsStateWithLifecycle()
     LaunchedEffect(account?.accountId) {
         if (account != null) viewModel.refresh() else viewModel.loadServerInfo()
     }
@@ -105,7 +106,28 @@ fun AccountScreen(viewModel: AccountViewModel, onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // An account holds the team's keys, not the plan: say so while nothing backs it up (R11.7).
+            if (account != null && !cloudBackupOn) PlanNotInAccountCard(onOpenBackup)
             AccountContent(viewModel, compact = false)
+        }
+    }
+}
+
+/**
+ * Says that the account doesn't hold the plan, so signing in on a new phone
+ * doesn't bring it back unless cloud backup is on.
+ */
+@Composable
+private fun PlanNotInAccountCard(onOpenBackup: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Your plan isn't in your account", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Your account keeps your place in your wedding team, not your plan. On a new phone, signing " +
+                        "in gets the plan only from another phone in your team. Turn on cloud backup to keep " +
+                        "a copy you can restore on any phone."
+            )
+            Button(onClick = onOpenBackup) { Text("Set up cloud backup") }
         }
     }
 }

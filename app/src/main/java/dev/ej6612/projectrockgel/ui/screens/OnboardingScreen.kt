@@ -55,18 +55,21 @@ import dev.ej6612.projectrockgel.sync.group.GroupState
 import dev.ej6612.projectrockgel.sync.group.Role
 import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
+import dev.ej6612.projectrockgel.viewmodel.CloudList
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 import dev.ej6612.projectrockgel.viewmodel.RestoreState
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import kotlinx.coroutines.delay
 
 /**
- * The pages of onboarding. Welcome then Details is the usual order; Invite and Waiting are the way in for someone with an invite link
- * (SRS R11.2c), who goes on to Details once approved. Account signs in, for
- * a partner's or coordinator's invite or to carry on with an account's team
- * on a new phone (SRS R12). Team waits for that team's plan to arrive.
+ * The pages of onboarding. Welcome then Details is the usual order; Invite
+ * and Waiting are the way in for someone with an invite link (SRS R11.2c),
+ * who goes on to Details once approved. Account signs in, for a partner's or
+ * coordinator's invite or to carry on with an account's team on a new phone
+ * (SRS R12). Team waits for that team's plan to arrive. Cloud restores one
+ * of the account's cloud backups (SRS R11.7c).
  */
-private enum class OnboardingStep { Welcome, Details, Invite, Waiting, Account, Team }
+private enum class OnboardingStep { Welcome, Details, Invite, Waiting, Account, Team, Cloud }
 
 /**
  * The setup form shown the first time the app opens (SRS 5.1).
@@ -87,7 +90,10 @@ private enum class OnboardingStep { Welcome, Details, Invite, Waiting, Account, 
  * creates one, before asking (SRS R12.1).
  *
  * Someone with an account taps "Sign in to your account": their account's
- * team, if any, carries on on this phone (SRS R12.3). They wait for the
+ * team, if any, carries on on this phone (SRS R12.3). Signing in doesn't
+ * bring the plan back by itself, and the pages say so: it comes from another
+ * phone in the team, or from one of the account's cloud backups (SRS R11.7c),
+ * which an account with no team is offered straight after signing in. They wait for the
  * team's plan, which brings their names and the wedding date and so ends
  * onboarding; if it lacks any of them, they fill them in on the details page.
  *
@@ -135,6 +141,9 @@ fun OnboardingScreen(
     var inviteLink by rememberSaveable { mutableStateOf("") }
     // Where the Account page goes once signed in: back to the invite, or on.
     var signInForInvite by rememberSaveable { mutableStateOf(false) }
+    // "Restore a backup", then "From the cloud": the Cloud page comes after signing in.
+    var restoreFromCloud by rememberSaveable { mutableStateOf(false) }
+    var chooseRestore by rememberSaveable { mutableStateOf(false) }
 
     // Signed in (and the recovery code saved, or a new password chosen).
     val accountReady = account != null && accountStatus.recoveryCode == null &&
@@ -147,8 +156,10 @@ fun OnboardingScreen(
             val hasTeam = signedIn != null && signedIn.keyring.teams.any { it.server == signedIn.server }
             step = when {
                 signInForInvite -> OnboardingStep.Invite
+                restoreFromCloud -> OnboardingStep.Cloud
                 hasTeam || group != null -> OnboardingStep.Team
-                else -> OnboardingStep.Details
+                // No team: the plan can only come from a cloud backup, if there is one.
+                else -> OnboardingStep.Cloud
             }
         }
     }
@@ -268,10 +279,10 @@ fun OnboardingScreen(
             primaryLabel = "Get started",
             onPrimary = { step = OnboardingStep.Details },
             primaryEnabled = restoreState == RestoreState.Idle,
-            // SRS 5.3: restore instead of starting fresh.
+            // SRS 5.3, R11.7c: restore instead of starting fresh, from a file or the cloud.
             secondaryLabel = if (restoreState == RestoreState.Working) "Restoring…" else "Restore a backup",
             onSecondary = {
-                if (restoreState == RestoreState.Idle) restoreLauncher.launch(arrayOf("*/*"))
+                if (restoreState == RestoreState.Idle) chooseRestore = true
             }
         ) {
             // SRS R11.2c: someone invited to a wedding team joins it straight away.
@@ -296,13 +307,16 @@ fun OnboardingScreen(
                 "You're invited as a partner or coordinator, who sync with an account. " +
                         "Sign in, or create one."
             } else {
-                "Your wedding team carries on on this phone."
+                "Signing in brings your account and your place in your wedding team to this phone. " +
+                        "Your plan isn't stored in your account: it comes from another phone in your team, " +
+                        "or from a cloud backup, if you turned cloud backup on."
             },
             primaryLabel = null,
             onPrimary = {},
             secondaryLabel = "Back",
             onSecondary = {
                 accountViewModel.cancelSignIn()
+                restoreFromCloud = false
                 step = if (signInForInvite) OnboardingStep.Invite else OnboardingStep.Welcome
             }
         ) {
@@ -376,19 +390,25 @@ fun OnboardingScreen(
             header = { CircularProgressIndicator() },
             title = "Getting your wedding plan",
             body = "Your plan comes from your partner's phone, or another phone you're signed in on. " +
-                    "It arrives once Rockgel is open on one of them.",
+                    "It arrives once Rockgel is open on one of them. If you turned on cloud backup, you " +
+                    "can restore your latest backup instead.",
             primaryLabel = "Check now",
             primaryEnabled = !joinStatus.busy,
             onPrimary = joinViewModel::syncNow,
             secondaryLabel = "Enter details myself",
             onSecondary = { step = OnboardingStep.Details }
         ) {
+            // SRS R11.7c: the account's own copy, if it has one.
+            OutlinedButton(
+                onClick = { step = OnboardingStep.Cloud },
+                enabled = restoreState == RestoreState.Idle,
+                modifier = Modifier.padding(top = 16.dp)
+            ) { Text("Restore a cloud backup") }
             // The old phone was the only one with the plan (R12.3).
             var askStartAgain by rememberSaveable { mutableStateOf(false) }
             TextButton(
                 onClick = { askStartAgain = true },
-                enabled = !joinStatus.busy,
-                modifier = Modifier.padding(top = 16.dp)
+                enabled = !joinStatus.busy
             ) { Text("No phone has the plan?") }
             if (askStartAgain) {
                 StartAgainDialog(
@@ -402,6 +422,46 @@ fun OnboardingScreen(
                 )
             }
             JoinProblem(joinStatus.problem, onDismiss = joinViewModel::dismissProblem)
+        }
+
+        OnboardingStep.Cloud -> {
+            // Without a cloud backup, carry on waiting for the team, or fill in the details.
+            val carryOn = {
+                restoreViewModel.closeCloudList()
+                restoreFromCloud = false
+                step = if (group?.waitsForPlan() == true) OnboardingStep.Team else OnboardingStep.Details
+            }
+            val list = restoreViewModel.cloudList
+            OnboardingPage(
+                title = "Restore your plan",
+                body = "Your account doesn't hold your plan itself. If cloud backup was on, on a phone " +
+                        "signed in to your account, choose one of its backups to bring the plan back here.",
+                primaryLabel = if (list is CloudList.Failed) "Try again" else null,
+                onPrimary = restoreViewModel::loadCloudBackups,
+                secondaryLabel = if (group?.waitsForPlan() == true) "Back" else "Start without a backup",
+                onSecondary = carryOn
+            ) {
+                LaunchedEffect(Unit) { restoreViewModel.loadCloudBackups() }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when {
+                        restoreState == RestoreState.Working -> Text("Restoring your plan…")
+                        list is CloudList.Failed -> Text(list.message)
+                        list is CloudList.Loaded && list.backups.isEmpty() -> Text(
+                            "Your account has no cloud backups, so there's no plan to restore here. " +
+                                    "You can turn on cloud backup later, under Profile, Backup & restore, " +
+                                    "so a new phone can get your plan back."
+                        )
+                        list is CloudList.Loaded -> {
+                            Text("Your cloud backups, newest first:", style = MaterialTheme.typography.bodyMedium)
+                            CloudBackupRows(list.backups, onPick = restoreViewModel::restoreFromCloud)
+                        }
+                        else -> Text("Getting your account's backups…")
+                    }
+                }
+            }
         }
 
         OnboardingStep.Details -> OnboardingPage(
@@ -427,6 +487,34 @@ fun OnboardingScreen(
                 nameOnly = nameOnly
             )
         }
+    }
+
+    // "Restore a backup": a file, or one of the account's cloud backups (SRS 5.3, R11.7c).
+    if (chooseRestore) {
+        AlertDialog(
+            onDismissRequest = { chooseRestore = false },
+            title = { Text("Restore a backup") },
+            text = {
+                Text(
+                    "Restore a backup file you saved, or a cloud backup from your account. " +
+                            "For a cloud backup, you sign in to your account first."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    chooseRestore = false
+                    restoreFromCloud = true
+                    signInForInvite = false
+                    step = if (account != null) OnboardingStep.Cloud else OnboardingStep.Account
+                }) { Text("From the cloud") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    chooseRestore = false
+                    restoreLauncher.launch(arrayOf("*/*"))
+                }) { Text("From a file") }
+            }
+        )
     }
 
     // An encrypted backup this phone has no code for (on a new phone, always).

@@ -842,6 +842,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
                 BackupScreen(
                     viewModel = backupViewModel,
+                    onOpenAccount = { navController.navigate(ROUTE_PROFILE_ACCOUNT) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -876,6 +877,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
                 AccountScreen(
                     viewModel = accountViewModel,
+                    onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
                     onBack = { navController.popBackStack() }
                 )
             }
