@@ -563,22 +563,15 @@ class GroupClient(
     }
 
     /**
-     * After a `device-add`, one device sends the plan to the member's inbox:
-     * another device of the same member, the lowest id first; otherwise the
-     * lowest-id partner who isn't that member; otherwise the coordinator.
+     * After a `device-add`, every other device that can edit sends the plan
+     * to the member's inbox: the member's own devices, the partners' and the
+     * coordinator's. Waiting on one chosen device could wait forever: a
+     * reinstalled app's old install stays in the roster but never syncs.
+     * The new device keeps the first snapshot it trusts; later ones change
+     * nothing it already has.
      */
-    private fun shouldSendSnapshotFor(memberId: String, newDevice: String): Boolean {
-        val member = state.member(memberId) ?: return false
-        val own = member.devices.map { it.id }.filter { it != newDevice }.minOrNull()
-        val chosen: Pair<String, String>? = if (own != null) {
-            memberId to own
-        } else {
-            val other = state.roster.filter { it.id != memberId && it.role == Role.Partner }.minByOrNull { it.id }
-                ?: state.roster.firstOrNull { it.id != memberId && it.role == Role.Coordinator }
-            other?.devices?.minByOrNull { it.id }?.let { other.id to it.id }
-        }
-        return chosen == (state.myId to state.deviceId)
-    }
+    private fun shouldSendSnapshotFor(memberId: String, newDevice: String): Boolean =
+        newDevice != state.deviceId && (memberId == state.myId || state.role.canEdit)
 
     private fun applyInviteMessage(invite: InvitePayload) {
         val others = state.invites.filterNot { it.id == invite.id }

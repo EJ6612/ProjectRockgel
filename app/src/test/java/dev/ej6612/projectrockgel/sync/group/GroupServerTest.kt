@@ -359,6 +359,43 @@ class GroupServerTest {
     }
 
     @Test
+    fun reinstalledPhoneGetsThePlanFromAnyPartner() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+
+        val t = startTeam()
+        val alice = t.alice
+        val alicePlan = t.alicePlan
+        alicePlan.edit("events", "e1", "Ceremony")
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        var bobAccount = newAccount(bobPlan)
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, bobAccount)
+        bobAccount = keep(bobAccount, bob)
+        bob.sync(bobPlan)
+        alice.sync(alicePlan)
+
+        // Bob reinstalls the app: his old install stays signed in and in the
+        // team, but never syncs again. He signs in on the fresh install.
+        val freshPlan = MemoryPlan(newId(), "")
+        val freshAccount = signInAgain(bobAccount, freshPlan)
+        val fresh = GroupClient(GroupClient.fromKeyring(freshAccount, freshAccount.keyring.teams.single()), save = {})
+        fresh.sync(freshPlan)
+        assertTrue(fresh.state.roster.isEmpty())
+
+        // Only Alice's phone is open: it sends the plan, though Bob has another device.
+        alice.sync(alicePlan)
+        fresh.sync(freshPlan)
+        assertEquals(listOf("Alice", "Bob"), fresh.state.roster.map { it.name })
+        assertEquals(alicePlan.titles(), freshPlan.titles())
+        assertEquals("Bob", freshPlan.name)
+
+        // A second snapshot, from Bob's old phone had it been open, changes nothing.
+        bob.sync(bobPlan)
+        fresh.sync(freshPlan)
+        assertEquals(alicePlan.titles(), freshPlan.titles())
+        assertEquals(listOf("Alice", "Bob"), fresh.state.roster.map { it.name })
+    }
+
+    @Test
     fun approvalPasswordAndKeyring() {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
         val phonePlan = MemoryPlan(newId(), "Erin")
