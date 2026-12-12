@@ -13,6 +13,7 @@ import dev.ej6612.projectrockgel.sync.group.InviteLink
 import dev.ej6612.projectrockgel.sync.group.NewDevice
 import dev.ej6612.projectrockgel.sync.group.ServerException
 import dev.ej6612.projectrockgel.sync.group.UnknownFormatException
+import dev.ej6612.projectrockgel.sync.group.UnreadableAnswerException
 import dev.ej6612.projectrockgel.sync.group.WrongPasswordException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,7 +93,7 @@ class AccountManager private constructor(private val context: Context) {
 
     private val serverPrefs = context.getSharedPreferences(SERVER_PREFS, Context.MODE_PRIVATE)
     private val _chosenServer = MutableStateFlow(
-        serverPrefs.getString(KEY_SERVER, null)?.let(InviteLink::normalizeServer) ?: GroupSyncManager.DEFAULT_SERVER
+        serverPrefs.getString(KEY_SERVER, null)?.let { InviteLink.normalizeServer(it) } ?: GroupSyncManager.DEFAULT_SERVER
     )
 
     /**
@@ -294,6 +295,8 @@ class AccountManager private constructor(private val context: Context) {
             throw Problem("Couldn't connect to that server securely. Its HTTPS certificate isn't trusted by this phone.")
         } catch (e: ServerException) {
             throw Problem("That address isn't a Rockgel server.")
+        } catch (e: UnreadableAnswerException) {
+            throw Problem("That address isn't a Rockgel server.")
         } catch (e: IOException) {
             throw Problem("Couldn't reach that server. Check the address and your internet connection.")
         } catch (e: IllegalArgumentException) {
@@ -433,6 +436,7 @@ class AccountManager private constructor(private val context: Context) {
         // Cloud backup needs the account (R11.7a): it stops with it.
         val preferences = UserPreferencesRepository.getInstance(context)
         preferences.setCloudBackupOn(false)
+        preferences.clearCloudBackupRecord()
         CloudBackupWorker.schedule(context, on = false, frequency = preferences.backupPreferences.first().cloudBackupFrequency)
         _status.value = AccountStatus(notice = notice)
     }

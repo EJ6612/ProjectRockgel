@@ -515,7 +515,7 @@ class CloudApi(val server: String) {
         fun <T> json(serializer: kotlinx.serialization.KSerializer<T>): T = try {
             groupJson.decodeFromString(serializer, body.decodeToString())
         } catch (e: Exception) {
-            throw IOException("The server's answer couldn't be read", e)
+            throw UnreadableAnswerException(e)
         }
     }
 
@@ -623,3 +623,6 @@ class ServerException(val status: Int) : IOException("The server answered $statu
     val isUnauthorized: Boolean get() = status == 401
     val isTooManyRequests: Boolean get() = status == 429
 }
+
+/** The server answered, but not as the API describes: e.g. a web page that isn't a Rockgel server. */
+class UnreadableAnswerException(cause: Throwable) : IOException("The server's answer couldn't be read", cause)

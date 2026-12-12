@@ -287,8 +287,16 @@ class GroupSyncManager private constructor(private val context: Context) {
         }
         // Partners, the coordinator and vendors join with an account (R12.1a); viewers without.
         val account = if (link.needsAccount) {
-            accounts.account.value?.takeIf { it.server == link.server }
-                ?: throw ProblemException("This invite is for a ${roleWord(link.role)}: sign in or create an account first.")
+            val signedIn = accounts.account.value
+            if (signedIn != null && signedIn.server != link.server) {
+                // An account stays on its server, and a team is on one server (R11.11d).
+                throw ProblemException(
+                    "This invite is for a team on ${hostOf(link.server)}, but your account is on " +
+                            "${hostOf(signedIn.server)}. Sign out, then sign in or create an account on " +
+                            "${hostOf(link.server)}."
+                )
+            }
+            signedIn ?: throw ProblemException("This invite is for a ${roleWord(link.role)}: sign in or create an account first.")
         } else {
             null
         }
@@ -586,6 +594,9 @@ class GroupSyncManager private constructor(private val context: Context) {
         is GroupProtocolException -> "Something sent from another phone couldn't be read."
         else -> "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
     }
+
+    private fun hostOf(server: String?): String =
+        server?.let { runCatching { java.net.URI(it).host }.getOrNull() ?: it } ?: "another server"
 
     private fun roleWord(role: Role): String = when (role) {
         Role.Partner -> "partner"

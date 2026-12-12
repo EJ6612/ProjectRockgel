@@ -13,6 +13,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Cloud backups (SRS R11.7): backups of the whole app kept on the server of
@@ -49,9 +50,11 @@ class CloudBackupRepository private constructor(context: Context) {
             val info = call(account) { it.uploadBackup(account.key, file, BACKUP_FORMAT_VERSION) }
             preferences.recordCloudBackup(succeededAt = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString())
             info
-        } catch (e: CloudBackupException) {
-            preferences.recordCloudBackup(succeededAt = null)
+        } catch (e: CancellationException) {
             throw e
+        } catch (e: Exception) {
+            preferences.recordCloudBackup(succeededAt = null)
+            throw e as? CloudBackupException ?: CloudBackupException("Couldn't make the cloud backup. Try again later.", e)
         }
     }
 
@@ -101,8 +104,13 @@ class CloudBackupRepository private constructor(context: Context) {
             e.isTooManyRequests -> throw CloudBackupException("Too many tries. Wait a minute, then try again.", e)
             else -> throw CloudBackupException("The server couldn't do that (${e.status}). Try again later.", e)
         }
+    } catch (e: CloudBackupException) {
+        throw e
     } catch (e: IOException) {
         throw CloudBackupException("Couldn't reach ${host(account.server)}. Check your connection and try again.", e)
+    } catch (e: IllegalArgumentException) {
+        // An answer that isn't what the API describes, e.g. JSON that doesn't parse.
+        throw CloudBackupException("${host(account.server)} gave an answer this app couldn't read. Try again later.", e)
     }
 
     private fun host(server: String) = runCatching { java.net.URI(server).host }.getOrNull() ?: server

@@ -216,13 +216,17 @@ fun OnboardingScreen(
     // a complete profile ends onboarding (MainActivity); details the team
     // doesn't have are asked for. The pause lets the plan's details save.
     val planArrived = group?.roster?.isNotEmpty() == true
+    // Whether the team reached this phone: right after signing in, it takes a moment.
+    var teamArrived by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(step, planArrived, group == null) {
         if (step != OnboardingStep.Team) return@LaunchedEffect
-        // Left the team (a coordinator starting again): the details are asked for.
+        // Left the team (a coordinator starting again), or it never came: the details are asked for.
         if (group == null) {
+            if (!teamArrived) delay(TEAM_ARRIVAL_MS)
             step = OnboardingStep.Details
             return@LaunchedEffect
         }
+        teamArrived = true
         if (planArrived) {
             delay(PLAN_SETTLE_MS)
             if (!viewModel.isFormComplete) step = OnboardingStep.Details
@@ -663,6 +667,9 @@ private const val PLAN_POLL_MS = 15_000L
 
 /** Time for a just-arrived plan's names and date to save. */
 private const val PLAN_SETTLE_MS = 2_000L
+
+/** How long to wait, after signing in, for the account's team to reach this phone. */
+private const val TEAM_ARRIVAL_MS = 15_000L
 
 /** An account's team on a new phone, whose first copy of the plan hasn't arrived. */
 private fun GroupState.waitsForPlan(): Boolean = accountId != null && roster.isEmpty() && !removed

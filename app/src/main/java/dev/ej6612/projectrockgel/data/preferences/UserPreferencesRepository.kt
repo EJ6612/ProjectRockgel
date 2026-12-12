@@ -290,6 +290,14 @@ class UserPreferencesRepository private constructor(
         dataStore.edit { prefs -> prefs[Keys.CLOUD_BACKUP_FREQUENCY] = frequency.name }
     }
 
+    /** Forgets when the latest cloud backup was: it was another account's, now signed out. */
+    suspend fun clearCloudBackupRecord() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.LAST_CLOUD_BACKUP_AT)
+            prefs.remove(Keys.LAST_CLOUD_BACKUP_FAILED)
+        }
+    }
+
     /** Records how the latest cloud backup went: when it finished, or null if it failed. */
     suspend fun recordCloudBackup(succeededAt: String?) {
         dataStore.edit { prefs ->
