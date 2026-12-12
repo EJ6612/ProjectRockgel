@@ -87,7 +87,10 @@ fun AccountScreen(viewModel: AccountViewModel, onOpenBackup: () -> Unit, onBack:
     val account by viewModel.account.collectAsStateWithLifecycle()
     val cloudBackupOn by viewModel.cloudBackupOn.collectAsStateWithLifecycle()
     LaunchedEffect(account?.accountId) {
-        if (account != null) viewModel.refresh() else viewModel.loadServerInfo()
+        // The server's details (its links, and the web portal's address) are
+        // needed signed in too, not only for the consent screen.
+        viewModel.loadServerInfo()
+        if (account != null) viewModel.refresh()
     }
     Scaffold(
         topBar = {
@@ -583,9 +586,20 @@ private fun AccountDetails(account: AccountState, status: AccountStatus, viewMod
         }
     }
 
-    status.serverInfo?.portal?.let { portal ->
-        TextButton(onClick = { uriHandler.openUri(portal) }) { Text("Open the web portal") }
+    // SRS R12.8: the web portal, where the account can be seen and managed
+    // from a browser. Its address comes from the server; until that has
+    // loaded, every Rockgel server serves it at /account.
+    SectionHeading("Web portal")
+    Text(
+        "See your account, devices, sign-ins and teams in a web browser, such as on a computer, and " +
+                "delete cloud backups or the account there. Sign in with your username and password.",
+        style = MaterialTheme.typography.bodyMedium
+    )
+    val portal = status.serverInfo?.portal?.takeIf { it.startsWith(account.server) } ?: "${account.server}/account"
+    OutlinedButton(onClick = { uriHandler.openUri(portal) }, modifier = Modifier.fillMaxWidth()) {
+        Text("Open the web portal")
     }
+    Text(portal.removePrefix("https://"), style = MaterialTheme.typography.bodySmall)
 
     HorizontalDivider()
     TextButton(onClick = { dialog = AccountDialog.SignOut }, enabled = !status.busy) { Text("Sign out of this phone") }
