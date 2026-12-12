@@ -77,7 +77,7 @@ fun ProfileFormFields(
                 showError = showErrors && form.partnerName.isBlank(),
                 enabled = !locked,
                 note = if (locked) {
-                    "Set by your partner on their phone. To change it here, stop syncing in Partner sync."
+                    "Set by your partner on their phone. To change it here, stop Wi-Fi syncing under Profile, Sync."
                 } else {
                     null
                 }

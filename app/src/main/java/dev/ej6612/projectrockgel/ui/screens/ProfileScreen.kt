@@ -16,11 +16,10 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -32,56 +31,40 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import java.time.LocalDate
 
 /**
- * Fixed details shown in the About section (SRS R2.6).
- * The app name and version are read from the app itself instead.
- */
-private object AboutInfo {
-    const val DEVELOPER_NAME = "Elijah Dodge"
-    const val REPOSITORY_URL = "https://github.com/EJ6612/ProjectRockgel"
-    const val PRIVACY_POLICY_URL =
-        "https://github.com/EJ6612/ProjectRockgel/blob/main/PrivacyPolicy.md"
-}
-
-/**
- * The Profile tab (SRS R2.5 to R2.7): the couple's info, app theme, backups, and About section.
+ * The Profile tab (SRS R2.5 to R2.7): the couple's info, app theme, the
+ * wedding team, sync and backups, the account, support and About.
  *
  * @param teamCouple for a coordinator or viewer in a wedding team, the
  *   couple's names from the team, e.g. "Alex & Sam"; null otherwise.
  * @param onEditProfile opens the dedicated edit profile screen.
- * @param onOpenBackup opens the Backup & restore screen.
- * @param onOpenSync opens the Partner sync screen.
  * @param onOpenSharing opens the Wedding team screen.
+ * @param onOpenSync opens the Sync screen, which also leads to Backup & restore.
  * @param accountName the username signed in on this phone, if any.
  * @param onOpenAccount opens the Account screen.
- * @param onOpenLibraries opens the list of open-source libraries.
  * @param onOpenDiagnostics opens the "send diagnostics" screen.
+ * @param onOpenAbout opens the About page.
  */
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel,
     teamCouple: String? = null,
     onEditProfile: () -> Unit,
-    onOpenBackup: () -> Unit,
-    onOpenSync: () -> Unit,
     onOpenSharing: () -> Unit,
-    onOpenLibraries: () -> Unit,
+    onOpenSync: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenAbout: () -> Unit,
     accountName: String? = null,
     onOpenAccount: () -> Unit = {}
 ) {
@@ -94,11 +77,10 @@ fun ProfileScreen(
         themeMode = themeMode,
         onThemeModeChange = viewModel::setThemeMode,
         onEditProfile = onEditProfile,
-        onOpenBackup = onOpenBackup,
-        onOpenSync = onOpenSync,
         onOpenSharing = onOpenSharing,
-        onOpenLibraries = onOpenLibraries,
+        onOpenSync = onOpenSync,
         onOpenDiagnostics = onOpenDiagnostics,
+        onOpenAbout = onOpenAbout,
         accountName = accountName,
         onOpenAccount = onOpenAccount
     )
@@ -117,11 +99,10 @@ private fun ProfileContent(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onEditProfile: () -> Unit,
-    onOpenBackup: () -> Unit,
-    onOpenSync: () -> Unit,
     onOpenSharing: () -> Unit,
-    onOpenLibraries: () -> Unit,
+    onOpenSync: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenAbout: () -> Unit,
     accountName: String? = null,
     onOpenAccount: () -> Unit = {}
 ) {
@@ -147,17 +128,8 @@ private fun ProfileContent(
             onThemeModeChange = onThemeModeChange
         )
 
-        // SRS R2.7, R10: backups.
-        SectionHeader("Your data")
-        ListItem(
-            headlineContent = { Text("Backup & restore") },
-            supportingContent = { Text("Save a copy of everything, or restore one") },
-            leadingContent = { Icon(Icons.Filled.Backup, contentDescription = null) },
-            trailingContent = {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-            },
-            modifier = Modifier.clickable(onClick = onOpenBackup)
-        )
+        // SRS R2.7: the wedding team (R11), sync (R11.4, R13) and backups (R10).
+        SectionHeader("Sharing & your data")
         ListItem(
             headlineContent = { Text("Wedding team") },
             supportingContent = { Text("Share your plan with your partner and team online") },
@@ -166,6 +138,15 @@ private fun ProfileContent(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
             },
             modifier = Modifier.clickable(onClick = onOpenSharing)
+        )
+        ListItem(
+            headlineContent = { Text("Sync") },
+            supportingContent = { Text("Sync your plan, over the internet or Wi-Fi, and back it up") },
+            leadingContent = { Icon(Icons.Filled.Sync, contentDescription = null) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenSync)
         )
         ListItem(
             headlineContent = { Text("Account") },
@@ -178,19 +159,6 @@ private fun ProfileContent(
             },
             modifier = Modifier.clickable(onClick = onOpenAccount)
         )
-        ListItem(
-            headlineContent = { Text("Partner sync") },
-            supportingContent = { Text("Share your plans with your partner's phone over Wi-Fi") },
-            leadingContent = { Icon(Icons.Filled.Sync, contentDescription = null) },
-            trailingContent = {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-            },
-            modifier = Modifier.clickable(onClick = onOpenSync)
-        )
-
-        // SRS R2.6: About.
-        SectionHeader("About")
-        AboutSection(onOpenLibraries = onOpenLibraries)
 
         // SRS R14.7: troubleshooting email.
         SectionHeader("Support")
@@ -205,6 +173,16 @@ private fun ProfileContent(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
             },
             modifier = Modifier.clickable(onClick = onOpenDiagnostics)
+        )
+        // SRS R2.6: About, on its own page.
+        ListItem(
+            headlineContent = { Text("About") },
+            supportingContent = { Text("Version, developer, source code and privacy policy") },
+            leadingContent = { Icon(Icons.Filled.Info, contentDescription = null) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            },
+            modifier = Modifier.clickable(onClick = onOpenAbout)
         )
     }
 }
@@ -317,66 +295,6 @@ private fun ThemeModeIcon(icon: ImageVector) {
     Icon(icon, contentDescription = null, modifier = Modifier.size(SegmentedButtonDefaults.IconSize))
 }
 
-/**
- * App name, version, developer, and links (SRS R2.6a to R2.6e),
- * plus a link to the privacy policy.
- */
-@Composable
-private fun AboutSection(onOpenLibraries: () -> Unit) {
-    val context = LocalContext.current
-
-    // The version comes from versionName in app/build.gradle.kts, so this
-    // never needs updating by hand.
-    val appVersion = remember(context) {
-        runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "Unknown"
-    }
-
-    Column {
-        // SRS R2.6b: App name.
-        ListItem(
-            headlineContent = { Text("App name") },
-            supportingContent = { Text(stringResource(R.string.app_name)) }
-        )
-        // SRS R2.6c: App version.
-        ListItem(
-            headlineContent = { Text("Version") },
-            supportingContent = { Text(appVersion) }
-        )
-        // SRS R2.6a: Developer name.
-        ListItem(
-            headlineContent = { Text("Developer") },
-            supportingContent = { Text(AboutInfo.DEVELOPER_NAME) }
-        )
-
-        // Links open in the browser. The icon is decorative: the row's
-        // text already tells screen reader users what it does.
-        // SRS R2.6d: Link to repository.
-        ListItem(
-            headlineContent = { Text("Source code") },
-            supportingContent = { Text("View the project on GitHub") },
-            trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-            modifier = Modifier.clickable { context.openWebPage(AboutInfo.REPOSITORY_URL) }
-        )
-        ListItem(
-            headlineContent = { Text("Privacy policy") },
-            trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-            modifier = Modifier.clickable { context.openWebPage(AboutInfo.PRIVACY_POLICY_URL) }
-        )
-
-        // SRS R2.6e: Link to the list of libraries (a screen inside the app).
-        ListItem(
-            headlineContent = { Text("Open-source libraries") },
-            supportingContent = { Text("Libraries used to build this app") },
-            trailingContent = {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-            },
-            modifier = Modifier.clickable(onClick = onOpenLibraries)
-        )
-    }
-}
-
 /** A small heading that separates the sections of the Profile tab. */
 @Composable
 private fun SectionHeader(text: String) {
@@ -401,11 +319,10 @@ private fun ProfileContentPreview() {
         themeMode = ThemeMode.System,
         onThemeModeChange = {},
         onEditProfile = {},
-        onOpenBackup = {},
-        onOpenSync = {},
         onOpenSharing = {},
-        onOpenLibraries = {},
+        onOpenSync = {},
         onOpenDiagnostics = {},
+        onOpenAbout = {},
         accountName = null,
         onOpenAccount = {}
     )

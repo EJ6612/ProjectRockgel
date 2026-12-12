@@ -19,6 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SyncProblem
@@ -28,11 +32,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -61,34 +69,71 @@ import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.sync.SyncPairing
 import dev.ej6612.projectrockgel.sync.SyncPhase
 import dev.ej6612.projectrockgel.sync.SyncStatus
+import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
+import dev.ej6612.projectrockgel.sync.group.GroupState
+import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
+import dev.ej6612.projectrockgel.viewmodel.BackupSummary
+import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
+import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /**
- * Partner sync: pairs this phone with the partner's, then syncs the two
- * when both partners tap Sync now on the same Wi-Fi.
+ * The Sync screen, opened from the Profile tab: syncing the plan, and the
+ * way to Backup & restore.
+ *
+ * The sync button and what it's doing are at the top, whichever way this
+ * phone syncs:
+ * - In an online wedding team (SRS R11.4), Sync now syncs through the
+ *   team's server. A switch adds Wi-Fi sync with the partner's phone as well
+ *   (SRS R13), e.g. at a venue with no signal.
+ * - Otherwise, the phone syncs only over local Wi-Fi with the partner's
+ *   phone: it pairs with it, then syncs when both partners tap Sync now on
+ *   the same Wi-Fi.
  *
  * Pairing: both partners tap Pair on the same Wi-Fi. The phones find each
  * other and both show a 6-digit code; if the codes match, the partners
  * confirm on both phones. See PairingCrypto.
+ *
+ * Below, a card shows at a glance which backups run by themselves, and
+ * opens Backup & restore (SRS R10, R11.7).
+ *
+ * @param sharingViewModel the wedding team, for online sync.
+ * @param onOpenBackup opens Backup & restore.
+ * @param onOpenSharing opens the Wedding team screen.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
+fun SyncScreen(
+    viewModel: SyncViewModel,
+    sharingViewModel: SharingViewModel,
+    onOpenBackup: () -> Unit,
+    onOpenSharing: () -> Unit,
+    onBack: () -> Unit
+) {
     val pairing by viewModel.pairing.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val pairingState by viewModel.pairingState.collectAsStateWithLifecycle()
+    val wifiWithTeam by viewModel.wifiSyncWithTeam.collectAsStateWithLifecycle()
+    val backups by viewModel.backupSummary.collectAsStateWithLifecycle()
+    val group by sharingViewModel.group.collectAsStateWithLifecycle()
+    val teamStatus by sharingViewModel.status.collectAsStateWithLifecycle()
 
     var confirmUnpair by rememberSaveable { mutableStateOf(false) }
 
-    // Leaving this screen (or the app) mid-sync moves the sync to the
-    // background, with a notification until it ends.
+    // Leaving this screen (or the app) mid-sync moves the Wi-Fi sync to the
+    // background, with a notification until it ends. While open, the team
+    // is checked about once a minute (SRS R11.4b).
     LifecycleStartEffect(viewModel) {
         viewModel.screenShown(true)
-        onStopOrDispose { viewModel.screenShown(false) }
+        sharingViewModel.screenShown(true)
+        onStopOrDispose {
+            viewModel.screenShown(false)
+            sharingViewModel.screenShown(false)
+        }
     }
 
     // What to do once the local network permission is answered (Android 17+).
@@ -110,10 +155,13 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
         }
     }
 
+    // An online team this phone still syncs with.
+    val team = group?.takeIf { it.group.server != null && !it.removed }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Partner sync") },
+                title = { Text("Sync") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -130,68 +178,66 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            when (val state = pairingState) {
-                PairingState.Idle, is PairingState.Paired, is PairingState.Failed -> {
-                    val current = pairing
-                    if (current == null) {
-                        NotPaired(
-                            problem = (state as? PairingState.Failed)?.message,
-                            onPair = { withPermission(viewModel::startPairing) }
-                        )
-                    } else {
-                        // e.g. "Pair again" didn't finish.
-                        (state as? PairingState.Failed)?.let {
-                            Text(it.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Paired(
-                            pairing = current,
-                            status = status,
-                            onSyncNow = {
-                                viewModel.pairingResultShown() // clears an old pairing problem
-                                withPermission(viewModel::syncNow)
-                            },
-                            onCancelSync = viewModel::cancelSync,
-                            onPairAgain = { withPermission(viewModel::startPairing) },
-                            onUnpair = { confirmUnpair = true }
-                        )
-                    }
-                }
+            val wifiSync: @Composable (Boolean) -> Unit = { withTeam ->
+                WifiSync(
+                    viewModel = viewModel,
+                    pairing = pairing,
+                    status = status,
+                    pairingState = pairingState,
+                    withTeam = withTeam,
+                    withPermission = withPermission,
+                    onUnpair = { confirmUnpair = true }
+                )
+            }
 
-                PairingState.Searching -> Searching(onCancel = viewModel::cancelPairing)
-
-                is PairingState.Compare -> Compare(
-                    code = state.code,
-                    partner = state.partner,
-                    onAnswer = viewModel::answerComparison
+            if (team != null) {
+                OnlineSync(
+                    team = team,
+                    status = teamStatus,
+                    onSyncNow = sharingViewModel::syncNow,
+                    onDismissProblem = sharingViewModel::dismissProblem
                 )
 
-                is PairingState.WaitingForPartner -> {
-                    Text("Now confirm on ${state.partner.phone}.", style = MaterialTheme.typography.titleMedium)
-                    CircularProgressIndicator()
-                    TextButton(onClick = viewModel::cancelPairing) { Text("Cancel") }
-                }
-            }
-
-            if (status.phase == SyncPhase.NeedsPermission) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // SRS R13: Wi-Fi sync as well, e.g. where the server can't be reached.
+                val wifiOn = wifiWithTeam || pairing != null
+                ListItem(
+                    headlineContent = { Text("Also sync over local Wi-Fi") },
+                    supportingContent = {
                         Text(
-                            "Allow access to your local network, so this phone can find your " +
-                                    "partner's on the same Wi-Fi."
+                            "Sync straight with your partner's phone on the same Wi-Fi, with no internet, " +
+                                    "e.g. at a venue with no signal."
                         )
-                        Button(onClick = { withPermission {} }) { Text("Allow") }
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = wifiOn,
+                            onCheckedChange = { on ->
+                                when {
+                                    on -> viewModel.setWifiSyncWithTeam(true)
+                                    pairing != null -> confirmUnpair = true
+                                    else -> viewModel.setWifiSyncWithTeam(false)
+                                }
+                            }
+                        )
+                    }
+                )
+                if (wifiOn) wifiSync(true)
+            } else {
+                wifiSync(false)
+                if (pairing == null && group == null) {
+                    Text(
+                        "To sync from anywhere, and with your coordinator or family too, start or join a " +
+                                "wedding team.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(onClick = onOpenSharing, modifier = Modifier.fillMaxWidth()) {
+                        Text("Wedding team")
                     }
                 }
             }
 
-            Text(
-                "Your plans go straight from one phone to the other over your Wi-Fi, " +
-                        "encrypted. They never go to a server. To sync, you both tap Sync now " +
-                        "while on the same Wi-Fi. If you both change the same thing, the most " +
-                        "recent change is kept.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            HorizontalDivider()
+            BackupCard(backups, onClick = onOpenBackup)
         }
     }
 
@@ -208,12 +254,13 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
-            title = { Text("Stop syncing?") },
-            text = { Text("Both phones keep everything they have now. To sync again, pair again.") },
+            title = { Text("Stop syncing over Wi-Fi?") },
+            text = { Text("Both phones keep everything they have now. To sync over Wi-Fi again, pair again.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnpair = false
                     viewModel.unpair()
+                    viewModel.setWifiSyncWithTeam(false)
                 }) { Text("Stop syncing") }
             },
             dismissButton = {
@@ -221,6 +268,238 @@ fun SyncScreen(viewModel: SyncViewModel, onBack: () -> Unit) {
             }
         )
     }
+}
+
+/**
+ * Wi-Fi sync with the partner's phone (SRS R13): pairing, then Sync now,
+ * with what it's doing.
+ *
+ * @param withTeam true below an online team's sync, whose Sync now is the
+ *   main one: this one then says "Sync over Wi-Fi".
+ */
+@Composable
+private fun WifiSync(
+    viewModel: SyncViewModel,
+    pairing: SyncPairing?,
+    status: SyncStatus,
+    pairingState: PairingState,
+    withTeam: Boolean,
+    withPermission: (() -> Unit) -> Unit,
+    onUnpair: () -> Unit
+) {
+    when (pairingState) {
+        PairingState.Idle, is PairingState.Paired, is PairingState.Failed -> {
+            if (pairing == null) {
+                NotPaired(
+                    problem = (pairingState as? PairingState.Failed)?.message,
+                    onPair = { withPermission(viewModel::startPairing) }
+                )
+            } else {
+                // e.g. "Pair again" didn't finish.
+                (pairingState as? PairingState.Failed)?.let {
+                    Text(it.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+                Paired(
+                    pairing = pairing,
+                    status = status,
+                    syncLabel = if (withTeam) "Sync over Wi-Fi" else "Sync now",
+                    onSyncNow = {
+                        viewModel.pairingResultShown() // clears an old pairing problem
+                        withPermission(viewModel::syncNow)
+                    },
+                    onCancelSync = viewModel::cancelSync,
+                    onPairAgain = { withPermission(viewModel::startPairing) },
+                    onUnpair = onUnpair
+                )
+            }
+        }
+
+        PairingState.Searching -> Searching(onCancel = viewModel::cancelPairing)
+
+        is PairingState.Compare -> Compare(
+            code = pairingState.code,
+            partner = pairingState.partner,
+            onAnswer = viewModel::answerComparison
+        )
+
+        is PairingState.WaitingForPartner -> {
+            Text("Now confirm on ${pairingState.partner.phone}.", style = MaterialTheme.typography.titleMedium)
+            CircularProgressIndicator()
+            TextButton(onClick = viewModel::cancelPairing) { Text("Cancel") }
+        }
+    }
+
+    if (status.phase == SyncPhase.NeedsPermission) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Allow access to your local network, so this phone can find your " +
+                            "partner's on the same Wi-Fi."
+                )
+                Button(onClick = { withPermission {} }) { Text("Allow") }
+            }
+        }
+    }
+
+    Text(
+        "Over Wi-Fi, your plans go straight from one phone to the other, encrypted, with no " +
+                "server. To sync, you both tap ${if (withTeam) "Sync over Wi-Fi" else "Sync now"} while " +
+                "on the same Wi-Fi. If you both change the same thing, the most recent change is kept.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+/**
+ * Online sync with the wedding team through its server (SRS R11.4): when
+ * it last synced, what it's doing, and Sync now.
+ */
+@Composable
+private fun OnlineSync(
+    team: GroupState,
+    status: SharingStatus,
+    onSyncNow: () -> Unit,
+    onDismissProblem: () -> Unit
+) {
+    val host = team.group.server?.let { runCatching { URI(it).host }.getOrNull() ?: it }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Online, with your wedding team", style = MaterialTheme.typography.labelLarge)
+            host?.let { Text("Through $it", style = MaterialTheme.typography.titleLarge) }
+            Text(
+                when {
+                    team.roster.isEmpty() -> "Waiting for your wedding plan from another phone in your team."
+                    else -> lastSyncedText(team.lastSyncAt)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    // What it's doing, as for Wi-Fi sync: the arrows turn while it works.
+    val working = status.busy
+    val message = when {
+        working -> "Syncing…"
+        status.problem != null -> status.problem
+        status.lastSyncChanges != null -> when (val changes = status.lastSyncChanges) {
+            0 -> "Sync complete. You're up to date."
+            1 -> "Sync complete. 1 change received."
+            else -> "Sync complete. $changes changes received."
+        }
+        else -> null
+    }
+    if (message != null) {
+        SyncActivity(
+            message = message,
+            working = working,
+            failed = !working && status.problem != null,
+            progress = if (working) null else 1f
+        )
+        if (!working && status.problem != null) {
+            TextButton(onClick = onDismissProblem) { Text("OK") }
+        }
+    }
+
+    Button(onClick = onSyncNow, enabled = !working, modifier = Modifier.fillMaxWidth()) { Text("Sync now") }
+}
+
+/**
+ * The Backup & restore card: which backups run by themselves, whether one
+ * is being made now, and how the last went (SRS R10.6, R11.7). Tapping it
+ * opens Backup & restore.
+ */
+@Composable
+private fun BackupCard(summary: BackupSummary, onClick: () -> Unit) {
+    val nothingOn = !summary.fileOn && !summary.cloudOn
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Backup, contentDescription = null)
+                Text(
+                    "Backup & restore",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier
+                        .padding(start = 12.dp)
+                        .weight(1f)
+                )
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            }
+            if (nothingOn) {
+                Text(
+                    "No automatic backups are on. Tap to back up, or to turn them on.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            BackupLine(
+                icon = Icons.Outlined.Folder,
+                title = if (summary.fileOn) {
+                    "Automatic backups: ${frequencyWord(summary.fileFrequency)}" +
+                            (summary.folderName?.let { ", to $it" } ?: "")
+                } else {
+                    "Automatic backups to a folder: off"
+                },
+                detail = if (summary.fileOn) backupState(summary.fileRunning, summary.fileFailed, summary.lastFileAt) else null,
+                running = summary.fileRunning,
+                failed = summary.fileOn && summary.fileFailed && !summary.fileRunning
+            )
+            // Cloud backup needs an account (SRS R11.7a): only shown when signed in.
+            summary.cloudServer?.let { server ->
+                val host = runCatching { URI(server).host }.getOrNull() ?: server
+                BackupLine(
+                    icon = Icons.Outlined.Cloud,
+                    title = if (summary.cloudOn) {
+                        "Cloud backup: " + when (summary.cloudFrequency) {
+                            AutoBackupFrequency.Off -> "when you tap Back up"
+                            else -> frequencyWord(summary.cloudFrequency)
+                        } + ", to $host"
+                    } else {
+                        "Cloud backup: off"
+                    },
+                    detail = if (summary.cloudOn) backupState(summary.cloudRunning, summary.cloudFailed, summary.lastCloudAt) else null,
+                    running = summary.cloudRunning,
+                    failed = summary.cloudOn && summary.cloudFailed && !summary.cloudRunning
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupLine(icon: ImageVector, title: String, detail: String?, running: Boolean, failed: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (running) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        } else {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            detail?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun frequencyWord(frequency: AutoBackupFrequency): String = when (frequency) {
+    AutoBackupFrequency.Daily -> "daily"
+    AutoBackupFrequency.Weekly -> "weekly"
+    AutoBackupFrequency.Off -> "off"
+}
+
+/** "Backing up now…", "The last backup failed", or when the last one was made. */
+private fun backupState(running: Boolean, failed: Boolean, lastAt: String?): String = when {
+    running -> "Backing up now…"
+    failed -> "The last backup failed. It tries again next time."
+    else -> lastAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        ?.let { "Last backup " + formatDateTime(it.toEpochMilli()) }
+        ?: "No backup yet"
 }
 
 @Composable
@@ -247,7 +526,7 @@ private fun Searching(onCancel: () -> Unit) {
         Text("Looking for your partner's phone…", style = MaterialTheme.typography.titleMedium)
     }
     Text(
-        "On your partner's phone, open Profile, Partner sync, and tap Pair. Both phones " +
+        "On your partner's phone, open Profile, Sync, and tap Pair. Both phones " +
                 "need to be on the same Wi-Fi.",
         style = MaterialTheme.typography.bodyMedium
     )
@@ -298,6 +577,7 @@ private fun Compare(code: String, partner: PartnerNames, onAnswer: (Boolean) -> 
 private fun Paired(
     pairing: SyncPairing,
     status: SyncStatus,
+    syncLabel: String,
     onSyncNow: () -> Unit,
     onCancelSync: () -> Unit,
     onPairAgain: () -> Unit,
@@ -325,11 +605,11 @@ private fun Paired(
     if (status.phase.inProgress) {
         OutlinedButton(onClick = onCancelSync, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
     } else {
-        Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) { Text("Sync now") }
+        Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) { Text(syncLabel) }
     }
     if (status.phase == SyncPhase.Ready) {
         Text(
-            "Tap Sync now on both phones while you're on the same Wi-Fi.",
+            "Tap $syncLabel on both phones while you're on the same Wi-Fi.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -373,7 +653,24 @@ private fun SyncProgress(status: SyncStatus, partner: PartnerNames) {
         SyncPhase.Syncing -> 0.85f
         else -> 1f
     }
-    val progress by animateFloatAsState(targetValue = target, label = "sync progress")
+    SyncActivity(
+        message = message,
+        working = working,
+        failed = phase == SyncPhase.Failed,
+        progress = if (working || phase == SyncPhase.Done) target else null
+    )
+}
+
+/**
+ * A sync as it happens, online or over Wi-Fi: a sync symbol that spins
+ * while it works, what it's doing, read out as it changes, and a progress
+ * bar.
+ *
+ * @param progress how far it has got, 0 to 1; null for no bar.
+ */
+@Composable
+private fun SyncActivity(message: String, working: Boolean, failed: Boolean, progress: Float?) {
+    val shown by animateFloatAsState(targetValue = progress ?: 0f, label = "sync progress")
 
     // One full turn a second while working.
     val rotation by rememberInfiniteTransition(label = "sync spin").animateFloat(
@@ -392,16 +689,13 @@ private fun SyncProgress(status: SyncStatus, partner: PartnerNames) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
-                imageVector = when (phase) {
-                    SyncPhase.Done -> Icons.Filled.CheckCircle
-                    SyncPhase.Failed -> Icons.Filled.SyncProblem
-                    else -> Icons.Filled.Sync
+                imageVector = when {
+                    working -> Icons.Filled.Sync
+                    failed -> Icons.Filled.SyncProblem
+                    else -> Icons.Filled.CheckCircle
                 },
                 contentDescription = null, // the message says it
-                tint = when (phase) {
-                    SyncPhase.Failed -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.primary
-                },
+                tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .size(48.dp)
                     .rotate(if (working) -rotation else 0f) // the arrows turn clockwise
@@ -410,23 +704,23 @@ private fun SyncProgress(status: SyncStatus, partner: PartnerNames) {
                 message,
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
-                color = if (phase == SyncPhase.Failed) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurface,
+                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 // Read out by screen readers as it changes.
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
-            if (working || phase == SyncPhase.Done) {
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            when {
+                progress != null -> LinearProgressIndicator(progress = { shown }, modifier = Modifier.fillMaxWidth())
+                working -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
     }
 }
 
 private fun lastSyncedText(lastSyncAt: Long): String =
-    if (lastSyncAt > 0) {
-        "Last synced " + DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-            .withZone(ZoneId.systemDefault())
-            .format(Instant.ofEpochMilli(lastSyncAt)) + "."
-    } else {
-        "Not synced yet."
-    }
+    if (lastSyncAt > 0) "Last synced ${formatDateTime(lastSyncAt)}." else "Not synced yet."
+
+/** A time in the user's format, e.g. "Dec 12, 2026, 4:05 PM". */
+private fun formatDateTime(epochMillis: Long): String =
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+        .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(epochMillis))

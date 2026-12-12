@@ -38,7 +38,7 @@ object SyncNotifications {
     fun createChannels(context: Context) {
         val progress = NotificationChannel(
             PROGRESS_CHANNEL_ID,
-            "Partner sync in progress",
+            "Wi-Fi sync in progress",
             // Low: shown in the shade without a sound or pop-up.
             NotificationManager.IMPORTANCE_LOW
         ).apply {
@@ -46,7 +46,7 @@ object SyncNotifications {
         }
         val result = NotificationChannel(
             RESULT_CHANNEL_ID,
-            "Partner sync results",
+            "Wi-Fi sync results",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "When a sync that ran in the background finishes"

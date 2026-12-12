@@ -39,7 +39,8 @@ class CloudBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 
     companion object {
-        private const val WORK_NAME = "cloud_backup"
+        /** The unique name the schedule is kept under. */
+        const val WORK_NAME = "cloud_backup"
 
         /**
          * Starts, changes or stops the schedule to match the settings. Call

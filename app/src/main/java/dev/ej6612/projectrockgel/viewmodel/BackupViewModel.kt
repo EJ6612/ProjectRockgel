@@ -357,17 +357,7 @@ class BackupViewModel(
         }
     }
 
-    /** The folder's name, as the app it belongs to shows it. */
-    private suspend fun folderName(tree: Uri): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val document = DocumentsContract.buildDocumentUriUsingTree(
-                tree, DocumentsContract.getTreeDocumentId(tree)
-            )
-            application.contentResolver.query(
-                document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
-            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        }.getOrNull()
-    }
+    private suspend fun folderName(tree: Uri): String? = backupFolderName(application, tree)
 
     companion object {
         /** The name the "save as" picker suggests, e.g. "rockgel-backup-2026-12-06.zip". */
@@ -389,3 +379,16 @@ class BackupViewModelFactory(
         throw IllegalArgumentException("Unknown ViewModel class")
     }
 }
+
+/** The name of the automatic backup folder [tree], as the app it belongs to shows it. */
+internal suspend fun backupFolderName(context: android.content.Context, tree: Uri): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val document = DocumentsContract.buildDocumentUriUsingTree(
+                tree, DocumentsContract.getTreeDocumentId(tree)
+            )
+            context.contentResolver.query(
+                document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
+            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+    }

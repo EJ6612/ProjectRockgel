@@ -456,7 +456,7 @@ fun OnboardingScreen(
                         list is CloudList.Failed -> Text(list.message)
                         list is CloudList.Loaded && list.backups.isEmpty() -> Text(
                             "Your account has no cloud backups, so there's no plan to restore here. " +
-                                    "You can turn on cloud backup later, under Profile, Backup & restore, " +
+                                    "You can turn on cloud backup later, under Profile, Sync, Backup & restore, " +
                                     "so a new phone can get your plan back."
                         )
                         list is CloudList.Loaded -> {

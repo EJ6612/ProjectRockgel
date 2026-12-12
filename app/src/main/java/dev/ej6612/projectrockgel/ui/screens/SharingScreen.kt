@@ -391,7 +391,7 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
                 Text(
                     "Your plan comes from your partner's phone, or another phone you're signed in on. " +
                             "It arrives once Rockgel is open on one of them. If you turned on cloud backup, " +
-                            "you can restore it instead, under Profile, Backup & restore."
+                            "you can restore it instead, under Profile, Sync, Backup & restore."
                 )
                 Button(onClick = viewModel::syncNow, enabled = !status.busy) { Text("Check now") }
                 TextButton(onClick = { askStartAgain = true }, enabled = !status.busy) {
@@ -422,18 +422,13 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
             viewModel.account.value?.takeIf { group.accountId != null }?.let { account ->
                 Text("Signed in as ${account.username}", style = MaterialTheme.typography.bodyMedium)
             }
-            Text(
-                if (group.lastSyncAt == 0L) "Not synced yet" else "Last synced ${formatTime(group.lastSyncAt)}",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            status.lastSyncChanges?.let { Text("$it changes received", style = MaterialTheme.typography.bodySmall) }
             if (!group.role.canEdit) {
                 Text(
                     "As a viewer, you can see the plan but not change it.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            Button(onClick = viewModel::syncNow, enabled = !status.busy) { Text("Sync now") }
+            // Syncing is on the Sync screen (Profile, Sync).
         }
     }
 

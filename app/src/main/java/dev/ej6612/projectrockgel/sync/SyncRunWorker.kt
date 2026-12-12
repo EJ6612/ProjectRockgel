@@ -36,7 +36,7 @@ class SyncRunWorker(context: Context, params: WorkerParameters) :
     override suspend fun getForegroundInfo(): ForegroundInfo =
         ForegroundInfo(
             SyncNotifications.RUNNING_ID,
-            SyncNotifications.running(applicationContext, "Partner sync", "Syncing in the background…")
+            SyncNotifications.running(applicationContext, "Wi-Fi sync", "Syncing in the background…")
         )
 
     companion object {

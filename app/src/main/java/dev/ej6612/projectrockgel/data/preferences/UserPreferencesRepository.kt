@@ -140,6 +140,9 @@ class UserPreferencesRepository private constructor(
         val CLOUD_BACKUP_FREQUENCY = stringPreferencesKey("cloud_backup_frequency")
         val LAST_CLOUD_BACKUP_AT = stringPreferencesKey("last_cloud_backup_at")
         val LAST_CLOUD_BACKUP_FAILED = booleanPreferencesKey("last_cloud_backup_failed")
+
+        // Whether a phone in an online wedding team also syncs over local Wi-Fi (SRS R13).
+        val WIFI_SYNC_WITH_TEAM = booleanPreferencesKey("wifi_sync_with_team")
     }
 
     // If the file can't be read (e.g. it is corrupted), fall back to defaults
@@ -181,6 +184,18 @@ class UserPreferencesRepository private constructor(
             )
         }
         .distinctUntilChanged()
+
+    /**
+     * Whether a phone in an online wedding team also shows Wi-Fi sync with
+     * the partner's phone (SRS R13): off until the user turns it on.
+     */
+    val wifiSyncWithTeam: Flow<Boolean> = preferences
+        .map { prefs -> prefs[Keys.WIFI_SYNC_WITH_TEAM] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setWifiSyncWithTeam(on: Boolean) {
+        dataStore.edit { prefs -> prefs[Keys.WIFI_SYNC_WITH_TEAM] = on }
+    }
 
     /**
      * The profile and when its wedding date last changed (0 if it never

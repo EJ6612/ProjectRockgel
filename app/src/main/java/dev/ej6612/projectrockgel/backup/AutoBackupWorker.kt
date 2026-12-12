@@ -115,7 +115,8 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) :
     }
 
     companion object {
-        private const val WORK_NAME = "auto_backup"
+        /** The unique name the schedule is kept under. */
+        const val WORK_NAME = "auto_backup"
         private const val ZIP_MIME_TYPE = "application/zip"
 
         /** How many automatic backups to keep in the folder. */

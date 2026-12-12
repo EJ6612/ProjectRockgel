@@ -32,6 +32,7 @@ import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
+import dev.ej6612.projectrockgel.ui.screens.AboutScreen
 import dev.ej6612.projectrockgel.ui.screens.AccountScreen
 import dev.ej6612.projectrockgel.ui.screens.BackupScreen
 import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
@@ -104,6 +105,7 @@ private fun vendorEditRoute(vendorId: String) = "vendors/edit/$vendorId"
 // Profile sub-screens.
 private const val ROUTE_PROFILE_EDIT = "profile/edit"
 private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
+private const val ROUTE_PROFILE_ABOUT = "profile/about"
 private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 private const val ROUTE_PROFILE_BACKUP = "profile/backup"
 private const val ROUTE_PROFILE_SYNC = "profile/sync"
@@ -321,7 +323,7 @@ class MainActivity : ComponentActivity() {
         // the ID of an event or a checklist.
         const val EXTRA_OPEN_EVENT_ID = "dev.ej6612.projectrockgel.extra.OPEN_EVENT_ID"
         const val EXTRA_OPEN_CHECKLIST_ID = "dev.ej6612.projectrockgel.extra.OPEN_CHECKLIST_ID"
-        // From a partner sync notification (see SyncNotifications): open Partner sync.
+        // From a Wi-Fi sync notification (see SyncNotifications): open the Sync page.
         const val EXTRA_OPEN_SYNC = "dev.ej6612.projectrockgel.extra.OPEN_SYNC"
     }
 }
@@ -439,7 +441,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             launchSingleTop = true
             restoreState = true
         }
-        // Partner sync may already be open: don't open it twice.
+        // The Sync page may already be open: don't open it twice.
         navController.navigate(pageRoute) {
             launchSingleTop = pageToOpen is PageToOpen.SyncPage || pageToOpen is PageToOpen.SharingPage
         }
@@ -808,11 +810,10 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                     accountName = account?.username,
                     onOpenAccount = { navController.navigate(ROUTE_PROFILE_ACCOUNT) },
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
-                    onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
-                    onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
                     onOpenSharing = { navController.navigate(ROUTE_PROFILE_SHARING) },
-                    onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
-                    onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) }
+                    onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
+                    onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) },
+                    onOpenAbout = { navController.navigate(ROUTE_PROFILE_ABOUT) }
                 )
             }
 
@@ -841,18 +842,24 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
                 BackupScreen(
                     viewModel = backupViewModel,
-                    onOpenAccount = { navController.navigate(ROUTE_PROFILE_ACCOUNT) },
                     onBack = { navController.popBackStack() }
                 )
             }
 
-            // Partner sync over Wi-Fi.
+            // Sync: online with the wedding team, or over Wi-Fi with the
+            // partner's phone, and the way to Backup & restore.
             composable(ROUTE_PROFILE_SYNC) {
                 val syncViewModel: SyncViewModel = viewModel(
                     factory = SyncViewModelFactory(context.applicationContext as Application)
                 )
+                val sharingViewModel: SharingViewModel = viewModel(
+                    factory = SharingViewModelFactory(context.applicationContext as Application)
+                )
                 SyncScreen(
                     viewModel = syncViewModel,
+                    sharingViewModel = sharingViewModel,
+                    onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
+                    onOpenSharing = { navController.navigate(ROUTE_PROFILE_SHARING) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -884,6 +891,14 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             // Troubleshooting email (SRS R14.7).
             composable(ROUTE_PROFILE_DIAGNOSTICS) {
                 DiagnosticsScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // About (SRS R2.6).
+            composable(ROUTE_PROFILE_ABOUT) {
+                AboutScreen(
+                    onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
                     onBack = { navController.popBackStack() }
                 )
             }
