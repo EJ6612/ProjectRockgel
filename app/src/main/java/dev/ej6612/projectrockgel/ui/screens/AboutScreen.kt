@@ -165,8 +165,10 @@ fun AboutScreen(onOpenLibraries: () -> Unit, onBack: () -> Unit) {
                     Image(
                         painter = painterResource(R.drawable.ejd_logo),
                         contentDescription = "Elijah Dodge's website",
-                        // The logo is drawn in white: tint it to show on any theme.
-                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
+                        // The logo is drawn in white: tint it in the accent colour,
+                        // the couple's wedding colour if they chose one (SRS S6.2),
+                        // which also reads on any theme.
+                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .width(160.dp)
                             .aspectRatio(16f / 9f)

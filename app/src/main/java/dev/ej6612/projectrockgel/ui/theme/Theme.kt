@@ -11,6 +11,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
@@ -40,12 +41,15 @@ private val LightColorScheme = lightColorScheme(
  * Material 3 components inside it.
  *
  * @param themeMode Light, Dark, or follow the phone's setting (SRS R2.5d).
- * @param dynamicColor use the phone's wallpaper colours on Android 12+.
+ * @param accent the wedding colour chosen as the app's accent (SRS S6.2),
+ *   as ARGB; null for the usual colours.
+ * @param dynamicColor without an accent, use the phone's wallpaper colours
+ *   on Android 12+.
  */
 @Composable
 fun ProjectRockgelTheme(
     themeMode: ThemeMode = ThemeMode.System,
-    // Dynamic color is available on Android 12+
+    accent: Int? = null,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
@@ -56,6 +60,9 @@ fun ProjectRockgelTheme(
     }
 
     val colorScheme = when {
+        // Worked out again only when the accent or the mode changes.
+        accent != null -> remember(accent, darkTheme) { accentColorScheme(accent, darkTheme) }
+
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

@@ -493,6 +493,16 @@ fun OnboardingScreen(
                 modifier = Modifier.padding(top = 16.dp),
                 nameOnly = nameOnly
             )
+            // SRS S6.1: the couple can save their wedding colours now, or later
+            // on the Profile tab. A coordinator or viewer isn't asked.
+            if (!nameOnly) {
+                Text(
+                    "Wedding colours (optional)",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 24.dp, bottom = 4.dp)
+                )
+                WeddingColoursSection()
+            }
         }
     }
 

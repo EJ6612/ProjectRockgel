@@ -9,6 +9,7 @@ import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.local.dao.DatabaseContents
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
+import dev.ej6612.projectrockgel.data.preferences.WeddingColour
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -158,6 +159,14 @@ class BackupRepository(context: Context) {
 
         ThemeMode.entries.firstOrNull { it.name == data.settings.theme }
             ?.let { preferences.setThemeMode(it) }
+        // Replaced like everything else: a backup from before wedding
+        // colours (SRS S6) leaves none.
+        preferences.replaceWeddingColours(
+            colours = data.settings.weddingColours.mapNotNull { saved ->
+                WeddingColour.parseHex(saved.color)?.let { WeddingColour(it, saved.name.take(WeddingColour.MAX_NAME_LENGTH)) }
+            },
+            accent = data.settings.accentColour?.let(WeddingColour::parseHex)
+        )
         if (restoreProfile) preferences.updateProfile(data.profile.toProfile())
     }
 
@@ -170,7 +179,11 @@ class BackupRepository(context: Context) {
         val contents = database.backupDao().readAll()
         return BackupData(
             profile = preferences.profile.first().toBackup(),
-            settings = BackupSettings(theme = preferences.themeMode.first().name),
+            settings = BackupSettings(
+                theme = preferences.themeMode.first().name,
+                weddingColours = preferences.weddingColours.first().map { BackupWeddingColour(it.hex, it.name) },
+                accentColour = preferences.accentColour.first()?.let(WeddingColour::toHex)
+            ),
             categories = contents.categories.map { it.toBackup() },
             events = contents.events.map { it.toBackup() },
             vendors = contents.vendors.map { it.toBackup() },

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -125,6 +126,11 @@ class UserPreferencesRepository private constructor(
         // Saved as the ThemeMode name, e.g. "Dark".
         val THEME_MODE = stringPreferencesKey("theme_mode")
 
+        // The wedding colours (SRS S6.1), as JSON (see WeddingColourCodec),
+        // and the one chosen as the app's accent (S6.2), as ARGB.
+        val WEDDING_COLOURS = stringPreferencesKey("wedding_colours")
+        val ACCENT_COLOUR = intPreferencesKey("accent_colour")
+
         // When the wedding date was last changed, here or on the partner's
         // phone, in milliseconds since 1970. Partner sync keeps the newer date.
         // (The names aren't timed: each phone owns its user's name.)
@@ -166,6 +172,80 @@ class UserPreferencesRepository private constructor(
             ThemeMode.entries.firstOrNull { it.name == savedName } ?: ThemeMode.System
         }
         .distinctUntilChanged()
+
+    /** The couple's wedding colours (SRS S6.1), in the order they were added. */
+    val weddingColours: Flow<List<WeddingColour>> = preferences
+        .map { prefs -> WeddingColourCodec.decode(prefs[Keys.WEDDING_COLOURS]) }
+        .distinctUntilChanged()
+
+    /**
+     * The app's accent colour (SRS S6.2), as ARGB: one of the wedding
+     * colours, or null for the usual colours.
+     */
+    val accentColour: Flow<Int?> = preferences
+        .map(::readAccent)
+        .distinctUntilChanged()
+
+    // Only a colour that is still in the list counts.
+    private fun readAccent(prefs: Preferences): Int? {
+        val accent = prefs[Keys.ACCENT_COLOUR] ?: return null
+        return accent.takeIf { saved -> WeddingColourCodec.decode(prefs[Keys.WEDDING_COLOURS]).any { it.color == saved } }
+    }
+
+    /**
+     * Adds a wedding colour at the end. Refused, returning false, when
+     * [WeddingColour.MAX] are already saved (SRS S6.1).
+     */
+    suspend fun addWeddingColour(colour: WeddingColour): Boolean {
+        var added = false
+        dataStore.edit { prefs ->
+            val colours = WeddingColourCodec.decode(prefs[Keys.WEDDING_COLOURS])
+            if (colours.size < WeddingColour.MAX) {
+                prefs[Keys.WEDDING_COLOURS] = WeddingColourCodec.encode(colours + colour)
+                added = true
+            }
+        }
+        return added
+    }
+
+    /** Changes the wedding colour at [index]. If it was the accent, the accent follows it. */
+    suspend fun updateWeddingColour(index: Int, colour: WeddingColour) {
+        dataStore.edit { prefs ->
+            val colours = WeddingColourCodec.decode(prefs[Keys.WEDDING_COLOURS])
+            val old = colours.getOrNull(index) ?: return@edit
+            prefs[Keys.WEDDING_COLOURS] = WeddingColourCodec.encode(colours.toMutableList().also { it[index] = colour })
+            if (prefs[Keys.ACCENT_COLOUR] == old.color) prefs[Keys.ACCENT_COLOUR] = colour.color
+        }
+    }
+
+    /** Removes the wedding colour at [index]; if it was the accent, the usual colours come back. */
+    suspend fun removeWeddingColour(index: Int) {
+        dataStore.edit { prefs ->
+            val colours = WeddingColourCodec.decode(prefs[Keys.WEDDING_COLOURS])
+            if (index !in colours.indices) return@edit
+            val left = colours.toMutableList().also { it.removeAt(index) }
+            prefs[Keys.WEDDING_COLOURS] = WeddingColourCodec.encode(left)
+            val accent = prefs[Keys.ACCENT_COLOUR]
+            if (accent != null && left.none { it.color == accent }) prefs.remove(Keys.ACCENT_COLOUR)
+        }
+    }
+
+    /** Makes [color], one of the wedding colours, the app's accent (SRS S6.2); null for the usual colours. */
+    suspend fun setAccentColour(color: Int?) {
+        dataStore.edit { prefs ->
+            if (color == null) prefs.remove(Keys.ACCENT_COLOUR) else prefs[Keys.ACCENT_COLOUR] = color
+        }
+    }
+
+    /** Replaces the wedding colours and the accent, as a restore does (SRS R10.2). */
+    suspend fun replaceWeddingColours(colours: List<WeddingColour>, accent: Int?) {
+        dataStore.edit { prefs ->
+            val kept = colours.take(WeddingColour.MAX)
+            prefs[Keys.WEDDING_COLOURS] = WeddingColourCodec.encode(kept)
+            if (accent != null && kept.any { it.color == accent }) prefs[Keys.ACCENT_COLOUR] = accent
+            else prefs.remove(Keys.ACCENT_COLOUR)
+        }
+    }
 
     /** Backup settings (SRS R10.5, R10.6). */
     val backupPreferences: Flow<BackupPreferences> = preferences

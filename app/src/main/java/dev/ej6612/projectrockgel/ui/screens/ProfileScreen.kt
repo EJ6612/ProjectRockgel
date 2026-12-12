@@ -84,7 +84,8 @@ fun ProfileScreen(
         onOpenDiagnostics = onOpenDiagnostics,
         onOpenAbout = onOpenAbout,
         accountName = accountName,
-        onOpenAccount = onOpenAccount
+        onOpenAccount = onOpenAccount,
+        weddingColours = { WeddingColoursSection() }
     )
 }
 
@@ -106,7 +107,9 @@ private fun ProfileContent(
     onOpenDiagnostics: () -> Unit,
     onOpenAbout: () -> Unit,
     accountName: String? = null,
-    onOpenAccount: () -> Unit = {}
+    onOpenAccount: () -> Unit = {},
+    // The wedding colours editor (SRS S6), a slot so the preview can leave it out.
+    weddingColours: @Composable () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -129,6 +132,9 @@ private fun ProfileContent(
             currentThemeMode = themeMode,
             onThemeModeChange = onThemeModeChange
         )
+        // SRS S6: the wedding colours and the accent colour.
+        Text("Wedding colours", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        weddingColours()
 
         // SRS R2.7: the wedding team (R11), sync (R11.4, R13) and backups (R10).
         SectionHeader("Sharing & your data")

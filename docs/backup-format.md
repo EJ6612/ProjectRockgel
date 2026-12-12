@@ -132,7 +132,11 @@ Values are written as follows:
 ```json
 {
   "profile": { "partnerOneName": "Alex", "partnerTwoName": "Sam", "weddingDate": "2027-04-17" },
-  "settings": { "theme": "System" },
+  "settings": {
+    "theme": "System",
+    "weddingColours": [ { "color": "#9CAF88", "name": "Sage" }, { "color": "#F4C2C2", "name": "Blush" } ],
+    "accentColour": "#9CAF88"
+  },
   "categories": [ { "id": "other", "name": "Other", "color": -7829368, "emoji": "📌" } ],
   "events": [ {
     "id": "…", "title": "Ceremony", "start": "2027-04-17T15:00", "end": "2027-04-17T15:30",
@@ -158,6 +162,11 @@ Notes on the fields:
   the app), and `profile.partnerTwoName` is their partner's name.
 - `profile.weddingDate` may be `null`.
 - `settings.theme` is `"Light"`, `"Dark"` or `"System"`.
+- `settings.weddingColours` holds up to 10 colours (SRS S6.1), each `"#RRGGBB"` with a `name` that
+  may be empty. `settings.accentColour` is the one chosen as the app's accent (S6.2), or `null`
+  for the usual colours; it is ignored if it isn't one of `weddingColours`. Both were added after
+  format version 1 shipped and are optional: a reader treats a backup without them as having no
+  wedding colours, and older readers ignore them.
 - The category with id `"other"` is built in and always exists. A reader adds it if it's missing,
   and moves events whose category is missing into it.
 - `reminderMinutesBefore` and `customReminderAt` are `null` when there is no reminder.

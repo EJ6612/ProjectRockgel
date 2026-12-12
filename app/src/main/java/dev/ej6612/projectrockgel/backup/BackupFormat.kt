@@ -103,9 +103,22 @@ data class BackupProfile(
     val weddingDate: String? = null
 )
 
-/** @property theme "Light", "Dark" or "System". */
+/**
+ * @property theme "Light", "Dark" or "System".
+ * @property weddingColours the wedding colours (SRS S6.1); empty in older backups.
+ * @property accentColour the one chosen as the app's accent (S6.2), as
+ *   "#RRGGBB"; null for the usual colours.
+ */
 @Serializable
-data class BackupSettings(val theme: String = "System")
+data class BackupSettings(
+    val theme: String = "System",
+    val weddingColours: List<BackupWeddingColour> = emptyList(),
+    val accentColour: String? = null
+)
+
+/** @property color "#RRGGBB". */
+@Serializable
+data class BackupWeddingColour(val color: String, val name: String = "")
 
 @Serializable
 data class BackupCategory(
