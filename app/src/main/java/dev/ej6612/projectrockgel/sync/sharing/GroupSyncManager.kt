@@ -252,8 +252,14 @@ class GroupSyncManager private constructor(private val context: Context) {
         } else {
             null
         }
-        if (account != null && account.keyring.teams.isNotEmpty()) {
-            throw ProblemException("Your account is already in a wedding team. Leave it first.")
+        if (account != null) {
+            // The copy here may be out of date: the team may have been left, or joined, on another device.
+            val fresh = Accounts.refreshKeyring(account)
+            if (fresh !== account) accounts.saveAccount(fresh)
+            if (fresh.keyring.teams.isNotEmpty()) {
+                scope.launch { adoptKeyring(fresh) } // after this step: the team comes to this phone
+                throw ProblemException("Your account is already in a wedding team, so it's being added to this phone.")
+            }
         }
         val pending = try {
             GroupJoin.start(link, name?.trim()?.takeIf { it.isNotEmpty() } ?: plan.myName(), plan.deviceId(), account)
@@ -380,10 +386,34 @@ class GroupSyncManager private constructor(private val context: Context) {
      */
     suspend fun adoptKeyring(account: AccountState) {
         steps.withLock {
-            if (store.group.value != null) return
+            if (store.group.value != null || store.pendingJoin.value != null) return
             val team = account.keyring.teams.firstOrNull { it.server == account.server } ?: return
             store.saveGroup(GroupClient.fromKeyring(account, team))
             runCatching { withContext(Dispatchers.IO) { currentClient()?.sync(plan) } }
+        }
+    }
+
+    /**
+     * A device signed in before its account joined a team gets the team
+     * when the app next opens: the keyring is read again while this device
+     * has no team (R12.4b).
+     */
+    private fun checkKeyring() {
+        val account = accounts.account.value ?: return
+        if (store.group.value != null || store.pendingJoin.value != null) return
+        scope.launch {
+            val fresh = try {
+                withContext(Dispatchers.IO) { Accounts.refreshKeyring(account) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ServerException) {
+                if (e.isUnauthorized) accounts.onSignedOutElsewhere()
+                return@launch
+            } catch (e: Exception) {
+                return@launch // offline, or unreadable: tried again next time
+            }
+            if (fresh !== account) accounts.saveAccount(fresh)
+            adoptKeyring(fresh)
         }
     }
 
@@ -394,15 +424,6 @@ class GroupSyncManager private constructor(private val context: Context) {
         store.clearGroup()
         client = null
         _status.value = SharingStatus()
-    }
-
-    /** Before deleting the account: leave its team if the team can be reached, so it hears at once (R12.7). */
-    suspend fun leaveBeforeDeletingAccount(account: AccountState) {
-        steps.withLock {
-            val state = store.group.value ?: return
-            if (state.accountId != account.accountId) return
-            runCatching { withContext(Dispatchers.IO) { currentClient()?.leave(plan) } }
-        }
     }
 
     /** Removes a member from the team, with a new group secret (R11.6f). Partners only. */
@@ -440,6 +461,7 @@ class GroupSyncManager private constructor(private val context: Context) {
     fun onSharingScreenShown(shown: Boolean) {
         watching?.cancel()
         if (!shown) return
+        checkKeyring()
         watching = scope.launch {
             var round = 0
             while (isActive) {
@@ -467,6 +489,7 @@ class GroupSyncManager private constructor(private val context: Context) {
     fun onAppVisible() {
         // Sign-ins waiting for this account's approval show when the app opens (R12.5).
         accounts.checkApprovals()
+        checkKeyring()
         val state = store.group.value ?: return
         scope.launch { updateBackgroundSync() }
         if (state.removed) return

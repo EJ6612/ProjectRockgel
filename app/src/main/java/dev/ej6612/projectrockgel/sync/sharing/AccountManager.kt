@@ -333,13 +333,14 @@ class AccountManager private constructor(private val context: Context) {
     }
 
     /**
-     * Deletes the account at once (R12.7). If the team can be reached, this
-     * device leaves it first, so the others hear at once.
+     * Deletes the account at once (R12.7). The team doesn't need telling:
+     * partners' devices see the account gone from the server's member list
+     * and remove the member ("Leaving"). Nothing changes here until the
+     * server has accepted the password, so a mistyped one leaves the team alone.
      */
     fun deleteAccount(password: String) = launchStep("Deleting your account…") {
         val account = account.value ?: return@launchStep
         val loginKey = withContext(Dispatchers.Default) { Accounts.loginKey(account, password) }
-        groups.leaveBeforeDeletingAccount(account)
         CloudApi(account.server).deleteAccount(account.key, loginKey)
         forget("Your account was deleted. The plan stays on this phone.")
     }
