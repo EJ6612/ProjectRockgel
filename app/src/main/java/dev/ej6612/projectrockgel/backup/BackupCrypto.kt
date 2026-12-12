@@ -9,7 +9,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Encrypts and decrypts backups with a recovery code (SRS 7.1, 8.2).
+ * Encrypts and decrypts backups with a recovery code (SRS R10.5).
  *
  * Uses only the encryption built into Android (javax.crypto), with standard
  * methods any platform has, so another app (such as a future iOS version

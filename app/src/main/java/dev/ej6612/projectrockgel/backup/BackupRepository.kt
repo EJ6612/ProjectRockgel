@@ -19,7 +19,7 @@ import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 
 /**
- * Makes and restores backups (SRS 7): gathers everything in the app into a
+ * Makes and restores backups (SRS R10): gathers everything in the app into a
  * backup file, and puts a backup's contents back.
  *
  * Files only go where the user sends them (a file they pick, or a folder
@@ -121,7 +121,7 @@ class BackupRepository(context: Context) {
         }
 
     /**
-     * Replaces everything in the app with [data] (SRS 7.2).
+     * Replaces everything in the app with [data] (SRS R10.2).
      *
      * If anything in the data is broken, nothing is changed.
      * Reminders update by themselves: RockgelApplication watches the events.

@@ -13,7 +13,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * Reads and writes backup files (SRS 7.1, 7.2): a .zip holding
+ * Reads and writes backup files (SRS R10.1, R10.2): a .zip holding
  * manifest.json and either data.json or, when encrypted, data.json.enc.
  * See docs/backup-format.md.
  *
@@ -222,7 +222,7 @@ class OpenedBackup internal constructor(
     }
 }
 
-/** Why a backup couldn't be restored (SRS 7.3.1). */
+/** Why a backup couldn't be restored (SRS R10.4). */
 enum class RestoreProblem {
     /** The file isn't a backup from this app. */
     NotABackup,

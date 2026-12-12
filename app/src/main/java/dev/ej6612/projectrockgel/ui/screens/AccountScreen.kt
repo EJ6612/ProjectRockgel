@@ -401,7 +401,7 @@ private fun ServerOption(selected: Boolean, title: String, detail: String, onSel
     }
 }
 
-/** The server's privacy policy and terms of use, linked when creating an account (R12.2, R14.5). */
+/** The server's privacy policy and terms of use, linked when creating an account (R12.2d, R14.5). */
 @Composable
 internal fun PolicyLinks(info: CloudApi.Info?, server: String) {
     val uriHandler = LocalUriHandler.current

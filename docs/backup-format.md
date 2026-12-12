@@ -1,6 +1,6 @@
 # Project Rockgel backup format
 
-Version 1. This is the file that **Backup & restore** writes (SRS 7). It's documented here so that
+Version 1. This is the file that **Backup & restore** writes (SRS R10). It's documented here so that
 any app, such as a future iOS version, can read and write the same backups. The Android code that
 follows this document is in `app/src/main/java/dev/ej6612/projectrockgel/backup/`.
 

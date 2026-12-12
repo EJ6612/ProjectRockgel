@@ -17,7 +17,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /*
- * What a backup file holds (SRS 7.1), as described in docs/backup-format.md.
+ * What a backup file holds (SRS R10.1), as described in docs/backup-format.md.
  * Keep the two in step: another app (such as a future iOS version) reads
  * backups by following that document.
  *

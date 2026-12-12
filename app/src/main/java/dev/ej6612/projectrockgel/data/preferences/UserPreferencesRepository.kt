@@ -25,7 +25,7 @@ import java.time.LocalDate
  *
  * Stored with Jetpack DataStore in the app's private storage
  * (files/datastore/user_preferences.preferences_pb), so nothing leaves the
- * device (SRS 8.1, 8.2).
+ * device (SRS R14.2).
  */
 
 // DataStore requires exactly one instance per file, so it is created once
@@ -35,7 +35,7 @@ private val Context.userPreferencesDataStore: DataStore<Preferences> by preferen
 )
 
 /**
- * The couple's basic information (SRS 5.2 and 6.1), as seen from this
+ * The couple's basic information (SRS R2.1 and R2.5), as seen from this
  * phone: its owner is "you".
  *
  * @property yourName the name of the person using this phone.
@@ -62,11 +62,11 @@ data class UserProfile(
         if (nameOnly) yourName.isNotBlank() else isComplete
 }
 
-/** How often automatic backups run (SRS 7.1). */
+/** How often automatic backups run (SRS R10.6b). */
 enum class AutoBackupFrequency { Off, Daily, Weekly }
 
 /**
- * Backup settings (SRS 7.1).
+ * Backup settings (SRS R10.5, R10.6).
  *
  * @property encrypt whether new backups are encrypted with the recovery code.
  *   On unless the user turns it off.
@@ -128,7 +128,7 @@ class UserPreferencesRepository private constructor(
         // (The names aren't timed: each phone owns its user's name.)
         val WEDDING_DATE_UPDATED_AT = longPreferencesKey("wedding_date_updated_at")
 
-        // Backups (SRS 7.1). See BackupPreferences.
+        // Backups (SRS R10.5, R10.6). See BackupPreferences.
         val BACKUP_ENCRYPT = booleanPreferencesKey("backup_encrypt")
         val AUTO_BACKUP_FOLDER = stringPreferencesKey("auto_backup_folder")
         // Saved as the AutoBackupFrequency name, e.g. "Weekly".
@@ -154,7 +154,7 @@ class UserPreferencesRepository private constructor(
         // Only emit when the profile changes, not when the theme changes.
         .distinctUntilChanged()
 
-    /** The chosen app theme (SRS 6.2.1). Defaults to following the system. */
+    /** The chosen app theme (SRS R2.5d). Defaults to following the system. */
     val themeMode: Flow<ThemeMode> = preferences
         .map { prefs ->
             val savedName = prefs[Keys.THEME_MODE]
@@ -162,7 +162,7 @@ class UserPreferencesRepository private constructor(
         }
         .distinctUntilChanged()
 
-    /** Backup settings (SRS 7.1). */
+    /** Backup settings (SRS R10.5, R10.6). */
     val backupPreferences: Flow<BackupPreferences> = preferences
         .map { prefs ->
             val frequencyName = prefs[Keys.AUTO_BACKUP_FREQUENCY]

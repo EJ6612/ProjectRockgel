@@ -7,7 +7,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 /**
- * A checklist, e.g. "Pack for the honeymoon" (SRS 4.2).
+ * A checklist, e.g. "Pack for the honeymoon" (SRS R7.2).
  *
  * Its items, date, and links are stored in their own tables:
  * ChecklistItem, ChecklistDate, VendorChecklistCrossRef and

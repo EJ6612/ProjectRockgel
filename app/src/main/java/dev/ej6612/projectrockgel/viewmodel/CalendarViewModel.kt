@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 /**
- * What the calendar's filter hides (SRS 2.3.1.4). Everything is shown by
+ * What the calendar's filter hides (SRS R4.4). Everything is shown by
  * default.
  *
  * @property hiddenCategoryIds categories whose events are hidden.
@@ -153,7 +153,7 @@ class CalendarViewModel(
         }
     }
 
-    /** Shows or hides the events in one category (SRS 2.3.1.4). */
+    /** Shows or hides the events in one category (SRS R4.4a). */
     fun setCategoryShown(categoryId: String, shown: Boolean) {
         filter.update {
             val hidden = if (shown) {
@@ -177,7 +177,7 @@ class CalendarViewModel(
 
     /**
      * Moves an event earlier (negative) or later (positive) by [minutes],
-     * keeping its length the same (SRS 2.3.2.2).
+     * keeping its length the same (SRS R4.7).
      */
     fun moveEvent(event: Event, minutes: Long) {
         if (minutes == 0L) return
@@ -192,14 +192,14 @@ class CalendarViewModel(
         }
     }
 
-    /** Adds a new category or updates an existing one (SRS 2.4.2, 2.4.4). */
+    /** Adds a new category or updates an existing one (SRS R5.2). */
     fun saveCategory(category: Category) {
         viewModelScope.launch {
             categoryDao.save(category)
         }
     }
 
-    /** Deletes a category; its events move to "Other" (SRS 2.4.3). */
+    /** Deletes a category; its events move to "Other" (SRS R5.4). */
     fun deleteCategory(categoryId: String) {
         viewModelScope.launch {
             categoryDao.deleteCategory(categoryId)

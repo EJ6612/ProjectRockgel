@@ -6,7 +6,7 @@ import androidx.room.PrimaryKey
 import java.util.UUID
 
 /**
- * A category for schedule events, e.g. "Ceremony 💍" in pink (SRS 2.4).
+ * A category for schedule events, e.g. "Ceremony 💍" in pink (SRS R5).
  * Event blocks are drawn in their category's colour with its emoji.
  *
  * @property color ARGB colour, as produced by Compose's Color.toArgb().
@@ -24,7 +24,7 @@ data class Category(
     companion object {
         /**
          * ID of the built-in "Other" category. Events without a category use
-         * it (test d.b.b), and events whose category is deleted move to it.
+         * it (SRS R5.4, test T-R5), and events whose category is deleted move to it.
          * It is created with the database and cannot be deleted.
          */
         const val OTHER_ID = "other"

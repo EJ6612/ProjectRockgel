@@ -3,7 +3,7 @@
     Android 12 and later: what Android may copy off the device.
 
     Cloud backup (to the user's Google account) is turned off: nothing is
-    uploaded (SRS 8.2.1). The app's own backup/restore (SRS 7) is how users
+    uploaded (SRS R14.8). The app's own backup/restore (SRS R10) is how users
     move their data.
 
     Device-to-device transfer (moving to a new phone, by cable or

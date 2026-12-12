@@ -72,14 +72,14 @@ import kotlinx.coroutines.delay
 private enum class OnboardingStep { Welcome, Details, Invite, Waiting, Account, Team, Cloud }
 
 /**
- * The setup form shown the first time the app opens (SRS 5.1).
+ * The setup form shown the first time the app opens (SRS R2.1).
  *
  * Two pages:
- * 1. Welcome, which also offers to restore a backup (SRS 5.3, 7.2).
+ * 1. Welcome, which also offers to restore a backup (SRS R2.2, R10.2).
  * 2. The couple's details: both names and the wedding date, all required
- *    (SRS 5.2).
+ *    (SRS R2.1).
  *
- * Notification access (SRS 1.3.1) is asked for by MainActivity whenever the
+ * Notification access (SRS R2.3, R9.1) is asked for by MainActivity whenever the
  * app starts, onboarding or not.
  *
  * Someone with an invite to a wedding team taps "I have an invite" on the
@@ -87,10 +87,10 @@ private enum class OnboardingStep { Welcome, Details, Invite, Waiting, Account, 
  * team's server, and wait for approval, comparing a code (SRS R11.2c,
  * R11.2d). Once approved they carry on at the details page, which the
  * team's sync fills in. A partner or coordinator signs in to an account, or
- * creates one, before asking (SRS R12.1).
+ * creates one, before asking (SRS R12.1a).
  *
  * Someone with an account taps "Sign in to your account": their account's
- * team, if any, carries on on this phone (SRS R12.3). Signing in doesn't
+ * team, if any, carries on on this phone (SRS R12.4b). Signing in doesn't
  * bring the plan back by itself, and the pages say so: it comes from another
  * phone in the team, or from one of the account's cloud backups (SRS R11.7c),
  * which an account with no team is offered straight after signing in. They wait for the
@@ -98,11 +98,11 @@ private enum class OnboardingStep { Welcome, Details, Invite, Waiting, Account, 
  * onboarding; if it lacks any of them, they fill them in on the details page.
  *
  * Nothing is saved until the last page. Saving a complete profile is what
- * ends onboarding: MainActivity then shows the full app (SRS testing b.f).
+ * ends onboarding: MainActivity then shows the full app (SRS R2.4, test T-R2).
  *
  * Restoring a backup brings back everything, then fills the form with the
- * backup's details and skips the details page (SRS 5.2, "excluding when
- * user selects 5.3"), unless the backup's details are incomplete.
+ * backup's details and skips the details page (SRS R2.4: after a restore,
+ * the Schedule opens), unless the backup's details are incomplete.
  *
  * @param viewModel holds the form. The same one the Edit profile screen uses.
  * @param restoreViewModel restores a backup, without saving its details:
@@ -283,7 +283,7 @@ fun OnboardingScreen(
             primaryLabel = "Get started",
             onPrimary = { step = OnboardingStep.Details },
             primaryEnabled = restoreState == RestoreState.Idle,
-            // SRS 5.3, R11.7c: restore instead of starting fresh, from a file or the cloud.
+            // SRS R2.2, R11.7c: restore instead of starting fresh, from a file or the cloud.
             secondaryLabel = if (restoreState == RestoreState.Working) "Restoring…" else "Restore a backup",
             onSecondary = {
                 if (restoreState == RestoreState.Idle) chooseRestore = true
@@ -295,7 +295,7 @@ fun OnboardingScreen(
                 enabled = restoreState == RestoreState.Idle,
                 modifier = Modifier.padding(top = 16.dp)
             ) { Text("I have an invite") }
-            // SRS R12.3: a partner or coordinator on a new phone.
+            // SRS R2.2, R12.4b: a partner or coordinator on a new phone.
             TextButton(
                 onClick = {
                     signInForInvite = false
@@ -409,7 +409,7 @@ fun OnboardingScreen(
                 enabled = restoreState == RestoreState.Idle,
                 modifier = Modifier.padding(top = 16.dp)
             ) { Text("Restore a cloud backup") }
-            // The old phone was the only one with the plan (R12.3).
+            // The old phone was the only one with the plan (R12.4b).
             var askStartAgain by rememberSaveable { mutableStateOf(false) }
             TextButton(
                 onClick = { askStartAgain = true },
@@ -481,7 +481,7 @@ fun OnboardingScreen(
             secondaryLabel = "Back",
             onSecondary = { step = OnboardingStep.Welcome }
         ) {
-            // SRS 5.2: the same fields as Edit profile.
+            // SRS R2.1: the same fields as Edit profile.
             ProfileFormFields(
                 form = viewModel.form,
                 onYourNameChange = viewModel::updateYourName,
@@ -494,7 +494,7 @@ fun OnboardingScreen(
         }
     }
 
-    // "Restore a backup": a file, or one of the account's cloud backups (SRS 5.3, R11.7c).
+    // "Restore a backup": a file, or one of the account's cloud backups (SRS R2.2, R11.7c).
     if (chooseRestore) {
         AlertDialog(
             onDismissRequest = { chooseRestore = false },
@@ -531,7 +531,7 @@ fun OnboardingScreen(
         )
     }
 
-    // SRS 7.3.1: say why a file couldn't be restored.
+    // SRS R10.4: say why a file couldn't be restored.
     restoreViewModel.message?.let { message ->
         AlertDialog(
             onDismissRequest = restoreViewModel::messageShown,

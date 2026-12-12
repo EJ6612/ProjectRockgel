@@ -338,7 +338,7 @@ data class RekeyPayload(
 /**
  * Every remaining member's `rekey`, as the exact inbox message sent to them,
  * on the new group mailbox: kept for passing on over Wi-Fi to a member who
- * missed theirs (R12.5c).
+ * missed theirs (R13.5c).
  */
 @Serializable
 @SerialName("rekey-bundle")

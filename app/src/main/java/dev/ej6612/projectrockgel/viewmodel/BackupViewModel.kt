@@ -68,8 +68,8 @@ sealed interface CloudList {
 }
 
 /**
- * Drives the Backup & restore screen (SRS 7) and the "Restore from a
- * backup" option in onboarding (SRS 5.3).
+ * Drives the Backup & restore screen (SRS R10) and the "Restore from a
+ * backup" option in onboarding (SRS R2.2).
  *
  * @param restoreProfile restore the couple's details along with everything
  *   else. Onboarding turns this off and saves them itself when it finishes.
@@ -341,7 +341,7 @@ class BackupViewModel(
         restoreState = RestoreState.Restored(repository.profileOf(data))
     }
 
-    /** SRS 7.3.1: say why, and leave everything as it was. */
+    /** SRS R10.4: say why, and leave everything as it was. */
     private fun fail(problem: RestoreProblem) {
         pendingBackup = null
         restoreState = RestoreState.Idle

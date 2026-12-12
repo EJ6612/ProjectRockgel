@@ -113,7 +113,7 @@ interface SyncDao {
     @Query("DELETE FROM vendor_checklist_cross_ref WHERE vendor_id = :vendorId AND checklist_id = :checklistId")
     suspend fun deleteVendorChecklistLink(vendorId: String, checklistId: String)
 
-    /** After the partner deleted a category: its events move to "Other" (SRS 2.4.3). */
+    /** After the partner deleted a category: its events move to "Other" (SRS R5.4). */
     @Query(
         """
         UPDATE events SET category_id = '${Category.OTHER_ID}'

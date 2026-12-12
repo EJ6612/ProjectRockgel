@@ -40,8 +40,8 @@ interface VendorDao {
     @Upsert
     suspend fun save(vendor: Vendor)
 
-    // SRS 3.2.2. Checklist and event links are removed automatically by
-    // ForeignKey.CASCADE (SRS 1.4.1).
+    // SRS R6.3. Checklist and event links are removed automatically by
+    // ForeignKey.CASCADE (SRS R8.4).
     @Delete
     suspend fun delete(vendor: Vendor)
 

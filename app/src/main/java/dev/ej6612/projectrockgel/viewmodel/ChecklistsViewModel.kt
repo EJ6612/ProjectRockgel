@@ -25,7 +25,7 @@ sealed interface ChecklistDetailState {
 
 /**
  * Backs the checklist list and each checklist's page, including everything
- * done to items: add, tick, rename, reorder, and delete (SRS 4.3).
+ * done to items: add, tick, rename, reorder, and delete (SRS R7.4).
  *
  * Item changes are saved straight away, like ticking a box on paper.
  * Changing a checklist's title, date, or links goes through the edit screen
@@ -35,7 +35,7 @@ class ChecklistsViewModel(
     private val checklistDao: ChecklistDao
 ) : ViewModel() {
 
-    // Every checklist with its details, for the list (SRS 4.1, test f.d).
+    // Every checklist with its details, for the list (SRS R7.1, test T-R7).
     val checklists: StateFlow<List<ChecklistWithDetails>> =
         checklistDao.observeChecklistsWithDetails()
             .stateIn(
@@ -54,7 +54,7 @@ class ChecklistsViewModel(
             }
         }
 
-    /** Adds an item at the bottom of the checklist (SRS 4.3.1). */
+    /** Adds an item at the bottom of the checklist (SRS R7.4a). */
     fun addItem(checklistId: String, title: String) {
         val cleanedTitle = title.trim()
         if (cleanedTitle.isEmpty()) return
@@ -64,14 +64,14 @@ class ChecklistsViewModel(
         }
     }
 
-    /** Marks an item complete, or incomplete if it already is (SRS 4.3.3.1-2). */
+    /** Marks an item complete, or incomplete if it already is (SRS R7.4d). */
     fun toggleItem(item: ChecklistItem) {
         viewModelScope.launch {
             checklistDao.updateItem(item.copy(checked = !item.checked))
         }
     }
 
-    /** Changes an item's text (SRS 4.3.4). Blank text is ignored. */
+    /** Changes an item's text (SRS R7.4b). Blank text is ignored. */
     fun renameItem(item: ChecklistItem, newTitle: String) {
         val cleanedTitle = newTitle.trim()
         if (cleanedTitle.isEmpty() || cleanedTitle == item.title) return
@@ -81,7 +81,7 @@ class ChecklistsViewModel(
         }
     }
 
-    /** Removes an item (SRS 4.3.2). */
+    /** Removes an item (SRS R7.4c). */
     fun deleteItem(item: ChecklistItem) {
         viewModelScope.launch {
             checklistDao.deleteItem(item)
@@ -89,7 +89,7 @@ class ChecklistsViewModel(
     }
 
     /**
-     * Moves the item at [fromIndex] to [toIndex] in [items] (SRS 4.3.3.3).
+     * Moves the item at [fromIndex] to [toIndex] in [items] (SRS R7.4e).
      *
      * @param items the checklist's items in their current display order.
      *

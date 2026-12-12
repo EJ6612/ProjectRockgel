@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
     // it has been opened.
     private var pageToOpen by mutableStateOf<PageToOpen?>(null)
 
-    // The system's "Allow notifications?" pop-up (SRS 1.3.1). Whatever the
+    // The system's "Allow notifications?" pop-up (SRS R2.3, R9.1). Whatever the
     // user answers, the app carries on; reminders need it to show.
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
 
         val preferencesRepository = UserPreferencesRepository.getInstance(applicationContext)
 
-        // The saved theme (SRS 6.2.1). Changing it on the Profile tab saves it,
+        // The saved theme (SRS R2.5d). Changing it on the Profile tab saves it,
         // and this Flow then re-themes the whole app.
         val themeModeFlow = preferencesRepository.themeMode
 
@@ -234,9 +234,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 ProjectRockgelTheme(themeMode = savedThemeMode) {
-                    // Onboarding (SRS 5) shows on first launch and stays until
+                    // Onboarding (SRS R2.1) shows on first launch and stays until
                     // the required details are saved; then the full app takes
-                    // over (SRS testing b.a, b.f). Checking the saved profile,
+                    // over (SRS R2.4, test T-R2). Checking the saved profile,
                     // rather than a separate "onboarded" flag, means existing
                     // users who already set their profile skip it.
                     val nameOnly by nameOnlyFlow.collectAsStateWithLifecycle()
@@ -453,9 +453,8 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                     currentDestination?.route !in ROUTES_WITHOUT_BOTTOM_BAR
 
             if (showBottomBar) {
-                // SRS 1.1.2: navigation strip of 4 items at the bottom. Each
-                // opens its part of the app (SRS 1.1.2.1). The SRS names the
-                // first item "Calendar"; it is labelled "Schedule" here.
+                // SRS R1.1: navigation bar of 4 items at the bottom (Schedule,
+                // Vendors, Checklists, Profile). Each opens its part of the app.
                 NavigationBar {
                     val items = listOf(
                         Triple(
@@ -494,7 +493,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                                     } else {
                                         unselectedIcon
                                     },
-                                    // Decorative: TalkBack reads the label (SRS 8.4.1).
+                                    // Decorative: TalkBack reads the label (SRS R15.3).
                                     contentDescription = null
                                 )
                             },
@@ -835,7 +834,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
             }
 
-            // Backup & restore (SRS 7).
+            // Backup & restore (SRS R10).
             composable(ROUTE_PROFILE_BACKUP) {
                 val backupViewModel: BackupViewModel = viewModel(
                     factory = BackupViewModelFactory(context.applicationContext as Application)
@@ -882,14 +881,14 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
             }
 
-            // Troubleshooting email (SRS 8.2.2.1).
+            // Troubleshooting email (SRS R14.7).
             composable(ROUTE_PROFILE_DIAGNOSTICS) {
                 DiagnosticsScreen(
                     onBack = { navController.popBackStack() }
                 )
             }
 
-            // List of open-source libraries (SRS 6.3.5).
+            // List of open-source libraries (SRS R2.6e).
             composable(ROUTE_PROFILE_LIBRARIES) {
                 OpenSourceLibrariesScreen(
                     onBack = { navController.popBackStack() }

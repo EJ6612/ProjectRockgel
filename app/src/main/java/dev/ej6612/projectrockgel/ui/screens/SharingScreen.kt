@@ -211,7 +211,7 @@ private fun NotInGroup(
         modifier = Modifier.fillMaxWidth()
     )
     JoinConsent(link)
-    // A partner or coordinator joins with their account (R12.1).
+    // A partner or coordinator joins with their account (R12.1a).
     if (accountName == null && joinServerHost(link) != null && needsAccount(link)) {
         Text(
             "You're invited as ${InviteLink.parse(link)?.let { roleName(it.role) } ?: "a member"}. " +
@@ -267,7 +267,7 @@ private fun NotInGroup(
 
 /**
  * Choosing the sync method, which can't be changed later (R11.1e), and
- * agreeing to use the server, named (R13.5).
+ * agreeing to use the server, named (R14.5, R11.11c).
  */
 @Composable
 private fun StartTeamDialog(server: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
@@ -613,7 +613,7 @@ private fun InviteRoleDialog(onPick: (Role) -> Unit, onDismiss: () -> Unit) {
 // ---- Pieces ----
 
 /**
- * Asks before giving up on a team whose plan no phone has (R12.3). The plan
+ * Asks before giving up on a team whose plan no phone has (R12.4b). The plan
  * only ever lived on the team's phones, so it can't be brought back: a
  * partner gets a new team on this phone and invites the others again; a
  * coordinator asks the couple for a new invite. Names the team's other
@@ -684,7 +684,7 @@ private fun SectionTitle(text: String) {
 
 /**
  * What joining with [link] means, shown before connecting: which server the
- * team syncs through (R13.5, R11.11c), or why the link can't be used.
+ * team syncs through (R14.5, R11.11c), or why the link can't be used.
  */
 @Composable
 internal fun JoinConsent(link: String) {

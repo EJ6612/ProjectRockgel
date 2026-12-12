@@ -25,7 +25,7 @@ import dev.ej6612.projectrockgel.notifications.ReminderScheduler
  * A note under a reminder setting when reminders can't work as expected,
  * with a button to fix it:
  * - notifications are off for the app, so reminders won't show at all
- *   (SRS 1.3.1: the button asks for access, or opens the app's settings);
+ *   (SRS R9.7: the button asks for access, or opens the app's settings);
  * - exact alarms aren't allowed, so they may arrive up to 10 minutes late.
  * Shows nothing when both are fine. Used by the event and checklist editors.
  */

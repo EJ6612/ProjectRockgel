@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Automatic backups (SRS 7.1): every day or week, writes a backup into the
+ * Automatic backups (SRS R10.6): every day or week, writes a backup into the
  * folder the user chose, and deletes the oldest automatic ones so only the
  * newest [KEEP_COUNT] stay.
  *

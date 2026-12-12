@@ -192,7 +192,7 @@ class GroupSyncManager private constructor(private val context: Context) {
         keepInKeyring()
     }
 
-    // ---- Starting again: a team no phone has the plan of (R12.3) ----
+    // ---- Starting again: a team no phone has the plan of (R12.4b) ----
 
     /**
      * For a phone waiting for its team's plan: the usernames of the team's

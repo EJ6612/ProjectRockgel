@@ -10,10 +10,10 @@ import dev.ej6612.projectrockgel.model.checklists.Checklist
 
 /*
  * Link tables between events and the items they can be linked to
- * (SRS 2.2.4.7, 2.2.4.8). Each row is one link.
+ * (SRS R3.2f, R8). Each row is one link.
  *
  * Both foreign keys use CASCADE, so deleting either side removes the link
- * automatically and nothing is left pointing at a deleted item (SRS 1.4.1).
+ * automatically and nothing is left pointing at a deleted item (SRS R8.4).
  */
 
 /** Links one event to one vendor. */

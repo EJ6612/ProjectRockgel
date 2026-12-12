@@ -48,7 +48,7 @@ import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import java.time.LocalDate
 
 /**
- * Fixed details shown in the About section (SRS 6.3).
+ * Fixed details shown in the About section (SRS R2.6).
  * The app name and version are read from the app itself instead.
  */
 private object AboutInfo {
@@ -59,7 +59,7 @@ private object AboutInfo {
 }
 
 /**
- * The Profile tab (SRS 6): the couple's info, app theme, backups, and About section.
+ * The Profile tab (SRS R2.5 to R2.7): the couple's info, app theme, backups, and About section.
  *
  * @param teamCouple for a coordinator or viewer in a wedding team, the
  *   couple's names from the team, e.g. "Alex & Sam"; null otherwise.
@@ -137,17 +137,17 @@ private fun ProfileContent(
             style = MaterialTheme.typography.headlineSmall
         )
 
-        // SRS 6.1: the couple's basic info. Tapping the card opens the editor.
+        // SRS R2.5: the couple's basic info. Tapping the card opens the editor.
         WeddingInfoCard(profile = profile, teamCouple = teamCouple, onClick = onEditProfile)
 
-        // SRS 6.2.1: app theme.
+        // SRS R2.5d: app theme.
         SectionHeader("Appearance")
         ThemeSelector(
             currentThemeMode = themeMode,
             onThemeModeChange = onThemeModeChange
         )
 
-        // SRS 7: backups.
+        // SRS R2.7, R10: backups.
         SectionHeader("Your data")
         ListItem(
             headlineContent = { Text("Backup & restore") },
@@ -188,11 +188,11 @@ private fun ProfileContent(
             modifier = Modifier.clickable(onClick = onOpenSync)
         )
 
-        // SRS 6.3: About.
+        // SRS R2.6: About.
         SectionHeader("About")
         AboutSection(onOpenLibraries = onOpenLibraries)
 
-        // SRS 8.2.2.1: troubleshooting email.
+        // SRS R14.7: troubleshooting email.
         SectionHeader("Support")
         ListItem(
             headlineContent = { Text("Send diagnostics") },
@@ -318,7 +318,7 @@ private fun ThemeModeIcon(icon: ImageVector) {
 }
 
 /**
- * App name, version, developer, and links (SRS 6.3.1 to 6.3.5),
+ * App name, version, developer, and links (SRS R2.6a to R2.6e),
  * plus a link to the privacy policy.
  */
 @Composable
@@ -334,17 +334,17 @@ private fun AboutSection(onOpenLibraries: () -> Unit) {
     }
 
     Column {
-        // SRS 6.3.2: App name.
+        // SRS R2.6b: App name.
         ListItem(
             headlineContent = { Text("App name") },
             supportingContent = { Text(stringResource(R.string.app_name)) }
         )
-        // SRS 6.3.3: App version.
+        // SRS R2.6c: App version.
         ListItem(
             headlineContent = { Text("Version") },
             supportingContent = { Text(appVersion) }
         )
-        // SRS 6.3.1: Developer name.
+        // SRS R2.6a: Developer name.
         ListItem(
             headlineContent = { Text("Developer") },
             supportingContent = { Text(AboutInfo.DEVELOPER_NAME) }
@@ -352,7 +352,7 @@ private fun AboutSection(onOpenLibraries: () -> Unit) {
 
         // Links open in the browser. The icon is decorative: the row's
         // text already tells screen reader users what it does.
-        // SRS 6.3.4: Link to repository.
+        // SRS R2.6d: Link to repository.
         ListItem(
             headlineContent = { Text("Source code") },
             supportingContent = { Text("View the project on GitHub") },
@@ -365,7 +365,7 @@ private fun AboutSection(onOpenLibraries: () -> Unit) {
             modifier = Modifier.clickable { context.openWebPage(AboutInfo.PRIVACY_POLICY_URL) }
         )
 
-        // SRS 6.3.5: Link to the list of libraries (a screen inside the app).
+        // SRS R2.6e: Link to the list of libraries (a screen inside the app).
         ListItem(
             headlineContent = { Text("Open-source libraries") },
             supportingContent = { Text("Libraries used to build this app") },

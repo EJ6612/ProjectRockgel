@@ -66,7 +66,7 @@ class ProfileViewModelFactory(
 }
 
 /**
- * Drives the dedicated "edit profile" screen (SRS 6.1).
+ * Drives the dedicated "edit profile" screen (SRS R2.5).
  *
  * Works like the vendor editor: the stored profile is copied into [form]
  * once, the user edits the copy, and nothing is saved until [save] is called.
@@ -145,7 +145,7 @@ class ProfileEditViewModel(
 
     /**
      * Fills the form with details restored from a backup during onboarding
-     * (SRS 5.3). Saved like typed details, by [save].
+     * (SRS R2.2). Saved like typed details, by [save].
      */
     fun fillFrom(profile: UserProfile) {
         form = profile
@@ -173,7 +173,7 @@ class ProfileEditViewModel(
         }
     }
 
-    /** Sets the wedding day (SRS 5.2.3, 6.1.3). */
+    /** Sets the wedding day (SRS R2.1, R2.5c). */
     fun setWeddingDate(date: LocalDate) {
         form = form.copy(weddingDate = date)
     }

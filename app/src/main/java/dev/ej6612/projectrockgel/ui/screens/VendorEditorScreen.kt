@@ -87,7 +87,7 @@ private val VendorTypePresets = listOf(
 
 /**
  * The dedicated screen for adding a new vendor or editing an existing one
- * (SRS 3.2.1, 3.2.3, 3.2.4). Whether it adds or edits is decided by the
+ * (SRS R6.3). Whether it adds or edits is decided by the
  * [VendorEditorViewModel] it is given.
  *
  * Nothing is written to the database until the user taps Save. Leaving with
@@ -284,7 +284,7 @@ private fun VendorFormFields(
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
 
-        // SRS 3.2.4.1: Name (the only required field).
+        // SRS R6.3a: Name (the only required field).
         OutlinedTextField(
             value = form.name,
             onValueChange = { newName -> onFormChange { it.copy(name = newName) } },
@@ -300,7 +300,7 @@ private fun VendorFormFields(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // SRS 3.2.4.2: Vendor type emoji.
+        // SRS R6.3b: Vendor type emoji.
         VendorTypePicker(
             selectedEmoji = form.emoji,
             onEmojiSelected = { emoji -> onFormChange { it.copy(emoji = emoji) } }
@@ -308,7 +308,7 @@ private fun VendorFormFields(
 
         SectionHeader("Contact")
 
-        // SRS 3.2.4.3: Phone number.
+        // SRS R6.3c: Phone number.
         OutlinedTextField(
             value = form.phone,
             onValueChange = { newPhone -> onFormChange { it.copy(phone = newPhone) } },
@@ -318,7 +318,7 @@ private fun VendorFormFields(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Whether the card shows a "Text vendor" button (SRS 3.1.3.1.4).
+        // Whether the card shows a "Text vendor" button (SRS R6.2d, R6.3c).
         // Disabled until there is a phone number to text.
         LabeledSwitch(
             label = "Vendor accepts text messages",
@@ -327,7 +327,7 @@ private fun VendorFormFields(
             onCheckedChange = { checked -> onFormChange { it.copy(textable = checked) } }
         )
 
-        // SRS 3.2.4.4: Email.
+        // SRS R6.3d: Email.
         OutlinedTextField(
             value = form.email,
             onValueChange = { newEmail -> onFormChange { it.copy(email = newEmail) } },
@@ -337,7 +337,7 @@ private fun VendorFormFields(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // SRS 3.2.4.5: Address. Used by the "Navigate" button.
+        // SRS R6.3e: Address. Used by the "Navigate" button.
         OutlinedTextField(
             value = form.address,
             onValueChange = { newAddress -> onFormChange { it.copy(address = newAddress) } },
@@ -347,7 +347,7 @@ private fun VendorFormFields(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // SRS 3.2.4.6: Link events. Any number can be linked.
+        // SRS R6.3f: Link events. Any number can be linked.
         SectionHeader("Linked events")
 
         if (availableEvents.isEmpty()) {
@@ -372,7 +372,7 @@ private fun VendorFormFields(
             }
         }
 
-        // SRS 3.2.4.7: Link checklists. Any number can be linked.
+        // SRS R6.3f: Link checklists. Any number can be linked.
         SectionHeader("Linked checklists")
 
         if (availableChecklists.isEmpty()) {
@@ -393,7 +393,7 @@ private fun VendorFormFields(
             }
         }
 
-        // SRS 3.2.4.8: Notes.
+        // SRS R6.3g: Notes.
         SectionHeader("Notes")
 
         OutlinedTextField(
@@ -405,7 +405,7 @@ private fun VendorFormFields(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // SRS 3.2.2: Delete (edit mode only), kept at the bottom, away from Save.
+        // SRS R6.3: Delete (edit mode only), kept at the bottom, away from Save.
         if (onDeleteClick != null) {
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 

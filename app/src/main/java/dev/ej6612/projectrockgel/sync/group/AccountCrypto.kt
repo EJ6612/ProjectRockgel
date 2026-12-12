@@ -150,7 +150,7 @@ object AccountCrypto {
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     const val RECOVERY_CODE_CHARS = 24
 
-    /** A new account recovery code, 24 characters, in the form of a backup recovery code (R10.5). */
+    /** A new account recovery code, 24 characters, in the form of a backup recovery code (R12.3c, R10.5a). */
     fun generateRecoveryCode(): String {
         val random = java.security.SecureRandom()
         return buildString { repeat(RECOVERY_CODE_CHARS) { append(CODE_ALPHABET[random.nextInt(CODE_ALPHABET.length)]) } }

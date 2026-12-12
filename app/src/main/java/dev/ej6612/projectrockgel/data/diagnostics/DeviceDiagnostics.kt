@@ -5,7 +5,7 @@ import android.os.Build
 import dev.ej6612.projectrockgel.R
 import java.util.Locale
 
-/** Where diagnostics emails are sent (SRS 8.2.2.1). */
+/** Where diagnostics emails are sent (SRS R14.7). */
 const val DIAGNOSTICS_EMAIL_ADDRESS = "ej6612.dev@outlook.com"
 
 /**

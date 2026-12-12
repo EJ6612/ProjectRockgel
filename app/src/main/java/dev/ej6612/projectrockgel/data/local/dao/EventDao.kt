@@ -42,7 +42,7 @@ interface EventDao {
     @Upsert
     suspend fun save(event: Event)
 
-    // SRS 2.2.2. Links are removed automatically by ForeignKey.CASCADE (SRS 1.4.1).
+    // SRS R3.1. Links are removed automatically by ForeignKey.CASCADE (SRS R8.4).
     @Delete
     suspend fun delete(event: Event)
 

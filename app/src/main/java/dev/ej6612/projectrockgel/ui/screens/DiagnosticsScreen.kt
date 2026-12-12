@@ -43,10 +43,10 @@ import dev.ej6612.projectrockgel.data.diagnostics.DeviceDiagnostics
 import dev.ej6612.projectrockgel.data.diagnostics.DiagnosticItem
 
 /**
- * Lets the user send a troubleshooting email (SRS 8.2.2.1).
+ * Lets the user send a troubleshooting email (SRS R14.7).
  *
  * The user can describe the problem and untick any technical detail they
- * don't want to share (SRS 8.2.1). Tapping the button only opens their email
+ * don't want to share (SRS R14.7). Tapping the button only opens their email
  * app with everything filled in; they can still edit it there, and nothing is
  * sent unless they send it themselves.
  *

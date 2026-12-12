@@ -44,11 +44,11 @@ import dev.ej6612.projectrockgel.viewmodel.CalendarViewModel
 import dev.ej6612.projectrockgel.viewmodel.EventDetailState
 
 /**
- * One event's page, opened by tapping an event in the day view (SRS 2.3.2.1)
+ * One event's page, opened by tapping an event in the day view (SRS R4.7)
  * or a linked event on a vendor or checklist page.
  *
  * Read-only, like the vendor page: shows the event's category, date and time,
- * reminder, location, and notes (SRS 2.2.4), plus every linked vendor and
+ * reminder, location, and notes (SRS R3.2), plus every linked vendor and
  * checklist.
  * Tapping a linked item opens its page. Editing happens on the event editor,
  * reached with the Edit button.
@@ -203,7 +203,7 @@ private fun EventDetailContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-        // Linked vendors (SRS 2.2.4.7). Tap one to open its page.
+        // Linked vendors (SRS R3.2f, R8.2). Tap one to open its page.
         LinkedSectionHeader("Linked vendors")
         if (details.vendors.isEmpty()) {
             LinkedEmptyText("No linked vendors.")
@@ -218,7 +218,7 @@ private fun EventDetailContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-        // Linked checklists (SRS 2.2.4.8). Tap one to open its page.
+        // Linked checklists (SRS R3.2f, R8.2). Tap one to open its page.
         LinkedSectionHeader("Linked checklists")
         if (details.checklists.isEmpty()) {
             LinkedEmptyText("No linked checklists.")

@@ -8,7 +8,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /**
- * A checklist's date (SRS 4.2.4.3). A checklist has at most one: the app
+ * A checklist's date (SRS R7.2c). A checklist has at most one: the app
  * only ever saves one (see ChecklistEditorViewModel), and database version 7
  * removed any extras. The table itself allows several, from when checklists
  * could have more than one date.

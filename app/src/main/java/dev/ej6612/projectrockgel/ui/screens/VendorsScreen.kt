@@ -37,7 +37,7 @@ import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
 
 /**
- * The Vendors tab: a scrollable list of vendor cards (SRS 3.1).
+ * The Vendors tab: a scrollable list of vendor cards (SRS R6.1).
  *
  * @param onAddVendor opens the dedicated "add vendor" screen.
  * @param onOpenVendor opens the full page for the vendor with the given ID.
@@ -55,7 +55,7 @@ fun VendorsScreen(
     Scaffold(
         modifier = modifier,
         floatingActionButton = {
-            // SRS 3.1.1: button to add a new vendor.
+            // SRS R6.1: button to add a new vendor.
             // A viewer in a wedding team can only look (SRS R11.1d).
             if (LocalCanEdit.current) {
                 FloatingActionButton(onClick = onAddVendor) {
@@ -79,7 +79,7 @@ fun VendorsScreen(
             if (vendors.isEmpty()) {
                 EmptyVendorsMessage(modifier = Modifier.weight(1f))
             } else {
-                // SRS 3.1.2: scrollable list of vendor cards.
+                // SRS R6.1: scrollable list of vendor cards.
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -101,8 +101,8 @@ fun VendorsScreen(
 }
 
 /**
- * A single vendor card (SRS 3.1.3, test e.f). Tapping it opens the full
- * vendor page (test e.g).
+ * A single vendor card (SRS R6.2, test T-R6). Tapping it opens the full
+ * vendor page (SRS R6.2f).
  *
  * Shows the vendor's type emoji and name, its contact buttons, and a button
  * to open the full vendor page. Tapping anywhere else on the card also opens
@@ -121,10 +121,10 @@ private fun VendorCard(
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // SRS 3.1.3.1.2: vendor type emoji.
+            // SRS R6.2b: vendor type emoji.
             VendorEmojiBadge(emoji = vendor.emoji)
 
-            // SRS 3.1.3.1.1: vendor name.
+            // SRS R6.2a: vendor name.
             // Name takes the remaining width and is cut off with "…" if too long.
             Text(
                 text = vendor.name,
@@ -137,10 +137,10 @@ private fun VendorCard(
             )
 
             // Call, text, and navigate buttons, only those that apply
-            // (SRS 3.1.3.1.3 to 3.1.3.1.5).
+            // (SRS R6.2c to R6.2e).
             VendorQuickActions(vendor = vendor)
 
-            // SRS 3.1.3.1.6: open the full vendor page.
+            // SRS R6.2f: open the full vendor page.
             IconButton(onClick = onOpen) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,

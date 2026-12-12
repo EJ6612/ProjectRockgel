@@ -114,7 +114,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // Day view sizing. One hour is HOUR_HEIGHT tall; time labels sit in a
-// column of TIME_LABEL_WIDTH on the left (SRS 2.3.1.1).
+// column of TIME_LABEL_WIDTH on the left (SRS R4.1).
 private val HOUR_HEIGHT = 64.dp
 private val TIME_LABEL_WIDTH = 64.dp
 
@@ -147,7 +147,7 @@ private const val EDGE_FIRST_DELAY_MS = 500L
 private const val EDGE_REPEAT_DELAY_MS = 1_000L
 
 /**
- * The Calendar tab (SRS 2.3): a normal day-by-day calendar. It opens on
+ * The Schedule tab (SRS R4): a normal day-by-day calendar. It opens on
  * today, and the user swipes left and right to move between days. Each day
  * shows its checklist reminders and all-day events at the top, then a
  * scrollable day view from 00:00 to 23:59 with the day's events.
@@ -205,8 +205,8 @@ fun CalendarScreen(
 
     Scaffold(
         floatingActionButton = {
-            // SRS 2.3.1.2 and 2.3.2.4: floating "create new event" button
-            // (SRS 2.2.1: add a new event), starting on the day being shown.
+            // SRS R4.5: floating "create new event" button
+            // (SRS R3.1: add a new event), starting on the day being shown.
             if (canEdit) {
                 FloatingActionButton(onClick = { onAddEvent(shownDate, null) }) {
                     Icon(Icons.Filled.Add, contentDescription = "Add event")
@@ -221,7 +221,7 @@ fun CalendarScreen(
         ) {
             // Top strip: the wedding countdown on the left; the today,
             // wedding day, filter and category buttons on the right
-            // (SRS 2.3.1.4, 2.4.5.1).
+            // (SRS R4.3).
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp)
@@ -251,7 +251,7 @@ fun CalendarScreen(
                 ) {
                     Icon(Icons.Outlined.Circle, contentDescription = "Go to wedding day")
                 }
-                // SRS 2.3.1.4: choose which categories (and whether
+                // SRS R4.4: choose which categories (and whether
                 // checklist reminders) to show.
                 FilterButton(
                     uiState = uiState,
@@ -259,7 +259,7 @@ fun CalendarScreen(
                     onSetChecklistRemindersShown = viewModel::setChecklistRemindersShown,
                     onShowEverything = viewModel::showEverything
                 )
-                // SRS 2.4.5.2: opens the floating categories window.
+                // SRS R5.1: opens the floating categories window.
                 if (canEdit) {
                     IconButton(onClick = { showCategories = true }) {
                         Icon(Icons.Filled.Category, contentDescription = "Categories")
@@ -296,7 +296,7 @@ fun CalendarScreen(
         }
     }
 
-    // SRS 2.4.5: floating categories window.
+    // SRS R5.1: floating categories window.
     if (showCategories && canEdit) {
         CategoriesDialog(
             categories = uiState.categories,
@@ -317,7 +317,7 @@ fun CalendarScreen(
 }
 
 /**
- * The filter button (SRS 2.3.1.4) and its menu: a tick box for each
+ * The filter button (SRS R4.4) and its menu: a tick box for each
  * category and one for checklist reminders, so the user can hide what they
  * don't need to see. The menu stays open while ticking, so several can be
  * changed at once. A dot on the button shows when something is hidden.
@@ -489,7 +489,7 @@ private fun dayLabel(date: LocalDate, today: LocalDate, weddingDate: LocalDate?)
 }
 
 /**
- * An event the user has picked up to drag (SRS 2.3.2.2). While it is held,
+ * An event the user has picked up to drag (SRS R4.7). While it is held,
  * a copy of its block follows the finger above all the days, so it can be
  * carried from one day to another.
  *
@@ -521,7 +521,7 @@ private class HeldEvent(
 /**
  * The swipeable days: one page per day, each with its own day view.
  *
- * Also handles dragging events (SRS 2.3.2.2). Once an event is picked up
+ * Also handles dragging events (SRS R4.7). Once an event is picked up
  * (pressed and held), its block follows the finger anywhere on screen.
  * Holding it at the left or right edge turns to the previous or next day,
  * then another day each second it stays there. Dropping it moves the event
@@ -690,7 +690,7 @@ private fun DayPager(
                     )
                 }
 
-                // SRS 2.3.2.5.2: events covering this whole day appear as thin
+                // SRS R4.9: events covering this whole day appear as thin
                 // bars that stay at the top while the day view scrolls.
                 schedule.fullDayEvents.forEach { event ->
                     FullDayEventBar(
@@ -756,9 +756,9 @@ private fun DayPager(
 }
 
 /**
- * The scrollable 24-hour "day view" (SRS 2.3.1, 2.3.1.1, test d.c): hour
+ * The scrollable 24-hour "day view" (SRS R4.1, test T-R4): hour
  * labels down the left, events as tappable blocks positioned by their start
- * and end times (SRS 2.3.2.1), and checklist reminders at their time.
+ * and end times (SRS R4.6), and checklists at their time (SRS R4.12).
  *
  * Tapping an empty spot shows a "Create new event" block there, an hour
  * long. Tapping that block opens the "add event" screen at its time
@@ -877,7 +877,7 @@ private fun DayTimeline(
                     .padding(start = TIME_LABEL_WIDTH, end = 8.dp)
             ) {
                 placedEvents.forEach { placed ->
-                    // SRS 2.3.2.6: overlapping events share the width equally.
+                    // SRS R4.10: overlapping events share the width equally.
                     val columnWidth = maxWidth / placed.columnCount
                     val visibleMinutes = maxOf(
                         placed.endMinute - placed.startMinute,
@@ -1012,12 +1012,12 @@ private fun ScrollToFirstItem(
 }
 
 /**
- * One event in the day view (SRS 2.3.2.3): the whole block in the
+ * One event in the day view (SRS R4.6): the whole block in the
  * category's colour, showing the emoji, title, and "[Start] – [End]".
  *
  * Tap to open the event's page. Press and hold until the block lifts to
  * pick it up ([onPickUp]); [DayPager] then moves it with the finger, to a
- * new time or (at the screen's edge) a new day (SRS 2.3.2.2, test d.a.e).
+ * new time or (at the screen's edge) a new day (SRS R4.7, test T-R4).
  * Screen reader users get "move earlier/later" and "move to previous/next
  * day" actions instead of dragging.
  *
@@ -1097,7 +1097,7 @@ private fun EventBlock(
 }
 
 /**
- * How an event's block looks: the category's colour (SRS 2.3.2.3.3) with
+ * How an event's block looks: the category's colour (SRS R4.6) with
  * the emoji, title and times. [lifted] gives it a shadow, for while it's
  * being dragged.
  */
@@ -1119,14 +1119,14 @@ private fun EventBlockSurface(
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-            // SRS 2.3.2.3.1 and 2.3.2.3.2: category emoji and title.
+            // SRS R4.6a and R4.6b: title and category emoji.
             Text(
                 text = "${category.emoji} ${event.title}",
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            // SRS 2.3.2.3.4: "[Start Time] – [End Time]".
+            // SRS R4.6c: "[Start Time] – [End Time]".
             Text(
                 text = timing,
                 style = MaterialTheme.typography.labelSmall,
@@ -1137,7 +1137,7 @@ private fun EventBlockSurface(
     }
 }
 
-/** A thin bar for an event that covers the whole day (SRS 2.3.2.5.2). */
+/** A thin bar for an event that covers the whole day (SRS R4.9). */
 @Composable
 private fun FullDayEventBar(
     event: Event,

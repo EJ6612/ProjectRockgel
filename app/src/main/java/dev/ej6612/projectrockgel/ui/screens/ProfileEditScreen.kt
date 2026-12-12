@@ -31,10 +31,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModel
 
 /**
- * The dedicated screen for editing the couple's basic info (SRS 6.1):
+ * The dedicated screen for editing the couple's basic info (SRS R2.5):
  * both partners' names and the wedding date.
  *
- * All three are required (matching onboarding, SRS 5.2). Nothing is saved
+ * All three are required (matching onboarding, SRS R2.1). Nothing is saved
  * until the user taps Save, and leaving with unsaved changes asks first.
  *
  * @param onClose leaves the screen (after saving, or when discarding).
@@ -114,7 +114,7 @@ fun ProfileEditScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp)
             ) {
-                // SRS 6.1: the same fields onboarding asks for (SRS 5.2).
+                // SRS R2.5: the same fields onboarding asks for (SRS R2.1).
                 ProfileFormFields(
                     form = form,
                     onYourNameChange = viewModel::updateYourName,

@@ -73,17 +73,17 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /**
- * Backup & restore (SRS 7), opened from the Profile tab.
+ * Backup & restore (SRS R10), opened from the Profile tab.
  *
- * - Back up now: saves a .zip wherever the user picks (SRS 7.1).
- * - Encryption with a recovery code, on by default.
- * - Automatic backups to a folder the user picks, daily or weekly.
- * - Restore: replaces everything with a backup's contents (SRS 7.2, test g.b),
- *   with a clear message for files that can't be used (SRS 7.3.1).
+ * - Back up now: saves a .zip wherever the user picks (SRS R10.1).
+ * - Encryption with a recovery code, on by default (SRS R10.5).
+ * - Automatic backups to a folder the user picks, daily or weekly (SRS R10.6).
+ * - Restore: replaces everything with a backup's contents (SRS R10.2, test T-R10),
+ *   with a clear message for files that can't be used (SRS R10.4).
  * - Cloud backup to the account's server (SRS R11.7): off until the user
  *   turns it on, encrypted with the account's backup key, and restored by
  *   choosing one of the account's backups.
- * - How to share a backup with someone else (SRS 7.4).
+ * - How to share a backup with someone else (SRS R10.7).
  *
  * Files only go where the user puts them, through Android's own file
  * picker. Only cloud backup, once turned on, sends anything to a server.
@@ -153,7 +153,7 @@ fun BackupScreen(viewModel: BackupViewModel, onOpenAccount: () -> Unit, onBack: 
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // ---- Back up (SRS 7.1) ----
+            // ---- Back up (SRS R10.1) ----
             Text(
                 "A backup is a single .zip file with everything in the app: your " +
                         "details, schedule, vendors, and checklists. Keep it somewhere " +
@@ -273,7 +273,7 @@ fun BackupScreen(viewModel: BackupViewModel, onOpenAccount: () -> Unit, onBack: 
                 }
             }
 
-            // ---- Restore (SRS 7.2, test g.b) ----
+            // ---- Restore (SRS R10.2, test T-R10) ----
             BackupSectionHeader("Restore")
             // Restoring changes the plan, which a viewer in a wedding team can't (SRS R11.1d).
             val canEdit = LocalCanEdit.current
@@ -307,7 +307,7 @@ fun BackupScreen(viewModel: BackupViewModel, onOpenAccount: () -> Unit, onBack: 
                 Text("Restore from the cloud")
             }
 
-            // ---- Sharing (SRS 7.4) ----
+            // ---- Sharing (SRS R10.7) ----
             BackupSectionHeader("Sharing")
             Text(
                 "You can send a backup file to someone else who has " +

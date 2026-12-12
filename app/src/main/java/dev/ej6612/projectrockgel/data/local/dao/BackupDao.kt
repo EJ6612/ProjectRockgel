@@ -15,7 +15,7 @@ import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
 
-/** Every row of every table, as backed up and restored (SRS 7). */
+/** Every row of every table, as backed up and restored (SRS R10.1). */
 data class DatabaseContents(
     val categories: List<Category>,
     val events: List<Event>,
@@ -50,7 +50,7 @@ interface BackupDao {
     )
 
     /**
-     * Deletes everything and inserts [contents] in its place (SRS 7.2).
+     * Deletes everything and inserts [contents] in its place (SRS R10.2).
      *
      * One transaction: if anything fails (such as a link to a missing
      * checklist, or two rows with the same ID), nothing changes and the
@@ -81,7 +81,7 @@ interface BackupDao {
         insertEventChecklistLinks(contents.eventChecklistLinks)
         insertVendorChecklistLinks(contents.vendorChecklistLinks)
 
-        // The built-in "Other" category must always exist (SRS 2.4.3), and
+        // The built-in "Other" category must always exist (SRS R5.4), and
         // every event needs a category that exists.
         insertCategoryIfMissing(Category.OTHER_DEFAULT)
         moveEventsWithMissingCategoryToOther()

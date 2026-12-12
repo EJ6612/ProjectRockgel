@@ -249,7 +249,7 @@ interface PlanData {
 
     /**
      * The member's own name from the team, for a phone that has none yet:
-     * a new phone signed in to an account already in a team (R12.3).
+     * a new phone signed in to an account already in a team (R12.4b).
      */
     suspend fun fillMyName(name: String) {}
 }

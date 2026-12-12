@@ -37,7 +37,7 @@ class CalendarTimeFormatter(is24Hour: Boolean) {
         java.time.LocalTime.of(hour, 0).format(hourLabelFormatter)
 
     /**
-     * An event's timing as "[Start Time] – [End Time]" (SRS 2.3.2.3.4).
+     * An event's timing as "[Start Time] – [End Time]" (SRS R4.6c).
      * If it ends on a later day, the number of days is added, e.g.
      * "22:00 – 02:00 (+1)".
      */
@@ -94,7 +94,7 @@ val CategoryColorChoices: List<Pair<String, Color>> = listOf(
     "Blue grey" to Color(0xFF90A4AE)
 )
 
-/** Reminder choices for an event (SRS 2.2.4.5): minutes before, or null for none. */
+/** Reminder choices for an event (SRS R3.2d): minutes before, or null for none. */
 val ReminderChoices: List<Pair<Int?, String>> = listOf(
     null to "No reminder",
     0 to "At start time",

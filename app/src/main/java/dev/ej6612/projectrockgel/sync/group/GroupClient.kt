@@ -696,7 +696,7 @@ class GroupClient(
         update(state.copy(removed = true, endReason = state.endReason ?: EndReason.Left))
     }
 
-    // ---- A team no phone has the plan of (R12.3) ----
+    // ---- A team no phone has the plan of (R12.4b) ----
 
     /**
      * The other accounts the server lists on the team's group mailbox, for a

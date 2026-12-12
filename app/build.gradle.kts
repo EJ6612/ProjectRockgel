@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.ej6612.projectrockgel"
-        // SRS 1.2.1: runs on Android 9 Pie (API 28) and later.
+        // SRS R1.2: runs on Android 9 Pie (API 28) and later.
         minSdk = 28
         targetSdk = 37
         versionCode = 2
@@ -54,7 +54,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     // The emoji picker for category and vendor emojis.
     implementation(libs.androidx.emoji2.emojipicker)
-    // Runs automatic backups on a schedule (SRS 7.1).
+    // Runs automatic backups on a schedule (SRS R10.6, C4).
     implementation(libs.androidx.work.runtime.ktx)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -64,7 +64,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    // Writes and reads the JSON inside backup files (SRS 7).
+    // Writes and reads the JSON inside backup files (SRS R10.1).
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
     // Room

@@ -17,7 +17,7 @@ import kotlinx.serialization.Serializable
  * Messages to a personal inbox are sealed to the inbox owner instead of
  * encrypted with a mailbox key. The signature covers the exact `inner`
  * bytes, so the apps never need to produce identical JSON, and the same
- * body can be relayed unchanged over Wi-Fi (SRS R12.4b).
+ * body can be relayed unchanged over Wi-Fi (SRS R13.4b).
  */
 object Envelopes {
 

@@ -4,7 +4,7 @@ import android.content.Context
 import dev.ej6612.projectrockgel.data.secure.KeystoreSecrets
 
 /**
- * Keeps this phone's backup recovery code (SRS 7.1, 8.2), so automatic
+ * Keeps this phone's backup recovery code (SRS R10.5), so automatic
  * backups can be encrypted without asking, and the user can see the code
  * again on the Backup screen. Stored encrypted, see [KeystoreSecrets].
  */

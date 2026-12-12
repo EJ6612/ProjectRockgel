@@ -26,7 +26,7 @@ class RockgelApplication : Application() {
         ReminderNotifications.createChannel(this)
         SyncNotifications.createChannels(this)
 
-        // Keep the reminder alarms in step with the events (SRS 2.2.4.5) and
+        // Keep the reminder alarms in step with the events (SRS R9.6) and
         // checklist dates. Room re-sends the full lists after every change,
         // from any screen, so adding, editing or deleting one updates its alarm.
         val database = AppDatabase.getInstance(this)
