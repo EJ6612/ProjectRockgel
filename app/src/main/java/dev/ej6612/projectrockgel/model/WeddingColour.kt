@@ -37,7 +37,7 @@ data class WeddingColour(
          * added on two phones at once can take the plan past it after they
          * sync: all are kept, and no more can be added.
          */
-        const val MAX = 10
+        const val MAX = 5
 
         /** The longest name a colour can have. */
         const val MAX_NAME_LENGTH = 30

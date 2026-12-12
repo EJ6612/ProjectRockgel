@@ -5,6 +5,7 @@ package dev.ej6612.projectrockgel.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -126,8 +127,8 @@ private fun WeddingColoursEditor(
                 !canEdit && colours.isEmpty() -> "The couple hasn't chosen any wedding colours yet."
                 // A viewer can't change the plan (SRS R11.1d), but the accent is this phone's own.
                 !canEdit -> "Tap a colour to use it as the app's accent colour on this phone."
-                else -> "Save up to ${WeddingColour.MAX} colours, and choose one as the app's accent colour. " +
-                        "Tap a colour to change it."
+                else -> "Save up to ${WeddingColour.MAX} colours. Tap one to use it as the app's accent colour, " +
+                        "and touch and hold one to change it."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -141,14 +142,13 @@ private fun WeddingColoursEditor(
                 ColourChip(
                     colour = colour,
                     isAccent = isAccent,
-                    clickLabel = if (canEdit) "Change" else if (isAccent) "Use the usual colours" else "Use as accent colour",
-                    onClick = {
-                        if (canEdit) form = ColourForm.Edit(colour.id)
-                        else onSetAccent(if (isAccent) null else colour.id)
-                    }
+                    // A tap chooses the accent, or turns it off again; a long
+                    // press opens the form, for those who may change the plan.
+                    onClick = { onSetAccent(if (isAccent) null else colour.id) },
+                    onLongClick = if (canEdit) ({ form = ColourForm.Edit(colour.id) }) else null
                 )
             }
-            // SRS S6.1: an eleventh colour is refused, so there is no way to add one.
+            // SRS S6.1: a colour past the limit is refused, so there is no way to add one.
             if (canEdit && !full) AddChip(onClick = { form = ColourForm.New })
         }
         if (canEdit && full) {
@@ -227,14 +227,24 @@ private val ColourFormSaver = Saver<ColourForm?, String>(
     restore = { saved -> if (saved.isEmpty()) ColourForm.New else ColourForm.Edit(saved) }
 )
 
-/** A saved colour: a swatch with its name below. The accent has a tick. */
+/**
+ * A saved colour: a swatch with its name below. The accent has a tick.
+ * Tapping it toggles it as the accent; [onLongClick], if any, changes it.
+ * A screen reader offers both actions by name.
+ */
 @Composable
-private fun ColourChip(colour: WeddingColour, isAccent: Boolean, clickLabel: String, onClick: () -> Unit) {
+private fun ColourChip(colour: WeddingColour, isAccent: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)?) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(64.dp)
-            .clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = if (isAccent) "Use the usual colours" else "Use as accent colour",
+                onClick = onClick,
+                onLongClickLabel = if (onLongClick != null) "Change" else null,
+                onLongClick = onLongClick
+            )
             .semantics(mergeDescendants = true) {
                 contentDescription = colour.label + if (isAccent) ", accent colour" else ""
             }

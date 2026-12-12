@@ -168,7 +168,7 @@ Notes on the fields:
   colour (SRS S6.2), or `null` for the usual colours. An ID that isn't in `weddingColours` means
   the usual colours.
 - `weddingColours` are the couple's wedding colours (SRS S6.1). The app lets the couple add up to
-  10, but a plan can hold more after colours were added on two synced phones at once, so a reader
+  5, but a plan can hold more after colours were added on two synced phones at once, so a reader
   keeps them all. They are shown in increasing `position` (the time each was added, in
   milliseconds since 1970), ties by `id`. `name` may be empty. A `color` that isn't `"#RRGGBB"` (or
   `"#RGB"`) makes the backup damaged.
