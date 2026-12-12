@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Automatic backups (SRS 7.1): every day or week, writes a backup into the
+ * Automatic backups (SRS R10.6): every day or week, writes a backup into the
  * folder the user chose, and deletes the oldest automatic ones so only the
  * newest [KEEP_COUNT] stay.
  *
@@ -115,7 +115,8 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) :
     }
 
     companion object {
-        private const val WORK_NAME = "auto_backup"
+        /** The unique name the schedule is kept under. */
+        const val WORK_NAME = "auto_backup"
         private const val ZIP_MIME_TYPE = "application/zip"
 
         /** How many automatic backups to keep in the folder. */

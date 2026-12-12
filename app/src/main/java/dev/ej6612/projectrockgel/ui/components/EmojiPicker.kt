@@ -31,8 +31,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.emoji2.emojipicker.EmojiPickerView
 
 /*
- * Choosing an emoji, for categories (SRS 2.4.1.3) and vendor types
- * (SRS 3.2.4.2). The user picks from a grid instead of typing, so only an
+ * Choosing an emoji, for categories (SRS R5.2c) and vendor types
+ * (SRS R6.3b). The user picks from a grid instead of typing, so only an
  * emoji can ever be chosen.
  */
 

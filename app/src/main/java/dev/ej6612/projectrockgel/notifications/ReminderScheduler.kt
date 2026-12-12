@@ -28,7 +28,7 @@ import java.time.ZoneId
 sealed interface ReminderKey {
     val id: String
 
-    /** An event's reminder (SRS 2.2.4.5). */
+    /** An event's reminder (SRS R3.2d, R9.2). */
     data class ForEvent(val eventId: String) : ReminderKey {
         override val id: String get() = "$EVENT_PREFIX/$eventId"
     }
@@ -59,7 +59,7 @@ sealed interface ReminderKey {
 
 /**
  * Keeps one Android alarm per upcoming reminder: event reminders
- * (SRS 2.2.4.5) and checklist date reminders.
+ * (SRS R9.2) and checklist date reminders (SRS R9.3).
  *
  * Instead of scheduling and cancelling reminders one at a time from every
  * place that changes them, [sync] looks at all of them and makes the alarms

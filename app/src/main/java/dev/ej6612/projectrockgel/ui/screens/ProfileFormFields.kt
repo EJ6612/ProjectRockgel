@@ -28,7 +28,7 @@ import java.time.LocalDate
  * The couple's basic information as a form: your name, your partner's name
  * and the wedding date.
  *
- * Shared by onboarding (SRS 5.2) and the Edit profile screen (SRS 6.1), so the
+ * Shared by onboarding (SRS R2.1) and the Edit profile screen (SRS R2.5), so the
  * two always ask for the same things in the same way. The caller owns the
  * values; this only draws them and reports changes.
  *
@@ -52,7 +52,7 @@ fun ProfileFormFields(
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier) {
-        // SRS 5.2.1 / 6.1.1 and 5.2.2 / 6.1.2: both names, yours first. Each
+        // SRS R2.1, R2.5a and R2.5b: both names, yours first. Each
         // phone has its own "you"; when paired, partner sync fills in the
         // partner's name from their phone.
         NameField(
@@ -77,13 +77,13 @@ fun ProfileFormFields(
                 showError = showErrors && form.partnerName.isBlank(),
                 enabled = !locked,
                 note = if (locked) {
-                    "Set by your partner on their phone. To change it here, stop syncing in Partner sync."
+                    "Set by your partner on their phone. To change it here, stop Wi-Fi syncing under Profile, Sync."
                 } else {
                     null
                 }
             )
 
-            // SRS 5.2.3 / 6.1.3 and 2.1.1: the wedding date (one day).
+            // SRS R2.1, R2.5c: the wedding date (one day).
             Text(
                 text = "Wedding date",
                 style = MaterialTheme.typography.titleSmall,

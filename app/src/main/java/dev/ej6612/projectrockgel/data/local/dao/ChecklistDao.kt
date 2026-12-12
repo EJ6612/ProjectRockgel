@@ -70,8 +70,8 @@ interface ChecklistDao {
     @Upsert
     suspend fun saveChecklist(checklist: Checklist)
 
-    // SRS 4.2.2. Items, dates, and links are removed automatically by
-    // ForeignKey.CASCADE (SRS 1.4.1).
+    // SRS R7.2. Items, dates, and links are removed automatically by
+    // ForeignKey.CASCADE (SRS R8.4).
     @Delete
     suspend fun deleteChecklist(checklist: Checklist)
 

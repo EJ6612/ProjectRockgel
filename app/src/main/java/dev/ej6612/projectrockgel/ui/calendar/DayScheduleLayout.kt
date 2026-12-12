@@ -24,10 +24,10 @@ const val MINUTES_PER_DAY = 24 * 60
  *
  * @property startMinute top of the block, in minutes from midnight.
  * @property endMinute bottom of the block. An event that continues into the
- *   next day ends at [MINUTES_PER_DAY] (drawn up to 23:59, SRS 2.3.2.5.1).
+ *   next day ends at [MINUTES_PER_DAY] (drawn up to 23:59, SRS R4.8).
  * @property column which column this block sits in (0 = leftmost).
  * @property columnCount how many columns its overlapping group is split into.
- *   The block's width is 1 / columnCount of the day view (SRS 2.3.2.6).
+ *   The block's width is 1 / columnCount of the day view (SRS R4.10).
  */
 data class PlacedEvent(
     val event: Event,
@@ -56,7 +56,7 @@ data class PlacedChecklistReminder(
  *
  * @property fullDayEvents events that cover this whole day, shown as thin
  *   "sticky" bars above the time grid instead of a 24-hour block
- *   (SRS 2.3.2.5.2).
+ *   (SRS R4.9).
  * @property placedEvents every other event, positioned in the time grid.
  * @property untimedChecklistReminders checklist reminders with no time set,
  *   shown as bars above the time grid.
@@ -97,7 +97,7 @@ fun buildDaySchedule(
     }
 
     // Cut each remaining event down to the part inside this day
-    // (SRS 2.3.2.5.1: the first day shows until 23:59, the next from 00:00).
+    // (SRS R4.8: the first day shows until 23:59, the next from 00:00).
     val segments = partDay.map { event ->
         val start = minutesSinceStartOfDay(maxOf(event.start, dayStart), dayStart)
         val end = minutesSinceStartOfDay(minOf(event.end, nextDayStart), dayStart)
@@ -165,7 +165,7 @@ private fun minutesSinceStartOfDay(time: LocalDateTime, dayStart: LocalDateTime)
 
 /**
  * Splits overlapping events and checklist reminders into side-by-side
- * columns (SRS 2.3.2.6).
+ * columns (SRS R4.10).
  *
  * Events are grouped into "clusters": events that overlap each other,
  * directly or through a chain of overlaps. Within a cluster each event goes

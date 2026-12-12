@@ -1,6 +1,7 @@
 package dev.ej6612.projectrockgel.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -14,6 +15,9 @@ import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.backup.AutoBackupWorker
 import dev.ej6612.projectrockgel.backup.BackupData
 import dev.ej6612.projectrockgel.backup.BackupRepository
+import dev.ej6612.projectrockgel.backup.CloudBackupException
+import dev.ej6612.projectrockgel.backup.CloudBackupRepository
+import dev.ej6612.projectrockgel.backup.CloudBackupWorker
 import dev.ej6612.projectrockgel.backup.OpenedBackup
 import dev.ej6612.projectrockgel.backup.RestoreException
 import dev.ej6612.projectrockgel.backup.RestoreProblem
@@ -21,8 +25,12 @@ import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
 import dev.ej6612.projectrockgel.data.preferences.BackupPreferences
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
+import dev.ej6612.projectrockgel.sync.group.AccountState
+import dev.ej6612.projectrockgel.sync.group.CloudApi
+import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -53,9 +61,17 @@ sealed interface RestoreState {
     data class Restored(val profile: UserProfile?) : RestoreState
 }
 
+/** The account's cloud backups, while the user picks one to restore (SRS R11.7c). */
+sealed interface CloudList {
+    data object Closed : CloudList
+    data object Loading : CloudList
+    data class Loaded(val backups: List<CloudApi.BackupInfo>) : CloudList
+    data class Failed(val message: String) : CloudList
+}
+
 /**
- * Drives the Backup & restore screen (SRS 7) and the "Restore from a
- * backup" option in onboarding (SRS 5.3).
+ * Drives the Backup & restore screen (SRS R10) and the "Restore from a
+ * backup" option in onboarding (SRS R2.2).
  *
  * @param restoreProfile restore the couple's details along with everything
  *   else. Onboarding turns this off and saves them itself when it finishes.
@@ -67,6 +83,18 @@ class BackupViewModel(
 
     private val repository = BackupRepository.getInstance(application)
     private val preferences = UserPreferencesRepository.getInstance(application)
+    private val cloud = CloudBackupRepository.getInstance(application)
+
+    /** The signed-in account, which cloud backups need (SRS R11.7a); null if none. */
+    val account: StateFlow<AccountState?> = AccountManager.getInstance(application).account
+
+    /** True while a cloud backup is uploading or the backups are being deleted. */
+    var isCloudWorking by mutableStateOf(false)
+        private set
+
+    /** The cloud backups to choose from, while restoring from the cloud. */
+    var cloudList by mutableStateOf<CloudList>(CloudList.Closed)
+        private set
 
     /** The backup settings; null until read. */
     val settings: StateFlow<BackupPreferences?> = preferences.backupPreferences
@@ -74,7 +102,9 @@ class BackupViewModel(
 
     /** The name of the automatic backup folder, as its app shows it; null if none. */
     val autoBackupFolderName: StateFlow<String?> = preferences.backupPreferences
-        .map { prefs -> prefs.autoBackupFolder?.let { folderName(Uri.parse(it)) } }
+        .map { it.autoBackupFolder }
+        .distinctUntilChanged() // read the name again only when the folder changes
+        .map { tree -> tree?.let { backupFolderName(application, Uri.parse(it)) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** This phone's recovery code, once loaded (it is made the first time). */
@@ -165,6 +195,97 @@ class BackupViewModel(
         }
     }
 
+    // ---- Cloud backups (SRS R11.7) ----
+
+    /**
+     * Turns cloud backup on, after the user agreed to the consent screen
+     * (R14.5), and backs up at once; or turns it off. Off stops automatic
+     * cloud backups; the ones on the server stay until deleted.
+     */
+    fun setCloudBackupOn(on: Boolean) {
+        viewModelScope.launch {
+            preferences.setCloudBackupOn(on)
+            val frequency = preferences.backupPreferences.first().cloudBackupFrequency
+            CloudBackupWorker.schedule(application, on, frequency)
+            if (on) backUpToCloudNow()
+        }
+    }
+
+    fun setCloudBackupFrequency(frequency: AutoBackupFrequency) {
+        viewModelScope.launch {
+            preferences.setCloudBackupFrequency(frequency)
+            CloudBackupWorker.schedule(application, preferences.backupPreferences.first().cloudBackupOn, frequency)
+        }
+    }
+
+    /** Uploads a cloud backup now (SRS R11.7b). */
+    fun backUpToCloudNow() {
+        if (isCloudWorking) return
+        isCloudWorking = true
+        viewModelScope.launch {
+            message = try {
+                cloud.backUpNow()
+                "Backed up to the cloud"
+            } catch (e: CloudBackupException) {
+                e.message
+            } finally {
+                isCloudWorking = false
+            }
+        }
+    }
+
+    /** Lists the account's cloud backups, to choose one to restore (SRS R11.7c). */
+    fun loadCloudBackups() {
+        cloudList = CloudList.Loading
+        viewModelScope.launch {
+            cloudList = try {
+                CloudList.Loaded(cloud.list())
+            } catch (e: CloudBackupException) {
+                CloudList.Failed(e.message ?: "Couldn't list your cloud backups.")
+            }
+        }
+    }
+
+    fun closeCloudList() {
+        cloudList = CloudList.Closed
+    }
+
+    /** Downloads the cloud backup [id] and restores it, as for a file (SRS R11.7c, R10). */
+    fun restoreFromCloud(id: String) {
+        if (restoreState == RestoreState.Working) return
+        cloudList = CloudList.Closed
+        restoreState = RestoreState.Working
+        viewModelScope.launch {
+            try {
+                val backup = cloud.open(id)
+                pendingBackup = backup
+                finishRestore(backup, typedCode = null)
+            } catch (e: RestoreException) {
+                fail(e.problem)
+            } catch (e: CloudBackupException) {
+                pendingBackup = null
+                restoreState = RestoreState.Idle
+                message = e.message
+            }
+        }
+    }
+
+    /** Deletes all of the account's cloud backups (SRS R11.7d). */
+    fun deleteAllCloudBackups() {
+        if (isCloudWorking) return
+        isCloudWorking = true
+        viewModelScope.launch {
+            message = try {
+                cloud.deleteAll()
+                "Your cloud backups were deleted"
+            } catch (e: CloudBackupException) {
+                e.message
+            } finally {
+                isCloudWorking = false
+            }
+        }
+    }
+
     /** Reads the backup at [uri] and restores it, asking for its code if needed. */
     fun startRestore(uri: Uri) {
         if (restoreState == RestoreState.Working) return
@@ -224,7 +345,7 @@ class BackupViewModel(
         restoreState = RestoreState.Restored(repository.profileOf(data))
     }
 
-    /** SRS 7.3.1: say why, and leave everything as it was. */
+    /** SRS R10.4: say why, and leave everything as it was. */
     private fun fail(problem: RestoreProblem) {
         pendingBackup = null
         restoreState = RestoreState.Idle
@@ -235,19 +356,9 @@ class BackupViewModel(
                 "This backup was made by a newer version of $appName. Update the app, then try again."
             RestoreProblem.Damaged -> "This backup is damaged and can't be restored. Nothing was changed."
             RestoreProblem.WrongRecoveryCode -> "Wrong recovery code. Nothing was changed."
+            RestoreProblem.WrongAccount ->
+                "This is a cloud backup of another account. Sign in to that account to restore it. Nothing was changed."
         }
-    }
-
-    /** The folder's name, as the app it belongs to shows it. */
-    private suspend fun folderName(tree: Uri): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val document = DocumentsContract.buildDocumentUriUsingTree(
-                tree, DocumentsContract.getTreeDocumentId(tree)
-            )
-            application.contentResolver.query(
-                document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
-            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        }.getOrNull()
     }
 
     companion object {
@@ -270,3 +381,20 @@ class BackupViewModelFactory(
         throw IllegalArgumentException("Unknown ViewModel class")
     }
 }
+
+/**
+ * The name of the automatic backup folder [tree], as the app it belongs to
+ * shows it (e.g. "Backups" in Google Drive). Null if it can't be read, e.g.
+ * once the folder is deleted. Also used by the Sync screen's backup card.
+ */
+internal suspend fun backupFolderName(context: Context, tree: Uri): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val document = DocumentsContract.buildDocumentUriUsingTree(
+                tree, DocumentsContract.getTreeDocumentId(tree)
+            )
+            context.contentResolver.query(
+                document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
+            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+    }

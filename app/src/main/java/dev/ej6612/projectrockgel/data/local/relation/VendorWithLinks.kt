@@ -10,7 +10,7 @@ import dev.ej6612.projectrockgel.model.Vendor
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 
 /**
- * A vendor with every checklist and event linked to it (SRS 3.2.4.6-7).
+ * A vendor with every checklist and event linked to it (SRS R6.3f, R8).
  * A vendor can be linked to any number of each.
  *
  * Room does not sort @Relation lists; use [sortedChecklists] and

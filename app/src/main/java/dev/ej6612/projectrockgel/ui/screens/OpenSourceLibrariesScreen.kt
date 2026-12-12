@@ -27,7 +27,7 @@ private data class OpenSourceLibrary(
 )
 
 /*
- * The libraries the app is built with (SRS 6.3.5).
+ * The libraries the app is built with (SRS R2.6e).
  *
  * MAINTENANCE: keep this list in step with the dependencies in
  * app/build.gradle.kts and gradle/libs.versions.toml. Test-only libraries

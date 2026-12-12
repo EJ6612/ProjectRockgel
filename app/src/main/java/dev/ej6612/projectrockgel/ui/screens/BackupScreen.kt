@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -60,8 +62,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.backup.BackupCrypto
 import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
+import dev.ej6612.projectrockgel.sync.group.CloudApi
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
+import dev.ej6612.projectrockgel.viewmodel.CloudList
 import dev.ej6612.projectrockgel.viewmodel.RestoreState
 import java.time.Instant
 import java.time.ZoneId
@@ -69,22 +74,30 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /**
- * Backup & restore (SRS 7), opened from the Profile tab.
+ * Backup & restore (SRS R10), opened from the Sync screen.
  *
- * - Back up now: saves a .zip wherever the user picks (SRS 7.1).
- * - Encryption with a recovery code, on by default.
- * - Automatic backups to a folder the user picks, daily or weekly.
- * - Restore: replaces everything with a backup's contents (SRS 7.2, test g.b),
- *   with a clear message for files that can't be used (SRS 7.3.1).
- * - How to share a backup with someone else (SRS 7.4).
+ * Signed in to an account, cloud backup comes first, then the backups made
+ * on this phone. Signed out, cloud backup isn't shown: it needs an account
+ * (SRS R11.7a).
+ *
+ * - Back up now: saves a .zip wherever the user picks (SRS R10.1).
+ * - Encryption with a recovery code, on by default (SRS R10.5).
+ * - Automatic backups to a folder the user picks, daily or weekly (SRS R10.6).
+ * - Restore: replaces everything with a backup's contents (SRS R10.2, test T-R10),
+ *   with a clear message for files that can't be used (SRS R10.4).
+ * - Cloud backup to the account's server (SRS R11.7): off until the user
+ *   turns it on, encrypted with the account's backup key, and restored by
+ *   choosing one of the account's backups. Shown first, when signed in.
+ * - How to share a backup with someone else (SRS R10.7).
  *
  * Files only go where the user puts them, through Android's own file
- * picker; the app never sends them to a server (SRS 8.1, 8.2).
+ * picker. Only cloud backup, once turned on, sends anything to a server.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupScreen(viewModel: BackupViewModel, onBack: () -> Unit) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val account by viewModel.account.collectAsStateWithLifecycle()
     val folderName by viewModel.autoBackupFolderName.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -106,6 +119,9 @@ fun BackupScreen(viewModel: BackupViewModel, onBack: () -> Unit) {
     ) { uri -> uri?.let(viewModel::startRestore) }
 
     var confirmRestore by rememberSaveable { mutableStateOf(false) }
+    var confirmCloudRestore by rememberSaveable { mutableStateOf(false) }
+    var askCloudConsent by rememberSaveable { mutableStateOf(false) }
+    var confirmDeleteCloud by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(viewModel.message) {
         viewModel.message?.let {
@@ -140,7 +156,76 @@ fun BackupScreen(viewModel: BackupViewModel, onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // ---- Back up (SRS 7.1) ----
+            // Restoring changes the plan, which a viewer in a wedding team can't (SRS R11.1d).
+            val canEdit = LocalCanEdit.current
+
+            // ---- Cloud backup (SRS R11.7) ----
+            // It needs an account (SRS R11.7a): signed in, it comes first;
+            // signed out, it isn't shown.
+            val signedIn = account
+            if (signedIn != null) {
+                PageSectionTitle("Cloud backup")
+                Text(
+                    "Signing in to your account on a new phone doesn't bring back your plan by itself: your " +
+                            "account doesn't hold it. A cloud backup does. It keeps a copy of everything in your " +
+                            "account, encrypted on this phone so the server can't read it, ready to restore on " +
+                            "any phone you sign in on.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                val cloudOn = settings?.cloudBackupOn == true
+                ListItem(
+                    headlineContent = { Text("Back up to the cloud") },
+                    supportingContent = { Text("To ${serverHost(signedIn.server)}, as ${signedIn.username}") },
+                    trailingContent = {
+                        Switch(
+                            checked = cloudOn,
+                            enabled = settings != null,
+                            onCheckedChange = { on -> if (on) askCloudConsent = true else viewModel.setCloudBackupOn(false) }
+                        )
+                    }
+                )
+                if (cloudOn) {
+                    FrequencySelector(
+                        selected = settings?.cloudBackupFrequency ?: AutoBackupFrequency.Daily,
+                        enabled = true,
+                        onSelect = viewModel::setCloudBackupFrequency
+                    )
+                    Button(
+                        onClick = viewModel::backUpToCloudNow,
+                        enabled = !viewModel.isCloudWorking,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (viewModel.isCloudWorking) "Backing up…" else "Back up to the cloud now")
+                    }
+                }
+                Text(
+                    text = cloudBackupStatus(
+                        on = cloudOn,
+                        frequency = settings?.cloudBackupFrequency ?: AutoBackupFrequency.Daily,
+                        lastAt = settings?.lastCloudBackupAt,
+                        lastFailed = settings?.lastCloudBackupFailed == true
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (cloudOn && settings?.lastCloudBackupFailed == true) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                // SRS R11.7c: one of the account's cloud backups.
+                if (canEdit) OutlinedButton(
+                    onClick = { confirmCloudRestore = true },
+                    enabled = viewModel.restoreState == RestoreState.Idle,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Restore from the cloud")
+                }
+                TextButton(onClick = { confirmDeleteCloud = true }, enabled = !viewModel.isCloudWorking) {
+                    Text("Delete all cloud backups")
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+                PageSectionTitle("Local backup")
+            }
+
+            // ---- Back up (SRS R10.1) ----
             Text(
                 "A backup is a single .zip file with everything in the app: your " +
                         "details, schedule, vendors, and checklists. Keep it somewhere " +
@@ -199,10 +284,8 @@ fun BackupScreen(viewModel: BackupViewModel, onBack: () -> Unit) {
                 else MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // ---- Restore (SRS 7.2, test g.b) ----
+            // ---- Restore (SRS R10.2, test T-R10) ----
             BackupSectionHeader("Restore")
-            // Restoring changes the plan, which a viewer in a wedding team can't (SRS R11.1d).
-            val canEdit = LocalCanEdit.current
             Text(
                 if (canEdit) {
                     "Restoring replaces everything in the app with what is in the backup."
@@ -225,7 +308,7 @@ fun BackupScreen(viewModel: BackupViewModel, onBack: () -> Unit) {
                 Text("Restore from a backup")
             }
 
-            // ---- Sharing (SRS 7.4) ----
+            // ---- Sharing (SRS R10.7) ----
             BackupSectionHeader("Sharing")
             Text(
                 "You can send a backup file to someone else who has " +
@@ -255,6 +338,73 @@ fun BackupScreen(viewModel: BackupViewModel, onBack: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { confirmRestore = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmCloudRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmCloudRestore = false },
+            title = { Text("Replace everything?") },
+            text = {
+                Text(
+                    "Everything in the app now will be replaced by the cloud backup you choose. " +
+                            "Back up first if you might want it again."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCloudRestore = false
+                    viewModel.loadCloudBackups()
+                }) { Text("Choose backup") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCloudRestore = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (viewModel.cloudList != CloudList.Closed) {
+        CloudBackupPicker(
+            list = viewModel.cloudList,
+            onRetry = viewModel::loadCloudBackups,
+            onPick = viewModel::restoreFromCloud,
+            onDismiss = viewModel::closeCloudList
+        )
+    }
+
+    if (askCloudConsent) {
+        account?.let { signedIn ->
+            CloudBackupConsentDialog(
+                server = signedIn.server,
+                onAgree = {
+                    askCloudConsent = false
+                    viewModel.setCloudBackupOn(true)
+                },
+                onDismiss = { askCloudConsent = false }
+            )
+        }
+    }
+
+    if (confirmDeleteCloud) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteCloud = false },
+            title = { Text("Delete all cloud backups?") },
+            text = {
+                Text(
+                    "Every backup of your account on the server is deleted. A new phone can then only get " +
+                            "your plan from another phone in your team, or from a backup file." +
+                            if (settings?.cloudBackupOn == true) " Cloud backup stays on and makes a new one next time." else ""
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteCloud = false
+                    viewModel.deleteAllCloudBackups()
+                }) { Text("Delete all", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteCloud = false }) { Text("Cancel") }
             }
         )
     }
@@ -366,6 +516,126 @@ private fun autoBackupStatus(lastAt: String?, lastFailed: Boolean, hasFolder: Bo
     return "Last automatic backup: $formatted. The newest five are kept."
 }
 
+/** One line on how cloud backups are going. */
+private fun cloudBackupStatus(on: Boolean, frequency: AutoBackupFrequency, lastAt: String?, lastFailed: Boolean): String {
+    val last = lastAt?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let(::formatInstant)
+    if (!on) {
+        return "Off. " + (last?.let { "Your last cloud backup was $it. " } ?: "") +
+                "The server keeps your account's three newest backups."
+    }
+    if (lastFailed) return "The last cloud backup failed. It tries again at the next one, or tap Back up to the cloud now."
+    val schedule = when (frequency) {
+        AutoBackupFrequency.Daily -> "Backs up every day when the phone is online."
+        AutoBackupFrequency.Weekly -> "Backs up every week when the phone is online."
+        AutoBackupFrequency.Off -> "Backs up only when you tap Back up to the cloud now."
+    }
+    return (last?.let { "Last cloud backup: $it. " } ?: "No cloud backup yet. ") + schedule +
+            " The newest three are kept."
+}
+
+private fun formatInstant(time: Instant): String =
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+        .withZone(ZoneId.systemDefault())
+        .format(time)
+
+
+/**
+ * The consent screen for cloud backup (SRS R14.5, R11.7a, R11.7g): names the
+ * server, says what it receives, and warns that an account whose password
+ * and recovery code are both lost can't be recovered, with its backups.
+ */
+@Composable
+fun CloudBackupConsentDialog(server: String, onAgree: () -> Unit, onDismiss: () -> Unit) {
+    val host = serverHost(server)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Turn on cloud backup?") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Backups of everything in the app go to $host, in your account. Each is encrypted on " +
+                            "this phone with a key only your account has, so the server can't read your plan. " +
+                            "It does see when you back up, and how big each backup is."
+                )
+                Text(
+                    "To restore one on a new phone, sign in to your account there, then choose " +
+                            "\"Restore from the cloud\"."
+                )
+                Text(
+                    "If you lose both your password and your recovery code, nobody can get your account or " +
+                            "its backups back, not even the developer.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+                PolicyLinks(info = null, server = server)
+            }
+        },
+        confirmButton = { TextButton(onClick = onAgree) { Text("Agree and turn on") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+/**
+ * The account's cloud backups by date, with the device that made each, to
+ * choose one to restore (SRS R11.7c). Shared with onboarding.
+ */
+@Composable
+fun CloudBackupPicker(list: CloudList, onRetry: () -> Unit, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose a cloud backup") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                when (list) {
+                    CloudList.Closed, CloudList.Loading -> Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                        Text("Getting your account's backups…")
+                    }
+                    is CloudList.Failed -> Text(list.message)
+                    is CloudList.Loaded -> if (list.backups.isEmpty()) {
+                        Text(
+                            "Your account has no cloud backups. Turn on cloud backup on the phone that has your " +
+                                    "plan, under Profile, Sync, Backup & restore."
+                        )
+                    } else {
+                        CloudBackupRows(list.backups, onPick)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (list is CloudList.Failed) TextButton(onClick = onRetry) { Text("Try again") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+/** The account's cloud backups, newest first: when, from which device, and how big. Tap one to pick it. */
+@Composable
+fun CloudBackupRows(backups: List<CloudApi.BackupInfo>, onPick: (String) -> Unit) {
+    backups.forEach { backup ->
+        val time = runCatching { Instant.parse(backup.createdAt) }.getOrNull()
+        ListItem(
+            headlineContent = { Text(time?.let(::formatInstant) ?: backup.createdAt) },
+            supportingContent = {
+                Text(listOf(backup.device.ifBlank { "Unknown device" }, sizeText(backup.sizeBytes)).joinToString(" · "))
+            },
+            modifier = Modifier.clickable { onPick(backup.id) }
+        )
+    }
+}
+
+private fun sizeText(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    else -> "${(bytes + 1023) / 1024} KB"
+}
+
 /**
  * Asks for the recovery code of an encrypted backup that this phone's own
  * code doesn't open. Shared with onboarding.
@@ -410,6 +680,12 @@ fun RecoveryCodeDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+/** The heading of one of the page's two parts: cloud backup, and local backup. */
+@Composable
+private fun PageSectionTitle(text: String) {
+    Text(text = text, style = MaterialTheme.typography.titleLarge)
 }
 
 /** A small heading between the sections, like the Profile tab's. */

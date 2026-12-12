@@ -21,7 +21,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 /**
- * The editable values on the add/edit checklist screen (SRS 4.2.4).
+ * The editable values on the add/edit checklist screen (SRS R7.2).
  * Items are not here: they are edited on the checklist's own page.
  */
 data class ChecklistForm(
@@ -76,7 +76,7 @@ class ChecklistEditorViewModel(
     val hasUnsavedChanges: Boolean
         get() = loadState == ChecklistEditorLoadState.Ready && form != initialForm
 
-    // Choices for linking (SRS 4.2.4.4, 4.2.4.5). Events are earliest first.
+    // Choices for linking (SRS R7.2e). Events are earliest first.
     val events: StateFlow<List<Event>> = eventDao.observeEvents()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -114,7 +114,7 @@ class ChecklistEditorViewModel(
     }
 
     /**
-     * Sets the checklist's date (SRS 4.2.4.3). Changing an existing date
+     * Sets the checklist's date (SRS R7.2c). Changing an existing date
      * keeps its time and reminder setting.
      */
     fun setDate(date: LocalDate) {
@@ -177,7 +177,7 @@ class ChecklistEditorViewModel(
 
     /**
      * Deletes the checklist with its items, dates, and links (all removed by
-     * ForeignKey.CASCADE, SRS 1.4.1), then calls [onDeleted].
+     * ForeignKey.CASCADE, SRS R8.4), then calls [onDeleted].
      */
     fun delete(onDeleted: () -> Unit) {
         val checklist = originalChecklist ?: return

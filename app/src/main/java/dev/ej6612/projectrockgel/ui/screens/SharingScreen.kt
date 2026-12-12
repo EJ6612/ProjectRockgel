@@ -57,16 +57,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ej6612.projectrockgel.sync.group.EndReason
 import dev.ej6612.projectrockgel.sync.group.GroupClient
 import dev.ej6612.projectrockgel.sync.group.GroupState
 import dev.ej6612.projectrockgel.sync.group.InviteLink
 import dev.ej6612.projectrockgel.sync.group.MyInvite
 import dev.ej6612.projectrockgel.sync.group.PendingJoin
 import dev.ej6612.projectrockgel.sync.group.Role
-import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
-import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -79,7 +79,8 @@ import java.time.format.FormatStyle
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SharingScreen(viewModel: SharingViewModel, onBack: () -> Unit) {
+fun SharingScreen(viewModel: SharingViewModel, onOpenAccount: () -> Unit, onBack: () -> Unit) {
+    val account by viewModel.account.collectAsStateWithLifecycle()
     val group by viewModel.group.collectAsStateWithLifecycle()
     val pendingJoin by viewModel.pendingJoin.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -117,6 +118,17 @@ fun SharingScreen(viewModel: SharingViewModel, onBack: () -> Unit) {
             status.problem?.let { problem ->
                 ProblemCard(problem, onDismiss = viewModel::dismissProblem)
             }
+            status.notice?.let { notice ->
+                Card(modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(notice, modifier = Modifier.weight(1f))
+                        TextButton(onClick = viewModel::dismissProblem) { Text("OK") }
+                    }
+                }
+            }
 
             val current = group
             val pending = pendingJoin
@@ -126,6 +138,11 @@ fun SharingScreen(viewModel: SharingViewModel, onBack: () -> Unit) {
                 else -> NotInGroup(
                     busy = status.busy,
                     incomingLink = incomingLink,
+                    accountName = account?.username,
+                    accountServer = account?.server,
+                    needsAccount = viewModel::needsAccountFor,
+                    signInFor = viewModel::signInFor,
+                    onOpenAccount = onOpenAccount,
                     onCreate = viewModel::createGroup,
                     onJoin = { link -> viewModel.join(link) }
                 )
@@ -162,6 +179,11 @@ private fun ProblemCard(problem: String, onDismiss: () -> Unit) {
 private fun NotInGroup(
     busy: Boolean,
     incomingLink: String?,
+    accountName: String?,
+    accountServer: String?,
+    needsAccount: (String) -> Boolean,
+    signInFor: (String) -> Unit,
+    onOpenAccount: () -> Unit,
     onCreate: () -> Unit,
     onJoin: (String) -> Unit
 ) {
@@ -189,25 +211,51 @@ private fun NotInGroup(
         modifier = Modifier.fillMaxWidth()
     )
     JoinConsent(link)
-    Button(
-        onClick = { onJoin(link) },
-        enabled = !busy && joinServerHost(link) != null,
-        modifier = Modifier.fillMaxWidth()
-    ) { Text("Agree and ask to join") }
+    // A partner or coordinator joins with their account (R12.1a).
+    if (accountName == null && joinServerHost(link) != null && needsAccount(link)) {
+        Text(
+            "You're invited as ${InviteLink.parse(link)?.let { roleName(it.role) } ?: "a member"}. " +
+                    "Sign in or create an account first, so the plan syncs to all your devices."
+        )
+        Button(
+            onClick = {
+                signInFor(link)
+                onOpenAccount()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Sign in or create an account") }
+    } else {
+        Button(
+            onClick = { onJoin(link) },
+            enabled = !busy && joinServerHost(link) != null,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Agree and ask to join") }
+    }
 
     HorizontalDivider()
 
     SectionTitle("Start a wedding team")
     Text("For the couple: start a team, then invite your partner, coordinator and viewers.")
-    OutlinedButton(
-        onClick = { showConsent = true },
-        enabled = !busy,
-        modifier = Modifier.fillMaxWidth()
-    ) { Text("Start a team") }
+    if (accountName == null) {
+        Text("Starting a team needs an account, so the plan syncs to all your devices.")
+        OutlinedButton(onClick = onOpenAccount, modifier = Modifier.fillMaxWidth()) {
+            Text("Sign in or create an account")
+        }
+    } else {
+        Text(
+            "You'll start it as $accountName, on ${accountServer?.let(::host) ?: "your server"}.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        OutlinedButton(
+            onClick = { showConsent = true },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Start a team") }
+    }
 
-    if (showConsent) {
+    if (showConsent && accountServer != null) {
         StartTeamDialog(
-            server = GroupSyncManager.DEFAULT_SERVER,
+            server = accountServer,
             onConfirm = {
                 showConsent = false
                 onCreate()
@@ -219,12 +267,12 @@ private fun NotInGroup(
 
 /**
  * Choosing the sync method, which can't be changed later (R11.1e), and
- * agreeing to use the server, named (R13.5).
+ * agreeing to use the server, named (R14.5, R11.11c).
  */
 @Composable
 private fun StartTeamDialog(server: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     var method by rememberSaveable { mutableStateOf(0) }
-    val host = remember(server) { runCatching { URI(server).host }.getOrNull() ?: server }
+    val host = serverHost(server)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Start a wedding team") },
@@ -312,13 +360,55 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
     if (group.removed) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("You're no longer in this wedding team", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "A partner removed this phone from the team, so it no longer syncs. " +
-                            "The plan as it was stays on this phone."
+                    if (group.endReason == EndReason.SignedOut) "This phone was signed out"
+                    else "You're no longer in this wedding team",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    when (group.endReason) {
+                        EndReason.SignedOut ->
+                            "Your account was signed out on this phone, from another device or the web portal, " +
+                                    "so it no longer syncs. Sign in again to carry on."
+                        EndReason.Gone ->
+                            "A partner removed you from the team, or the team was deleted from the server, " +
+                                    "so this phone no longer syncs."
+                        else -> "A partner removed you from the team, so this phone no longer syncs."
+                    } + " The plan as it was stays on this phone."
                 )
                 Button(onClick = viewModel::leaveGroup, enabled = !status.busy) { Text("OK") }
             }
+        }
+        return
+    }
+
+    // Signed in on this phone, and the team's plan hasn't come from another phone yet.
+    if (group.roster.isEmpty() && group.accountId != null) {
+        var askStartAgain by rememberSaveable { mutableStateOf(false) }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Waiting for your wedding plan", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Your plan comes from your partner's phone, or another phone you're signed in on. " +
+                            "It arrives once Rockgel is open on one of them. If you turned on cloud backup, " +
+                            "you can restore it instead, under Profile, Sync, Backup & restore."
+                )
+                Button(onClick = viewModel::syncNow, enabled = !status.busy) { Text("Check now") }
+                TextButton(onClick = { askStartAgain = true }, enabled = !status.busy) {
+                    Text("No phone has the plan?")
+                }
+            }
+        }
+        if (askStartAgain) {
+            StartAgainDialog(
+                role = group.role,
+                loadOthers = viewModel::othersInWaitingTeam,
+                onConfirm = {
+                    askStartAgain = false
+                    viewModel.startTeamAgain()
+                },
+                onDismiss = { askStartAgain = false }
+            )
         }
         return
     }
@@ -327,20 +417,18 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("You're the ${roleName(group.role).lowercase()}", style = MaterialTheme.typography.titleMedium)
             group.group.server?.let { server ->
-                Text("Syncs through ${runCatching { URI(server).host }.getOrNull() ?: server}")
+                Text("Syncs through ${serverHost(server)}")
             }
-            Text(
-                if (group.lastSyncAt == 0L) "Not synced yet" else "Last synced ${formatTime(group.lastSyncAt)}",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            status.lastSyncChanges?.let { Text("$it changes received", style = MaterialTheme.typography.bodySmall) }
+            viewModel.account.value?.takeIf { group.accountId != null }?.let { account ->
+                Text("Signed in as ${account.username}", style = MaterialTheme.typography.bodyMedium)
+            }
             if (!group.role.canEdit) {
                 Text(
                     "As a viewer, you can see the plan but not change it.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            Button(onClick = viewModel::syncNow, enabled = !status.busy) { Text("Sync now") }
+            // Syncing is on the Sync screen (Profile, Sync).
         }
     }
 
@@ -519,6 +607,71 @@ private fun InviteRoleDialog(onPick: (Role) -> Unit, onDismiss: () -> Unit) {
 
 // ---- Pieces ----
 
+/**
+ * Asks before giving up on a team whose plan no phone has (R12.4b). The plan
+ * only ever lived on the team's phones, so it can't be brought back: a
+ * partner gets a new team on this phone and invites the others again; a
+ * coordinator asks the couple for a new invite. Names the team's other
+ * accounts, whose phones might still have the plan.
+ *
+ * @param loadOthers the other accounts' usernames, or null if the server can't be reached.
+ */
+@Composable
+internal fun StartAgainDialog(
+    role: Role,
+    loadOthers: suspend () -> List<String>?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var loaded by remember { mutableStateOf(false) }
+    var others by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(Unit) {
+        others = loadOthers()
+        loaded = true
+    }
+    val partner = role == Role.Partner
+    val found = others
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (partner) "Start the team again?" else "Leave this team?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    !loaded -> Text("Checking who else is in your team…")
+                    found == null -> Text("Couldn't reach the server. Check your connection and try again.")
+                    found.isEmpty() -> Text(
+                        "Nobody else is in this team, so its plan was only on your old phone, and can't be " +
+                                "brought back."
+                    )
+                    else -> Text(
+                        "Also in this team: ${found.joinToString(", ")}. If one of their phones still has the " +
+                                "plan, open Rockgel on it instead, and the plan arrives here."
+                    )
+                }
+                if (loaded && found != null) {
+                    Text(
+                        if (partner) {
+                            "Starting again gives you a new team on this phone, with the plan as it is on this " +
+                                    "phone: restore a cloud backup first if you have one. " +
+                                    (if (found.isEmpty()) "The old one is deleted from the server."
+                                    else "Invite the others to it. Anyone who still has the old team can remove you from it.")
+                        } else {
+                            "This phone leaves the team. Ask the couple for a new invite."
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = loaded && found != null) {
+                Text(if (partner) "Start again" else "Leave")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
 @Composable
 private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
@@ -526,7 +679,7 @@ private fun SectionTitle(text: String) {
 
 /**
  * What joining with [link] means, shown before connecting: which server the
- * team syncs through (R13.5, R11.11c), or why the link can't be used.
+ * team syncs through (R14.5, R11.11c), or why the link can't be used.
  */
 @Composable
 internal fun JoinConsent(link: String) {
@@ -550,7 +703,7 @@ internal fun JoinConsent(link: String) {
 /** The server an invite link joins through, e.g. "rockgel.ej6612.dev"; null if it isn't a server invite. */
 internal fun joinServerHost(link: String): String? {
     val server = InviteLink.parse(link)?.server ?: return null
-    return runCatching { URI(server).host }.getOrNull() ?: server
+    return serverHost(server)
 }
 
 /** A 6-digit code, shown "123 456" and read out digit by digit. */

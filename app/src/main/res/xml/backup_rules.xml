@@ -2,7 +2,7 @@
 <!--
     Android 11 and earlier: cloud backup is turned off. allowBackup="false" in
     AndroidManifest.xml already stops it; these rules exclude everything as
-    well, in case that setting is ever changed (SRS 8.2.1).
+    well, in case that setting is ever changed (SRS R14.8).
 -->
 <full-backup-content>
     <exclude domain="root" path="." />

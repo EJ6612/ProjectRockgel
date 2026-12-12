@@ -36,7 +36,7 @@ import dev.ej6612.projectrockgel.viewmodel.VendorDetailState
 import dev.ej6612.projectrockgel.viewmodel.VendorsViewModel
 
 /**
- * The full vendor page (SRS 3.1.3.1.6, test e.g).
+ * The full vendor page (SRS R6.2f, test T-R6).
  *
  * Read-only view of every vendor property plus its linked events and
  * checklists, each of which can be tapped to open it.
@@ -176,7 +176,7 @@ private fun VendorDetailContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-        // Linked events (SRS 3.2.4.6). Tap one to open its page.
+        // Linked events (SRS R6.3f, R8.2). Tap one to open its page.
         LinkedSectionHeader("Linked events")
         if (details.events.isEmpty()) {
             LinkedEmptyText("No linked events.")
@@ -192,7 +192,7 @@ private fun VendorDetailContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-        // Linked checklists (SRS 3.2.4.7). Tap one to open its page.
+        // Linked checklists (SRS R6.3f, R8.2). Tap one to open its page.
         LinkedSectionHeader("Linked checklists")
         if (details.checklists.isEmpty()) {
             LinkedEmptyText("No linked checklists.")

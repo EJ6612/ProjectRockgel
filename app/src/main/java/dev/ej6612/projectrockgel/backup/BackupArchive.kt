@@ -13,7 +13,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * Reads and writes backup files (SRS 7.1, 7.2): a .zip holding
+ * Reads and writes backup files (SRS R10.1, R10.2): a .zip holding
  * manifest.json and either data.json or, when encrypted, data.json.enc.
  * See docs/backup-format.md.
  *
@@ -48,6 +48,8 @@ object BackupArchive {
      * Writes [data] to [output] as a backup file.
      *
      * @param recoveryCode encrypts the data with this code; null leaves it unencrypted.
+     * @param accountKey encrypts the data with the account's backup key instead,
+     *   for a cloud backup (SRS R11.7h); [recoveryCode] is then ignored.
      * @param createdAt when the backup was made, ISO-8601 in UTC.
      */
     fun write(
@@ -56,13 +58,17 @@ object BackupArchive {
         appVersion: String,
         createdAt: String,
         recoveryCode: String?,
-        iterations: Int = BackupCrypto.DEFAULT_ITERATIONS
+        iterations: Int = BackupCrypto.DEFAULT_ITERATIONS,
+        accountKey: ByteArray? = null
     ) {
         val dataBytes = json.encodeToString(BackupData.serializer(), data).toByteArray(Charsets.UTF_8)
 
         val encryption: BackupEncryption?
         val payload: ByteArray
-        if (recoveryCode != null) {
+        if (accountKey != null) {
+            encryption = BackupEncryption(kdf = BackupEncryption.KDF_ACCOUNT_KEY)
+            payload = BackupCrypto.encryptWithKey(dataBytes, accountKey)
+        } else if (recoveryCode != null) {
             val salt = BackupCrypto.newSalt()
             encryption = BackupEncryption(
                 iterations = iterations,
@@ -131,12 +137,14 @@ object BackupArchive {
         } else {
             // Only the methods this app knows; a newer one needs a newer app.
             if (encryption.cipher != BackupEncryption.CIPHER_AES_256_GCM ||
-                encryption.kdf != BackupEncryption.KDF_PBKDF2_SHA256
+                (encryption.kdf != BackupEncryption.KDF_PBKDF2_SHA256 && !encryption.usesAccountKey)
             ) {
                 throw RestoreException(RestoreProblem.NewerVersion)
             }
             // Very low or absurdly high round counts mean the file was tampered with.
-            if (encryption.iterations !in 1_000..10_000_000) throw RestoreException(RestoreProblem.Damaged)
+            if (!encryption.usesAccountKey && encryption.iterations !in 1_000..10_000_000) {
+                throw RestoreException(RestoreProblem.Damaged)
+            }
             OpenedBackup(manifest, encryptedBytes ?: throw RestoreException(RestoreProblem.Damaged))
         }
     }
@@ -164,20 +172,32 @@ class OpenedBackup internal constructor(
     val manifest: BackupManifest,
     private val payload: ByteArray
 ) {
-    /** True if a recovery code is needed to read it. */
+    /** True if a recovery code, or for a cloud backup the account's backup key, is needed to read it. */
     val isEncrypted: Boolean get() = manifest.encryption != null
+
+    /** True for a cloud backup, encrypted with an account's backup key (SRS R11.7h). */
+    val needsAccountKey: Boolean get() = manifest.encryption?.usesAccountKey == true
 
     /**
      * Decrypts (if needed) and reads the data.
      *
      * @param recoveryCode the code for an encrypted backup; ignored otherwise.
+     * @param accountKey the account's backup key, for a cloud backup.
      * @throws RestoreException with [RestoreProblem.WrongRecoveryCode] if the
-     *   code is missing or wrong, or [RestoreProblem.Damaged] if the data can't be read.
+     *   code is missing or wrong, [RestoreProblem.WrongAccount] if a cloud
+     *   backup's key is, or [RestoreProblem.Damaged] if the data can't be read.
      */
-    fun decode(recoveryCode: String?): BackupData {
+    fun decode(recoveryCode: String?, accountKey: ByteArray? = null): BackupData {
         val encryption = manifest.encryption
         val plain = if (encryption == null) {
             payload
+        } else if (encryption.usesAccountKey) {
+            if (accountKey == null) throw RestoreException(RestoreProblem.WrongAccount)
+            try {
+                BackupCrypto.decryptWithKey(payload, accountKey)
+            } catch (e: WrongRecoveryCodeException) {
+                throw RestoreException(RestoreProblem.WrongAccount, e)
+            }
         } else {
             if (recoveryCode == null) throw RestoreException(RestoreProblem.WrongRecoveryCode)
             val salt = try {
@@ -202,7 +222,7 @@ class OpenedBackup internal constructor(
     }
 }
 
-/** Why a backup couldn't be restored (SRS 7.3.1). */
+/** Why a backup couldn't be restored (SRS R10.4). */
 enum class RestoreProblem {
     /** The file isn't a backup from this app. */
     NotABackup,
@@ -210,6 +230,11 @@ enum class RestoreProblem {
     NewerVersion,
     /** The backup is encrypted and the recovery code is missing or wrong. */
     WrongRecoveryCode,
+    /**
+     * A cloud backup that the signed-in account's backup key doesn't open:
+     * another account's, or a file restored without signing in.
+     */
+    WrongAccount,
     /** The file is a backup but parts of it are missing or broken. */
     Damaged
 }

@@ -34,10 +34,10 @@ private val LightColorScheme = lightColorScheme(
 )
 
 /**
- * The app's Material 3 theme (SRS 1.1.1). Every screen is built from
+ * The app's Material 3 theme (SRS C1). Every screen is built from
  * Material 3 components inside it.
  *
- * @param themeMode Light, Dark, or follow the phone's setting (SRS 6.2.1).
+ * @param themeMode Light, Dark, or follow the phone's setting (SRS R2.5d).
  * @param dynamicColor use the phone's wallpaper colours on Android 12+.
  */
 @Composable

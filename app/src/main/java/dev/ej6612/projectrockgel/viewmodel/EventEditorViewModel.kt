@@ -24,7 +24,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /**
- * The editable values on the add/edit event screen (SRS 2.2.4).
+ * The editable values on the add/edit event screen (SRS R3.2).
  * Nothing is written to Room until the user taps Save.
  */
 data class EventForm(
@@ -174,7 +174,7 @@ class EventEditorViewModel(
 
     /**
      * Chooses a preset reminder, e.g. 15 minutes before, or null for none
-     * (SRS 2.2.4.5). Replaces any custom reminder.
+     * (SRS R3.2d). Replaces any custom reminder.
      */
     fun setPresetReminder(minutesBefore: Int?) {
         form = form.copy(reminderMinutesBefore = minutesBefore, customReminderAt = null)

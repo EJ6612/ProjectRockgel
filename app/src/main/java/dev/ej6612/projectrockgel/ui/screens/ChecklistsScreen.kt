@@ -37,7 +37,7 @@ import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
 
 /**
- * The Checklists tab: every checklist as a card (SRS 4.1, test f.d).
+ * The Checklists tab: every checklist as a card (SRS R7.1, test T-R7).
  * Tapping a card opens that checklist's page.
  *
  * @param onAddChecklist opens the dedicated "add checklist" screen.

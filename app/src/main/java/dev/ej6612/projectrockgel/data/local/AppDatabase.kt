@@ -258,8 +258,9 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        // Version 4 updates Checklists to match the SRS: items get an order
-        // (SRS 4.3.3.3) and checklists can have several dates (SRS 4.2.4.3).
+        // Version 4 updated Checklists to match the SRS of the time: items get
+        // an order (SRS R7.4e) and checklists could have several dates (the
+        // SRS now allows at most one, R7.2c: the app keeps only one).
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Item order. "DEFAULT 0" must match ChecklistItem.position's

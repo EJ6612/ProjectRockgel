@@ -73,11 +73,14 @@ data class GroupRecord(
  * One entry of the roster, the group's member list ("The roster").
  *
  * @property id the member id, 16 bytes.
- * @property signingPub its ECDSA P-256 public key, X.509 DER.
- * @property agreementPub its ECDH P-256 public key, X.509 DER.
- * @property phoneKeyHash SHA-256 of its phone key (server-first groups).
+ * @property signingPub its identity ECDSA P-256 public key, X.509 DER.
+ * @property agreementPub its identity ECDH P-256 public key, X.509 DER.
+ * @property devices its devices; for a member with no account, one device
+ *   whose id is the member id and whose key is the identity key. Empty for a vendor.
+ * @property accountId its account on the server (partners, coordinator, vendors).
+ * @property deviceKeyHash SHA-256 of a viewer's device key.
  * @property inboxId its personal inbox (server-first groups, not vendors).
- * @property inboxSendKey lets other members send to that inbox.
+ * @property inboxSendKey lets other members send to that inbox, for the current epoch.
  * @property vendorId for a vendor account, the vendor in Vendors it is linked to, if any (R11.3a).
  */
 @Serializable
@@ -87,21 +90,82 @@ data class Member(
     val name: String,
     val signingPub: String,
     val agreementPub: String,
-    val phoneKeyHash: String? = null,
+    val devices: List<MemberDevice> = emptyList(),
+    val accountId: String? = null,
+    val deviceKeyHash: String? = null,
     val inboxId: String? = null,
     val inboxSendKey: String? = null,
     val vendorId: String? = null
-)
+) {
+    fun device(id: String): MemberDevice? = devices.firstOrNull { it.id == id }
+
+    /**
+     * The signing key of device [deviceId], if it is one of this member's
+     * and is vouched for: by a certificate made with the member's identity
+     * key, or, with no certificate, by being the member's own single device.
+     */
+    fun deviceSigningKey(deviceId: String): ByteArray? {
+        val device = device(deviceId) ?: return null
+        return if (device.isValidFor(this)) GroupCrypto.unb64(device.signingPub) else null
+    }
+}
 
 /**
- * A hybrid logical clock stamp, `[wallMillis, counter, memberId]` on the
+ * One of a member's devices ("Device ids, keys and certificates").
+ *
+ * @property cert the certificate's exact JSON bytes, base64url ([DeviceCert]).
+ * @property certSig ECDSA(identity signing key, "rockgel/device-cert/v1" || cert bytes), base64url.
+ */
+@Serializable
+data class MemberDevice(
+    val id: String,
+    val signingPub: String,
+    val cert: String? = null,
+    val certSig: String? = null
+) {
+    /** True if [member]'s identity key vouches for this device. */
+    fun isValidFor(member: Member): Boolean {
+        if (cert == null || certSig == null) return id == member.id && signingPub == member.signingPub
+        return try {
+            val bytes = GroupCrypto.unb64(cert)
+            val parsed = bytes.fromJsonBytes(DeviceCert.serializer())
+            parsed.member == member.id && parsed.device == id && parsed.signingPub == signingPub &&
+                    GroupCrypto.verify(GroupCrypto.unb64(member.signingPub), DeviceCert.LABEL + bytes, GroupCrypto.unb64(certSig))
+        } catch (e: GroupProtocolException) {
+            false
+        }
+    }
+
+    companion object {
+        /** A device of [memberId], with a certificate signed by the member's identity key. */
+        fun certified(
+            memberId: String, deviceId: String, signingPub: String, identityKey: java.security.PrivateKey, issued: Long
+        ): MemberDevice {
+            val cert = DeviceCert(memberId, deviceId, signingPub, issued).toJsonBytes(DeviceCert.serializer())
+            val sig = GroupCrypto.sign(identityKey, DeviceCert.LABEL + cert)
+            return MemberDevice(deviceId, signingPub, GroupCrypto.b64(cert), GroupCrypto.b64(sig))
+        }
+    }
+}
+
+/** A device certificate: ties device [device] and its signing key to member [member]. @property issued milliseconds since 1970. */
+@Serializable
+data class DeviceCert(val member: String, val device: String, val signingPub: String, val issued: Long) {
+    companion object {
+        val LABEL = "rockgel/device-cert/v1".toByteArray(Charsets.US_ASCII)
+    }
+}
+
+/**
+ * A hybrid logical clock stamp, `[wallMillis, counter, deviceId]` on the
  * wire, compared in that order ("Changes and conflicts"). The larger stamp
- * wins, so every phone keeps the same version of an item (R11.4e).
+ * wins, so every phone keeps the same version of an item (R11.4e). The
+ * member who made the change is the owner of [deviceId].
  */
 @Serializable(with = StampSerializer::class)
-data class Stamp(val wallMillis: Long, val counter: Long, val memberId: String) : Comparable<Stamp> {
+data class Stamp(val wallMillis: Long, val counter: Long, val deviceId: String) : Comparable<Stamp> {
     override fun compareTo(other: Stamp): Int =
-        compareValuesBy(this, other, Stamp::wallMillis, Stamp::counter, Stamp::memberId)
+        compareValuesBy(this, other, Stamp::wallMillis, Stamp::counter, Stamp::deviceId)
 }
 
 /** Writes a [Stamp] as the JSON array `[wallMillis, counter, "memberId"]`. */
@@ -112,7 +176,7 @@ object StampSerializer : KSerializer<Stamp> {
     override fun serialize(encoder: Encoder, value: Stamp) {
         val json = encoder as? JsonEncoder ?: throw SerializationException("JSON only")
         json.encodeJsonElement(
-            JsonArray(listOf(JsonPrimitive(value.wallMillis), JsonPrimitive(value.counter), JsonPrimitive(value.memberId)))
+            JsonArray(listOf(JsonPrimitive(value.wallMillis), JsonPrimitive(value.counter), JsonPrimitive(value.deviceId)))
         )
     }
 
@@ -124,7 +188,7 @@ object StampSerializer : KSerializer<Stamp> {
             Stamp(
                 array[0].jsonPrimitive.long,
                 array[1].jsonPrimitive.long,
-                array[2].jsonPrimitive.contentOrNull ?: throw SerializationException("No member id")
+                array[2].jsonPrimitive.contentOrNull ?: throw SerializationException("No device id")
             )
         } catch (e: IllegalArgumentException) {
             throw SerializationException("Bad stamp", e)
@@ -175,17 +239,44 @@ data class ChangesPayload(
 /**
  * A roster change ("The roster").
  *
- * @property action "add", "update" (a member's own name or inbox send key) or
- *   "remove". A member removing themselves is leaving ("Leaving"): the next
- *   partner's phone to sync then removes them with a new group secret.
+ * @property action "add", "update" (a member's own name or inbox send key),
+ *   "remove", "device-add" or "device-remove". A member removing themselves
+ *   is leaving ("Leaving"): the next partner's phone to sync then removes
+ *   them with a new group secret.
+ * @property member the member, for "add", "update" and "remove"; for the
+ *   device changes, the member id.
+ * @property device for "device-add", the new device; for "device-remove", its id.
  */
 @Serializable
 @SerialName("roster")
-data class RosterPayload(val action: String, val member: Member) : Payload {
+data class RosterPayload(val action: String, val member: JsonElement, val device: JsonElement? = null) : Payload {
+
+    /** The member, for "add", "update" and "remove". */
+    val memberEntry: Member? get() = runCatching { groupJson.decodeFromJsonElement(Member.serializer(), member) }.getOrNull()
+
+    /** The member id, for the device changes. */
+    val memberId: String? get() = (member as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    val addedDevice: MemberDevice? get() =
+        device?.let { runCatching { groupJson.decodeFromJsonElement(MemberDevice.serializer(), it) }.getOrNull() }
+
+    val removedDeviceId: String? get() = (device as? JsonPrimitive)?.takeIf { it.isString }?.content
+
     companion object {
         const val ADD = "add"
         const val UPDATE = "update"
         const val REMOVE = "remove"
+        const val DEVICE_ADD = "device-add"
+        const val DEVICE_REMOVE = "device-remove"
+
+        fun of(action: String, member: Member) =
+            RosterPayload(action, groupJson.encodeToJsonElement(Member.serializer(), member))
+
+        fun deviceAdd(memberId: String, device: MemberDevice) =
+            RosterPayload(DEVICE_ADD, JsonPrimitive(memberId), groupJson.encodeToJsonElement(MemberDevice.serializer(), device))
+
+        fun deviceRemove(memberId: String, deviceId: String) =
+            RosterPayload(DEVICE_REMOVE, JsonPrimitive(memberId), JsonPrimitive(deviceId))
     }
 }
 
@@ -231,9 +322,9 @@ data class InvitePayload(
  * @property secret `G'`, base64url.
  * @property epoch the new epoch.
  * @property roster the new member list.
- * @property reader the reader id the remover registered for the recipient
- *   on the new group mailbox, so it misses nothing sent there before it
- *   switches.
+ * @property readers the reader id the remover registered on the new group
+ *   mailbox for each of the recipient's devices, by device id, so they miss
+ *   nothing sent there before they switch.
  */
 @Serializable
 @SerialName("rekey")
@@ -241,13 +332,13 @@ data class RekeyPayload(
     val secret: String,
     val epoch: Int,
     val roster: List<Member>,
-    val reader: String? = null
+    val readers: Map<String, String> = emptyMap()
 ) : Payload
 
 /**
  * Every remaining member's `rekey`, as the exact inbox message sent to them,
  * on the new group mailbox: kept for passing on over Wi-Fi to a member who
- * missed theirs (R12.5c).
+ * missed theirs (R13.5c).
  */
 @Serializable
 @SerialName("rekey-bundle")
@@ -294,16 +385,20 @@ private val KNOWN_TYPES = setOf("changes", "roster", "snapshot", "invite", "sync
 // ---- Joining ----
 
 /**
- * What a joining phone sends, encrypted with the invite key (docs/sync-protocol.md, "The request").
- * The phone key itself never leaves the phone: only its hash.
+ * What a joining device sends, encrypted with the invite key
+ * (docs/sync-protocol.md, "The request"). For an account, [accountId] and
+ * [device]; for a viewer, [deviceKeyHash]. The device key itself never
+ * leaves the device.
  */
 @Serializable
 data class JoinRequest(
     val name: String,
     val memberId: String,
-    val signingPub: String,
-    val agreementPub: String,
-    val phoneKeyHash: String? = null,
+    val identitySigningPub: String,
+    val identityAgreementPub: String,
+    val accountId: String? = null,
+    val deviceKeyHash: String? = null,
+    val device: MemberDevice? = null,
     val inboxId: String? = null,
     val inboxSendKey: String? = null
 )

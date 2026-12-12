@@ -28,7 +28,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /**
- * Showing reminder notifications: for events (SRS 2.2.4.5) and for
+ * Showing reminder notifications: for events (SRS R9.2) and for
  * checklist dates.
  */
 object ReminderNotifications {
@@ -55,7 +55,7 @@ object ReminderNotifications {
 
     /**
      * True if the app may show notifications: the user allowed them
-     * (SRS 1.3.1) and hasn't turned them off in the phone's settings.
+     * (SRS R9.1) and hasn't turned them off in the phone's settings.
      */
     fun areAllowed(context: Context): Boolean {
         return !needsPermission(context) &&

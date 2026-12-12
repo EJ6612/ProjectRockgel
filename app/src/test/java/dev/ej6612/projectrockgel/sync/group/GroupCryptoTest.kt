@@ -71,11 +71,13 @@ class GroupCryptoTest {
         val alice = GroupCrypto.newKeyPair()
         val bob = GroupCrypto.newKeyPair()
         val id = GroupCrypto.randomBytes(ID_BYTES)
+        val device = GroupCrypto.randomBytes(ID_BYTES)
         val inner = """{"type":"changes","changes":[]}""".toByteArray()
-        val body = Envelopes.forMailbox(inner, id, 1, alice.private, secret.mailboxId, secret.encryptKey)
+        val body = Envelopes.forMailbox(inner, Envelopes.Signer(id, device, alice.private), 1, secret.mailboxId, secret.encryptKey)
 
         val opened = Envelopes.openMailbox(body, secret.mailboxId, secret.encryptKey)
         assertArrayEquals(id, opened.from)
+        assertArrayEquals(device, opened.device)
         assertEquals(1, opened.epoch)
         assertArrayEquals(inner, opened.inner)
         assertTrue(opened.verifiedBy(alice.public.encoded))
@@ -93,14 +95,14 @@ class GroupCryptoTest {
 
     @Test
     fun inboxEnvelope_opensWithTheAgreementKey() {
-        val phone = PhoneSecret.generate()
+        val inbox = DeviceSecret.generate().viewerInboxSecret
         val recipient = GroupCrypto.newKeyPair()
         val sender = GroupCrypto.newKeyPair()
+        val id = GroupCrypto.randomBytes(ID_BYTES)
         val body = Envelopes.forInbox(
-            "hi".toByteArray(), GroupCrypto.randomBytes(ID_BYTES), 3, sender.private,
-            phone.inboxId, recipient.public.encoded
+            "hi".toByteArray(), Envelopes.Signer(id, id, sender.private), 3, inbox.inboxId, recipient.public.encoded
         )
-        val opened = Envelopes.openInbox(body, phone.inboxId, recipient.private, recipient.public.encoded)
+        val opened = Envelopes.openInbox(body, inbox.inboxId, recipient.private, recipient.public.encoded)
         assertEquals("hi", opened.inner.decodeToString())
         assertTrue(opened.verifiedBy(sender.public.encoded))
     }
@@ -123,23 +125,27 @@ class GroupCryptoTest {
     @Test
     fun inviteLink_roundTripsInEveryForm() {
         val secret = InviteSecret.generate()
-        val link = InviteLink("https://rockgel.ej6612.dev", secret)
+        val link = InviteLink("https://rockgel.ej6612.dev", Role.Coordinator, secret)
         val text = link.toLink()
-        assertTrue(text.startsWith("https://rockgel.ej6612.dev/join#v1."))
+        assertTrue(text.startsWith("https://rockgel.ej6612.dev/join#v2.coordinator."))
 
         for (form in listOf(text, link.toAppLink(), "  $text\n", text.chunked(20).joinToString("\n"))) {
             val parsed = InviteLink.parse(form)
             assertNotNull(form, parsed)
             assertEquals("https://rockgel.ej6612.dev", parsed!!.server)
+            assertEquals(Role.Coordinator, parsed.role)
+            assertTrue(parsed.needsAccount)
             assertArrayEquals(secret.bytes, parsed.secret.bytes)
         }
 
         // A server with a path keeps it.
-        val withPath = InviteLink.parse("https://example.org/rockgel/join#v1." + GroupCrypto.b64(secret.bytes))
+        val withPath = InviteLink.parse("https://example.org/rockgel/join#v2.viewer." + GroupCrypto.b64(secret.bytes))
         assertEquals("https://example.org/rockgel", withPath!!.server)
+        assertEquals(Role.Viewer, withPath.role)
+        assertFalse(withPath.needsAccount)
 
         // Wi-Fi-only: no server.
-        val wifi = InviteLink.parse(InviteLink(null, secret).toLink())
+        val wifi = InviteLink.parse(InviteLink(null, Role.Partner, secret).toLink())
         assertNotNull(wifi)
         assertNull(wifi!!.server)
     }
@@ -148,12 +154,16 @@ class GroupCryptoTest {
     fun inviteLink_refusesOtherLinks() {
         val s = GroupCrypto.b64(InviteSecret.generate().bytes)
         listOf(
-            "http://example.org/join#v1.$s", // not https (R11.11b)
-            "https://example.org/join#v2.$s",
-            "https://example.org/join#v1.short",
-            "https://example.org/other#v1.$s",
+            "http://example.org/join#v2.partner.$s", // not https (R11.11b)
+            "https://example.org/join#v1.$s", // version 1
+            "https://example.org/join#v2.$s", // no role
+            "https://example.org/join#v2.boss.$s",
+            "https://example.org/join#v2.partner.short",
+            "https://example.org/other#v2.partner.$s",
             "https://example.org/join",
-            "rockgel://join/v1?server=http%3A%2F%2Fexample.org&s=$s",
+            "rockgel://join/v2?server=http%3A%2F%2Fexample.org&r=partner&s=$s",
+            "rockgel://join/v2?server=https%3A%2F%2Fexample.org&s=$s",
+            "rockgel://join/v1?server=https%3A%2F%2Fexample.org&s=$s",
             "rockgel://other?s=$s",
             "not a link"
         ).forEach { assertNull(it, InviteLink.parse(it)) }

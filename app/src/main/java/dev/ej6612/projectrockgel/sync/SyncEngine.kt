@@ -150,7 +150,7 @@ class SyncEngine(
 
         changeSet.weddingDate?.let { synced ->
             // A missing date, or one that can't be read, is ignored rather than
-            // clearing this phone's: the profile needs one (SRS 5.2.3).
+            // clearing this phone's: the profile needs one (SRS R2.1).
             val date = synced.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             if (date != null) preferences.applySyncedWeddingDate(date, synced.updatedAt)
         }
@@ -206,7 +206,7 @@ class SyncEngine(
     private suspend fun deleteRow(table: SyncTable, key: String) {
         val parts = key.split(SyncTable.KEY_SEPARATOR)
         when (table) {
-            // The built-in "Other" category is never deleted (SRS 2.4.3).
+            // The built-in "Other" category is never deleted (SRS R5.4).
             SyncTable.Categories -> if (key != Category.OTHER_ID) dao.deleteCategory(key)
             SyncTable.Vendors -> dao.deleteVendor(key)
             SyncTable.Checklists -> dao.deleteChecklist(key)

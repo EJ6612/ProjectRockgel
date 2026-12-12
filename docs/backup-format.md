@@ -1,6 +1,6 @@
 # Project Rockgel backup format
 
-Version 1. This is the file that **Backup & restore** writes (SRS 7). It's documented here so that
+Version 1. This is the file that **Backup & restore** writes (SRS R10). It's documented here so that
 any app, such as a future iOS version, can read and write the same backups. The Android code that
 follows this document is in `app/src/main/java/dev/ej6612/projectrockgel/backup/`.
 
@@ -43,6 +43,9 @@ over 64 KiB, data over 32 MiB, or more than 16 entries.
 | `appVersion` | The app version that made it. For troubleshooting only. |
 | `encryption` | `null` if the data is in `data.json`; otherwise how `data.json.enc` is encrypted. |
 
+A cloud backup (below) has `"encryption": {"cipher": "AES-256-GCM", "kdf": "account-backup-key"}`, with no
+`iterations` or `salt`. Readers that don't know a `kdf` value refuse the file as made by a newer app.
+
 ## Encryption
 
 Backups are encrypted by default with a **recovery code**. Both methods are standard, and every
@@ -72,6 +75,20 @@ Each backup gets a new salt and nonce. The Android app keeps one recovery code p
 by the Android Keystore, so automatic backups can be encrypted without asking. After a restore
 with a typed code, it keeps that code.
 
+### Cloud backups (SRS R11.7)
+
+A cloud backup is the same file, uploaded to the server of the user's account
+(`POST /v2/backups`, see the server's `docs/cloud-api.md`). It is always encrypted, even when file
+backups aren't, and not with the recovery code: **the key is the account's 32-byte `backupKey`**,
+from its keyring (the server's `docs/sync-protocol.md`), used as it is, with no derivation. The
+cipher, associated data and layout of `data.json.enc` are the same as above. The manifest says
+`"kdf": "account-backup-key"`.
+
+The server never has the backup key, so it can't read the backup. Any device signed in to the
+account opens the keyring with the password or recovery code, and with it every cloud backup of
+the account; a device signed in to another account gets a tag mismatch, which the Android app
+reports as a backup of another account. The server keeps the account's three newest backups.
+
 ### Reference (Python)
 
 ```python
@@ -88,9 +105,12 @@ def read_backup(path, code=None):
         if enc is None:
             return json.loads(z.read("data.json"))
         sealed = z.read("data.json.enc")
-    normalized = code.upper().replace("-", "").replace(" ", "")
-    key = PBKDF2HMAC(hashes.SHA256(), 32, base64.b64decode(enc["salt"]),
-                     enc["iterations"]).derive(normalized.encode("ascii"))
+    if enc["kdf"] == "account-backup-key":
+        key = code  # a cloud backup: pass the account's 32-byte backup key
+    else:
+        normalized = code.upper().replace("-", "").replace(" ", "")
+        key = PBKDF2HMAC(hashes.SHA256(), 32, base64.b64decode(enc["salt"]),
+                         enc["iterations"]).derive(normalized.encode("ascii"))
     plain = AESGCM(key).decrypt(sealed[:12], sealed[12:], b"rockgel-backup-v1")
     return json.loads(plain)
 ```
@@ -150,7 +170,8 @@ Notes on the fields:
 
 1. Read `manifest.json`. Refuse the file if it is missing, if `format` is wrong, or if `version`
    is newer than the reader knows.
-2. If it's encrypted, try the code you already have, then ask the user for one.
+2. If it's encrypted, try the code you already have, then ask the user for one. A cloud backup
+   opens with the signed-in account's backup key instead; there is nothing to ask.
 3. Check everything parses (dates, links, unique IDs) before changing anything.
 4. Replace all existing data in one transaction. If anything fails, keep what was there.
 

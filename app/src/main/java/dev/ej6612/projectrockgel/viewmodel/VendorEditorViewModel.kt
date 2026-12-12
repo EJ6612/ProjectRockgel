@@ -34,9 +34,9 @@ data class VendorForm(
     val email: String = "",
     val address: String = "",
     val notes: String = "",
-    // IDs of the checklists this vendor should be linked to (SRS 3.2.4.7).
+    // IDs of the checklists this vendor should be linked to (SRS R6.3f).
     val linkedChecklistIds: Set<String> = emptySet(),
-    // IDs of the events this vendor should be linked to (SRS 3.2.4.6).
+    // IDs of the events this vendor should be linked to (SRS R6.3f).
     val linkedEventIds: Set<String> = emptySet()
 ) {
     // A vendor only needs a name to be saved; every other field is optional.
@@ -210,7 +210,7 @@ class VendorEditorViewModel(
     /**
      * Deletes the vendor being edited, then calls [onDeleted].
      * Its checklist and event links are removed automatically by ForeignKey.CASCADE
-     * (SRS 1.4.1).
+     * (SRS R8.4).
      */
     fun delete(onDeleted: () -> Unit) {
         val vendor = originalVendor ?: return

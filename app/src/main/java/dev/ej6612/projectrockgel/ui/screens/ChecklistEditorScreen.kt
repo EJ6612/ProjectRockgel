@@ -61,7 +61,7 @@ import java.time.LocalTime
 
 /**
  * The dedicated screen for adding a new checklist or editing an existing one
- * (SRS 4.2.1, 4.2.3, 4.2.4): title, date, and linked events and
+ * (SRS R7.2): title, date, and linked events and
  * vendors. Items are added on the checklist's own page.
  *
  * Works like the other editors: nothing is saved until Save is tapped, and
@@ -157,7 +157,7 @@ fun ChecklistEditorScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // SRS 4.2.4.1: Title (required).
+                    // SRS R7.2a: Title (required).
                     val titleError = showTitleError && form.title.isBlank()
                     OutlinedTextField(
                         value = form.title,
@@ -176,7 +176,7 @@ fun ChecklistEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // SRS 4.2.4.3: the checklist's date (optional, at most
+                    // SRS R7.2c: the checklist's date (optional, at most
                     // one), with an optional time and a reminder switch.
                     ChecklistEditorSectionHeader("Date")
                     val checklistDate = form.date
@@ -212,7 +212,7 @@ fun ChecklistEditorScreen(
                         }
                     }
 
-                    // SRS 4.2.4.4: Linked events.
+                    // SRS R7.2e: Linked events.
                     ChecklistEditorSectionHeader("Linked events")
                     if (events.isEmpty()) {
                         HintText("No events yet. Add them in the Schedule tab to link them here.")
@@ -230,7 +230,7 @@ fun ChecklistEditorScreen(
                         }
                     }
 
-                    // SRS 4.2.4.5: Linked vendors.
+                    // SRS R7.2e: Linked vendors.
                     ChecklistEditorSectionHeader("Linked vendors")
                     if (vendors.isEmpty()) {
                         HintText("No vendors yet. Add them in the Vendors tab to link them here.")
@@ -246,7 +246,7 @@ fun ChecklistEditorScreen(
                         }
                     }
 
-                    // SRS 4.2.2: Delete (edit mode only).
+                    // SRS R7.2: Delete (edit mode only).
                     if (!viewModel.isNewChecklist) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                         OutlinedButton(

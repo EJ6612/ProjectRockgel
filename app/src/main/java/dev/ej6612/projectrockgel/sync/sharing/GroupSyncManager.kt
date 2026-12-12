@@ -4,7 +4,11 @@ import android.content.Context
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.sync.SyncEngine
+import dev.ej6612.projectrockgel.sync.group.AccountState
+import dev.ej6612.projectrockgel.sync.group.Accounts
 import dev.ej6612.projectrockgel.sync.group.CloudApi
+import dev.ej6612.projectrockgel.sync.group.DeviceSignedOutException
+import dev.ej6612.projectrockgel.sync.group.EndReason
 import dev.ej6612.projectrockgel.sync.group.GroupClient
 import dev.ej6612.projectrockgel.sync.group.GroupJoin
 import dev.ej6612.projectrockgel.sync.group.GroupProtocolException
@@ -15,6 +19,7 @@ import dev.ej6612.projectrockgel.sync.group.PendingJoin
 import dev.ej6612.projectrockgel.sync.group.Role
 import dev.ej6612.projectrockgel.sync.group.ServerException
 import dev.ej6612.projectrockgel.sync.group.UnknownFormatException
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,18 +51,22 @@ import kotlin.coroutines.cancellation.CancellationException
  * @property busy a step is under way (creating, inviting, approving, syncing…).
  * @property problem the last step's problem, in words for the user; null if none.
  * @property invites where each of this phone's invites is up to, by invite id.
+ * @property notice something to tell the user that isn't a problem.
  */
 data class SharingStatus(
     val busy: Boolean = false,
     val problem: String? = null,
+    val notice: String? = null,
     val invites: Map<String, GroupClient.InviteProgress> = emptyMap(),
     val lastSyncChanges: Int? = null
 )
 
 /**
  * Sharing the plan with the wedding team through the Rockgel server (SRS
- * R11): creating a group, inviting, joining and syncing. One per app, for
- * the Sharing screen and the wedding-day background job ([GroupSyncWorker]).
+ * R11, R12): creating a group, inviting, joining and syncing. One per app,
+ * for the Sharing screen and the wedding-day background job
+ * ([GroupSyncWorker]). Partners and the coordinator take part with the
+ * account in [AccountManager]; viewers with this device alone.
  *
  * The protocol itself is in the sync.group package, which has no Android
  * code; this connects it to the database, the encrypted store and the
@@ -70,6 +79,7 @@ class GroupSyncManager private constructor(private val context: Context) {
     private val database = AppDatabase.getInstance(context)
     private val preferences = UserPreferencesRepository.getInstance(context)
     private val plan = RoomPlanData(SyncEngine(database, preferences), preferences)
+    private val accounts: AccountManager get() = AccountManager.getInstance(context)
 
     // One step at a time: the group's state is saved after every server call.
     private val steps = Mutex()
@@ -143,7 +153,10 @@ class GroupSyncManager private constructor(private val context: Context) {
         scope.launch { step(work = work) }
     }
 
-    fun dismissProblem() = _status.update { it.copy(problem = null) }
+    fun dismissProblem() = _status.update { it.copy(problem = null, notice = null) }
+
+    /** This device's id (16 bytes, base64url): it stamps this device's changes, and names it to the server. */
+    suspend fun deviceId(): String = plan.deviceId()
 
     // ---- Creating a group (R11.1a) ----
 
@@ -159,19 +172,63 @@ class GroupSyncManager private constructor(private val context: Context) {
         }
     }
 
-    /** Creates a server-first group on [server], with this phone as its first partner. */
-    fun createGroup(server: String = DEFAULT_SERVER) = launchStep {
-        if (store.group.value != null) return@launchStep
-        checkServer(server)
+    /**
+     * Creates a server-first group on the account's server, with this
+     * device's member as its first partner (R12.1a: partners have accounts).
+     */
+    fun createGroup() = launchStep { createGroupLocked() }
+
+    private suspend fun createGroupLocked() {
+        if (store.group.value != null) return
+        val account = accounts.account.value ?: throw ProblemException("Sign in or create an account first.")
+        checkServer(account.server)
         val name = plan.myName()
         val state = GroupClient.createServerGroup(
-            server = server,
-            memberId = plan.memberId(),
+            account = account,
             name = name,
             // This phone's plan so far reaches joiners in their snapshot.
             sentUpToSeq = database.syncDao().latestSeq()
         )
         store.saveGroup(state)
+        keepInKeyring()
+    }
+
+    // ---- Starting again: a team no phone has the plan of (R12.4b) ----
+
+    /**
+     * For a phone waiting for its team's plan: the usernames of the team's
+     * other accounts, who might still have it. Null while the server can't
+     * be reached.
+     */
+    suspend fun othersInWaitingTeam(): List<String>? = withContext(Dispatchers.IO) {
+        val client = currentClient() ?: return@withContext null
+        if (client.state.roster.isNotEmpty()) return@withContext null
+        try {
+            client.otherAccounts().map { it.username }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Gives up on a team whose plan no phone has, and starts it again on this
+     * phone: the old team leaves the keyring, and a partner gets a new team
+     * with this phone in it, to invite the others to again. A coordinator
+     * needs a new invite instead, so is left with no team.
+     */
+    fun startTeamAgain() = launchStep {
+        val client = currentClient() ?: return@launchStep
+        val state = client.state
+        if (state.roster.isNotEmpty()) return@launchStep // The plan came after all.
+        val account = accounts.account.value ?: throw ProblemException("Sign in first.")
+        client.abandon()
+        accounts.saveAccount(Accounts.updateKeyring(account) { it.withoutTeam(state.group.server, state.myId) })
+        store.clearGroup()
+        this.client = null
+        _status.value = SharingStatus()
+        if (state.role == Role.Partner) createGroupLocked()
     }
 
     // ---- Inviting (R11.2) ----
@@ -211,7 +268,7 @@ class GroupSyncManager private constructor(private val context: Context) {
     fun inviteLink(inviteId: String): String? {
         val state = store.group.value ?: return null
         val mine = state.myInvites.firstOrNull { it.id == inviteId } ?: return null
-        return InviteLink(state.group.server, mine.inviteSecret).toLink()
+        return InviteLink(state.group.server, mine.role, mine.inviteSecret).toLink()
     }
 
     // ---- Joining (R11.2c) ----
@@ -229,8 +286,32 @@ class GroupSyncManager private constructor(private val context: Context) {
         if (link.server == null) {
             throw ProblemException("Joining a Wi-Fi-only team comes in a later update of Rockgel.")
         }
+        // Partners, the coordinator and vendors join with an account (R12.1a); viewers without.
+        val account = if (link.needsAccount) {
+            val signedIn = accounts.account.value
+            if (signedIn != null && signedIn.server != link.server) {
+                // An account stays on its server, and a team is on one server (R11.11d).
+                throw ProblemException(
+                    "This invite is for a team on ${hostOf(link.server)}, but your account is on " +
+                            "${hostOf(signedIn.server)}. Sign out, then sign in or create an account on " +
+                            "${hostOf(link.server)}."
+                )
+            }
+            signedIn ?: throw ProblemException("This invite is for a ${roleWord(link.role)}: sign in or create an account first.")
+        } else {
+            null
+        }
+        if (account != null) {
+            // The copy here may be out of date: the team may have been left, or joined, on another device.
+            val fresh = Accounts.refreshKeyring(account)
+            if (fresh !== account) accounts.saveAccount(fresh)
+            if (fresh.keyring.teams.isNotEmpty()) {
+                scope.launch { adoptKeyring(fresh) } // after this step: the team comes to this phone
+                throw ProblemException("Your account is already in a wedding team, so it's being added to this phone.")
+            }
+        }
         val pending = try {
-            GroupJoin.start(link, name?.trim()?.takeIf { it.isNotEmpty() } ?: plan.myName(), plan.memberId())
+            GroupJoin.start(link, name?.trim()?.takeIf { it.isNotEmpty() } ?: plan.myName(), plan.deviceId(), account)
         } catch (e: ServerException) {
             if (e.isGone) throw ProblemException(GONE_INVITE)
             throw e
@@ -254,7 +335,8 @@ class GroupSyncManager private constructor(private val context: Context) {
                 store.saveGroup(progress.state)
                 store.savePendingJoin(null)
                 GroupJoin.confirm(pending)
-                // The snapshot is waiting in this phone's inbox.
+                keepInKeyring()
+                // The snapshot is waiting in the member's inbox.
                 syncOnce()
             }
         }
@@ -273,8 +355,14 @@ class GroupSyncManager private constructor(private val context: Context) {
 
     private suspend fun syncOnce() {
         val client = currentClient() ?: return
-        val result = client.sync(plan)
+        val result = try {
+            client.sync(plan)
+        } catch (e: DeviceSignedOutException) {
+            accounts.onSignedOutElsewhere()
+            throw e
+        }
         _status.update { it.copy(lastSyncChanges = result.applied) }
+        keepInKeyring()
     }
 
     /** For [GroupSyncWorker]: one sync, without touching the screen's problem line. */
@@ -283,13 +371,108 @@ class GroupSyncManager private constructor(private val context: Context) {
         return steps.withLock {
             try {
                 currentClient()?.sync(plan)
+                keepInKeyring()
                 true
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: DeviceSignedOutException) {
+                accounts.onSignedOutElsewhere()
+                false
             } catch (e: Exception) {
                 false
             }
         }
+    }
+
+    /** A sync soon, in the background, e.g. after signing out another device. */
+    fun syncSoon() {
+        scope.launch { syncInBackground() }
+    }
+
+    // ---- The account's keyring (docs/sync-protocol.md, "The keyring") ----
+
+    /**
+     * Keeps the account's keyring in step with the team: adds the team, or
+     * its new group secret, and finds out whether the member left the team
+     * on another device, which leaves it here too.
+     */
+    private suspend fun keepInKeyring() {
+        val client = currentClient() ?: return
+        val state = client.state
+        val account = accounts.account.value ?: return
+        if (state.accountId == null || state.accountId != account.accountId || state.removed) return
+        val inKeyring = account.keyring.team(state.group.server, state.myId)
+        if (!state.inKeyring || inKeyring == null || inKeyring.epoch < state.epoch || inKeyring.role != state.role) {
+            if (state.inKeyring && inKeyring == null) {
+                // Taken out of the keyring: check the server's copy before writing it back.
+                val fresh = Accounts.refreshKeyring(account)
+                accounts.saveAccount(fresh)
+                if (fresh.keyring.team(state.group.server, state.myId) == null) return leftElsewhere(client)
+            }
+            val updated = Accounts.updateKeyring(accounts.account.value ?: return) { it.withTeam(state.keyringTeam()) }
+            accounts.saveAccount(updated)
+            if (!state.inKeyring) client.edit { it.copy(inKeyring = true) }
+            return
+        }
+        // Another device may have left the team, or moved it on.
+        val fresh = Accounts.refreshKeyring(account)
+        if (fresh !== account) accounts.saveAccount(fresh)
+        if (fresh.keyring.team(state.group.server, state.myId) == null) leftElsewhere(client)
+    }
+
+    // The member left the team on another device: this one forgets it too ("Leaving").
+    private suspend fun leftElsewhere(client: GroupClient) {
+        client.edit { it.copy(removed = true, endReason = EndReason.Left) }
+        store.clearGroup()
+        this.client = null
+        _status.value = SharingStatus(notice = "You left the wedding team on another device. The plan stays on this phone.")
+    }
+
+    /**
+     * After signing in: a team the account is already in comes to this
+     * device ("Signing in on a new device", R12.4b). It tells the team, and
+     * the plan follows in a snapshot.
+     */
+    suspend fun adoptKeyring(account: AccountState) {
+        steps.withLock {
+            if (store.group.value != null || store.pendingJoin.value != null) return
+            val team = account.keyring.teams.firstOrNull { it.server == account.server } ?: return
+            store.saveGroup(GroupClient.fromKeyring(account, team))
+            runCatching { withContext(Dispatchers.IO) { currentClient()?.sync(plan) } }
+        }
+    }
+
+    /**
+     * A device signed in before its account joined a team gets the team
+     * when the app next opens: the keyring is read again while this device
+     * has no team (R12.4b).
+     */
+    private fun checkKeyring() {
+        val account = accounts.account.value ?: return
+        if (store.group.value != null || store.pendingJoin.value != null) return
+        scope.launch {
+            val fresh = try {
+                withContext(Dispatchers.IO) { Accounts.refreshKeyring(account) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ServerException) {
+                if (e.isUnauthorized) accounts.onSignedOutElsewhere()
+                return@launch
+            } catch (e: Exception) {
+                return@launch // offline, or unreadable: tried again next time
+            }
+            if (fresh !== account) accounts.saveAccount(fresh)
+            adoptKeyring(fresh)
+        }
+    }
+
+    /** Signed out or deleted: forget the account's team on this device; the plan stays. */
+    suspend fun forgetAccountTeam() {
+        val state = store.group.value ?: return
+        if (state.accountId == null) return
+        store.clearGroup()
+        client = null
+        _status.value = SharingStatus()
     }
 
     /** Removes a member from the team, with a new group secret (R11.6f). Partners only. */
@@ -305,20 +488,42 @@ class GroupSyncManager private constructor(private val context: Context) {
     fun leaveGroup() = launchStep {
         val client = currentClient() ?: return@launchStep
         client.leave(plan)
+        val state = client.state
+        // Leaving on one device leaves on all of them: the team leaves the keyring.
+        val account = accounts.account.value
+        if (account != null && state.accountId == account.accountId && state.endReason != EndReason.SignedOut) {
+            runCatching {
+                accounts.saveAccount(Accounts.updateKeyring(account) { it.withoutTeam(state.group.server, state.myId) })
+            }
+        }
         store.clearGroup()
         this.client = null
         _status.value = SharingStatus()
     }
 
-    // ---- While the Sharing screen is open ----
+    // ---- While a team screen is open ----
+
+    /** How many screens that watch the team are open (see [onSharingScreenShown]). */
+    private var screensWatching = 0
 
     /**
-     * While the Sharing screen is open, checks every few seconds for a join
-     * request (inviter) or an answer (joiner), so the code shows promptly.
+     * While a screen that watches the team is open (Wedding team, Sync, or
+     * the onboarding Team step), checks every few seconds for a join request
+     * (inviter) or an answer (joiner), so the code shows promptly, and syncs
+     * about once a minute.
+     *
+     * Each screen calls this with true when it starts and false when it
+     * stops. Screens are counted, because when one opens another (Sync, then
+     * Wedding team) the new one can start before the old one stops: the
+     * checks go on until the last of them stops.
      */
+    @Synchronized
     fun onSharingScreenShown(shown: Boolean) {
+        screensWatching = if (shown) screensWatching + 1 else (screensWatching - 1).coerceAtLeast(0)
         watching?.cancel()
-        if (!shown) return
+        watching = null
+        if (screensWatching == 0) return
+        checkKeyring()
         watching = scope.launch {
             var round = 0
             while (isActive) {
@@ -344,6 +549,9 @@ class GroupSyncManager private constructor(private val context: Context) {
      * when the plan syncs.
      */
     fun onAppVisible() {
+        // Sign-ins waiting for this account's approval show when the app opens (R12.5).
+        accounts.checkApprovals()
+        checkKeyring()
         val state = store.group.value ?: return
         scope.launch { updateBackgroundSync() }
         if (state.removed) return
@@ -388,6 +596,7 @@ class GroupSyncManager private constructor(private val context: Context) {
             InviteNotAllowedException.Reason.NotYetSupported -> "That comes in a later update of Rockgel."
         }
         is UnknownFormatException -> "Update Rockgel to keep syncing."
+        is DeviceSignedOutException -> "This phone was signed out of your account. The plan stays on this phone."
         is ServerException -> when {
             e.isTooManyRequests -> "The server is busy. Try again in a minute."
             e.isGone -> GONE_INVITE
@@ -398,6 +607,16 @@ class GroupSyncManager private constructor(private val context: Context) {
         is IOException -> "Couldn't reach the server. Check your internet connection."
         is GroupProtocolException -> "Something sent from another phone couldn't be read."
         else -> "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+    }
+
+    private fun hostOf(server: String?): String =
+        server?.let(::serverHost) ?: "another server"
+
+    private fun roleWord(role: Role): String = when (role) {
+        Role.Partner -> "partner"
+        Role.Coordinator -> "Day-of Coordinator"
+        Role.Viewer -> "viewer"
+        Role.Vendor -> "vendor"
     }
 
     companion object {

@@ -1,12 +1,15 @@
 package dev.ej6612.projectrockgel
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -26,8 +29,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
+import dev.ej6612.projectrockgel.ui.screens.AboutScreen
+import dev.ej6612.projectrockgel.ui.screens.AccountScreen
 import dev.ej6612.projectrockgel.ui.screens.BackupScreen
 import dev.ej6612.projectrockgel.ui.screens.CalendarScreen
 import dev.ej6612.projectrockgel.ui.screens.ChecklistDetailScreen
@@ -38,6 +44,7 @@ import dev.ej6612.projectrockgel.ui.screens.EventDetailScreen
 import dev.ej6612.projectrockgel.ui.screens.EventEditorScreen
 import dev.ej6612.projectrockgel.ui.screens.OnboardingScreen
 import dev.ej6612.projectrockgel.ui.screens.OpenSourceLibrariesScreen
+import dev.ej6612.projectrockgel.ui.screens.PendingApprovalsDialog
 import dev.ej6612.projectrockgel.ui.screens.ProfileEditScreen
 import dev.ej6612.projectrockgel.ui.screens.ProfileScreen
 import dev.ej6612.projectrockgel.ui.screens.SharingScreen
@@ -62,7 +69,10 @@ import dev.ej6612.projectrockgel.viewmodel.ProfileEditViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModel
 import dev.ej6612.projectrockgel.viewmodel.ProfileViewModelFactory
 import dev.ej6612.projectrockgel.sync.group.Role
+import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
+import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
+import dev.ej6612.projectrockgel.viewmodel.AccountViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModelFactory
 import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
@@ -95,10 +105,12 @@ private fun vendorEditRoute(vendorId: String) = "vendors/edit/$vendorId"
 // Profile sub-screens.
 private const val ROUTE_PROFILE_EDIT = "profile/edit"
 private const val ROUTE_PROFILE_LIBRARIES = "profile/libraries"
+private const val ROUTE_PROFILE_ABOUT = "profile/about"
 private const val ROUTE_PROFILE_DIAGNOSTICS = "profile/diagnostics"
 private const val ROUTE_PROFILE_BACKUP = "profile/backup"
 private const val ROUTE_PROFILE_SYNC = "profile/sync"
 private const val ROUTE_PROFILE_SHARING = "profile/sharing"
+private const val ROUTE_PROFILE_ACCOUNT = "profile/account"
 
 // Calendar sub-screens. "date" and "time" are optional: the day a new event
 // starts on, as an ISO date such as 2027-04-17, and its start time, such as
@@ -150,6 +162,11 @@ class MainActivity : ComponentActivity() {
     // it has been opened.
     private var pageToOpen by mutableStateOf<PageToOpen?>(null)
 
+    // The system's "Allow notifications?" pop-up (SRS R2.3, R9.1). Whatever the
+    // user answers, the app carries on; reminders need it to show.
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -163,9 +180,19 @@ class MainActivity : ComponentActivity() {
             pageToOpen = PageToOpen.from(intent) ?: PageToOpen.fromInviteLink(this, intent)
         }
 
+        // Every start, onboarding or not, asks for notification access while
+        // it isn't given, on Android 13+ where apps must ask. Not again after
+        // a rotation. Android itself stops showing the pop-up once the user
+        // has said no twice; Settings can still turn it on.
+        if (savedInstanceState == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ReminderNotifications.needsPermission(this)
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
         val preferencesRepository = UserPreferencesRepository.getInstance(applicationContext)
 
-        // The saved theme (SRS 6.2.1). Changing it on the Profile tab saves it,
+        // The saved theme (SRS R2.5d). Changing it on the Profile tab saves it,
         // and this Flow then re-themes the whole app.
         val themeModeFlow = preferencesRepository.themeMode
 
@@ -209,9 +236,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 ProjectRockgelTheme(themeMode = savedThemeMode) {
-                    // Onboarding (SRS 5) shows on first launch and stays until
+                    // Onboarding (SRS R2.1) shows on first launch and stays until
                     // the required details are saved; then the full app takes
-                    // over (SRS testing b.a, b.f). Checking the saved profile,
+                    // over (SRS R2.4, test T-R2). Checking the saved profile,
                     // rather than a separate "onboarded" flag, means existing
                     // users who already set their profile skip it.
                     val nameOnly by nameOnlyFlow.collectAsStateWithLifecycle()
@@ -235,10 +262,16 @@ class MainActivity : ComponentActivity() {
                                 key = "onboarding_join",
                                 factory = SharingViewModelFactory(application)
                             )
+                            // Signing in, for a partner's or coordinator's invite (SRS R12).
+                            val accountViewModel: AccountViewModel = viewModel(
+                                key = "onboarding_account",
+                                factory = AccountViewModelFactory(application)
+                            )
                             OnboardingScreen(
                                 viewModel = onboardingViewModel,
                                 restoreViewModel = restoreViewModel,
-                                joinViewModel = joinViewModel
+                                joinViewModel = joinViewModel,
+                                accountViewModel = accountViewModel
                             )
                         }
                         true -> {
@@ -250,6 +283,12 @@ class MainActivity : ComponentActivity() {
                                     pageToOpen = pageToOpen,
                                     onPageOpened = { pageToOpen = null }
                                 )
+                                // A sign-in waiting for this account's yes (SRS R12.5).
+                                val approvalsViewModel: AccountViewModel = viewModel(
+                                    key = "approvals",
+                                    factory = AccountViewModelFactory(application)
+                                )
+                                PendingApprovalsDialog(approvalsViewModel)
                             }
                         }
                     }
@@ -284,7 +323,7 @@ class MainActivity : ComponentActivity() {
         // the ID of an event or a checklist.
         const val EXTRA_OPEN_EVENT_ID = "dev.ej6612.projectrockgel.extra.OPEN_EVENT_ID"
         const val EXTRA_OPEN_CHECKLIST_ID = "dev.ej6612.projectrockgel.extra.OPEN_CHECKLIST_ID"
-        // From a partner sync notification (see SyncNotifications): open Partner sync.
+        // From a Wi-Fi sync notification (see SyncNotifications): open the Sync page.
         const val EXTRA_OPEN_SYNC = "dev.ej6612.projectrockgel.extra.OPEN_SYNC"
     }
 }
@@ -402,7 +441,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
             launchSingleTop = true
             restoreState = true
         }
-        // Partner sync may already be open: don't open it twice.
+        // The Sync page may already be open: don't open it twice.
         navController.navigate(pageRoute) {
             launchSingleTop = pageToOpen is PageToOpen.SyncPage || pageToOpen is PageToOpen.SharingPage
         }
@@ -416,9 +455,8 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                     currentDestination?.route !in ROUTES_WITHOUT_BOTTOM_BAR
 
             if (showBottomBar) {
-                // SRS 1.1.2: navigation strip of 4 items at the bottom. Each
-                // opens its part of the app (SRS 1.1.2.1). The SRS names the
-                // first item "Calendar"; it is labelled "Schedule" here.
+                // SRS R1.1: navigation bar of 4 items at the bottom (Schedule,
+                // Vendors, Checklists, Profile). Each opens its part of the app.
                 NavigationBar {
                     val items = listOf(
                         Triple(
@@ -457,7 +495,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                                     } else {
                                         unselectedIcon
                                     },
-                                    // Decorative: TalkBack reads the label (SRS 8.4.1).
+                                    // Decorative: TalkBack reads the label (SRS R15.3).
                                     contentDescription = null
                                 )
                             },
@@ -764,15 +802,18 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 val teamCouple = group?.takeIf { it.role != Role.Partner }?.roster
                     ?.filter { it.role == Role.Partner }
                     ?.joinToString(" & ") { it.name }
+                val account by AccountManager.getInstance(context.applicationContext)
+                    .account.collectAsStateWithLifecycle()
                 ProfileScreen(
                     viewModel = profileViewModel,
                     teamCouple = teamCouple,
+                    accountName = account?.username,
+                    onOpenAccount = { navController.navigate(ROUTE_PROFILE_ACCOUNT) },
                     onEditProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
-                    onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
-                    onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
                     onOpenSharing = { navController.navigate(ROUTE_PROFILE_SHARING) },
-                    onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
-                    onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) }
+                    onOpenSync = { navController.navigate(ROUTE_PROFILE_SYNC) },
+                    onOpenDiagnostics = { navController.navigate(ROUTE_PROFILE_DIAGNOSTICS) },
+                    onOpenAbout = { navController.navigate(ROUTE_PROFILE_ABOUT) }
                 )
             }
 
@@ -794,7 +835,7 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
             }
 
-            // Backup & restore (SRS 7).
+            // Backup & restore (SRS R10).
             composable(ROUTE_PROFILE_BACKUP) {
                 val backupViewModel: BackupViewModel = viewModel(
                     factory = BackupViewModelFactory(context.applicationContext as Application)
@@ -805,13 +846,20 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
             }
 
-            // Partner sync over Wi-Fi.
+            // Sync: online with the wedding team, or over Wi-Fi with the
+            // partner's phone, and the way to Backup & restore.
             composable(ROUTE_PROFILE_SYNC) {
                 val syncViewModel: SyncViewModel = viewModel(
                     factory = SyncViewModelFactory(context.applicationContext as Application)
                 )
+                val sharingViewModel: SharingViewModel = viewModel(
+                    factory = SharingViewModelFactory(context.applicationContext as Application)
+                )
                 SyncScreen(
                     viewModel = syncViewModel,
+                    sharingViewModel = sharingViewModel,
+                    onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
+                    onOpenSharing = { navController.navigate(ROUTE_PROFILE_SHARING) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -823,18 +871,39 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
                 )
                 SharingScreen(
                     viewModel = sharingViewModel,
+                    onOpenAccount = { navController.navigate(ROUTE_PROFILE_ACCOUNT) },
                     onBack = { navController.popBackStack() }
                 )
             }
 
-            // Troubleshooting email (SRS 8.2.2.1).
+            // The account for syncing as a partner or coordinator (SRS R12).
+            composable(ROUTE_PROFILE_ACCOUNT) {
+                val accountViewModel: AccountViewModel = viewModel(
+                    factory = AccountViewModelFactory(context.applicationContext as Application)
+                )
+                AccountScreen(
+                    viewModel = accountViewModel,
+                    onOpenBackup = { navController.navigate(ROUTE_PROFILE_BACKUP) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // Troubleshooting email (SRS R14.7).
             composable(ROUTE_PROFILE_DIAGNOSTICS) {
                 DiagnosticsScreen(
                     onBack = { navController.popBackStack() }
                 )
             }
 
-            // List of open-source libraries (SRS 6.3.5).
+            // About (SRS R2.6).
+            composable(ROUTE_PROFILE_ABOUT) {
+                AboutScreen(
+                    onOpenLibraries = { navController.navigate(ROUTE_PROFILE_LIBRARIES) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // List of open-source libraries (SRS R2.6e).
             composable(ROUTE_PROFILE_LIBRARIES) {
                 OpenSourceLibrariesScreen(
                     onBack = { navController.popBackStack() }

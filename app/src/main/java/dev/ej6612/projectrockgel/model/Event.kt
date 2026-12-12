@@ -8,7 +8,7 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 /**
- * A scheduled event on the calendar (SRS 2.2).
+ * A scheduled event on the calendar (SRS R3).
  *
  * Times are stored without a time zone: an event at 15:00 stays at 15:00
  * wherever the phone is, which is what a wedding schedule should do.
@@ -20,7 +20,7 @@ import java.util.UUID
  *   There is deliberately no foreign key: deleting a category moves its
  *   events to "Other" (see CategoryDao.deleteCategory) instead.
  * @property reminderMinutesBefore when to remind the user, in minutes before
- *   [start] (0 = at the start time), or null for no reminder (SRS 2.2.4.5).
+ *   [start] (0 = at the start time), or null for no reminder (SRS R3.2d).
  * @property customReminderAt a custom reminder date and time the user picked
  *   instead. It stays put if the event moves. When set,
  *   [reminderMinutesBefore] is null; only one of the two is used.

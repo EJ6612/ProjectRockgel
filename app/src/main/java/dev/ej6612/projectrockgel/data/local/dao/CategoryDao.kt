@@ -30,8 +30,8 @@ interface CategoryDao {
     suspend fun deleteById(categoryId: String)
 
     /**
-     * Deletes a category and moves its events to "Other" (SRS 2.4.3,
-     * test d.b.b). The built-in "Other" category itself is never deleted.
+     * Deletes a category and moves its events to "Other" (SRS R5.4,
+     * test T-R5). The built-in "Other" category itself is never deleted.
      */
     @Transaction
     suspend fun deleteCategory(categoryId: String) {

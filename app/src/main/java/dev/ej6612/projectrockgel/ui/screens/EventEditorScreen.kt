@@ -69,7 +69,7 @@ private enum class EventPicker { StartDate, StartTime, EndDate, EndTime, Reminde
 
 /**
  * The dedicated screen for adding a new event or editing an existing one
- * (SRS 2.2.1, 2.2.3, 2.2.4). Works like the vendor editor: nothing is saved
+ * (SRS R3.1, R3.2). Works like the vendor editor: nothing is saved
  * until Save is tapped, and leaving with unsaved changes asks first.
  *
  * @param onClose leaves the screen (after saving or discarding).
@@ -164,7 +164,7 @@ fun EventEditorScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // SRS 2.2.4.1: Title (required).
+                    // SRS R3.2a: Title (required).
                     val showTitleError = showErrors && form.title.isBlank()
                     OutlinedTextField(
                         value = form.title,
@@ -183,8 +183,8 @@ fun EventEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // SRS 2.2.4.4, 2.2.5, 2.2.6: Category. New events start in
-                    // "Other" (test d.b.b); editing can re-categorize.
+                    // SRS R3.2c, R3.3: Category. New events start in
+                    // "Other" (SRS R5.4); editing can re-categorize.
                     EditorSectionHeader("Category")
                     CategoryPicker(
                         categories = categories,
@@ -192,7 +192,7 @@ fun EventEditorScreen(
                         onSelect = { id -> viewModel.updateForm { it.copy(categoryId = id) } }
                     )
 
-                    // SRS 2.2.4.2, 2.2.4.3: Start and end times.
+                    // SRS R3.2b: Start and end times.
                     EditorSectionHeader("Time")
                     DateTimeRow(
                         label = "Starts",
@@ -213,7 +213,7 @@ fun EventEditorScreen(
                         WarningText("The event must end after it starts.", isError = true)
                     }
 
-                    // SRS 2.2.4.5: Notification setting. The reminder itself
+                    // SRS R3.2d: Notification setting. The reminder itself
                     // is scheduled once the event is saved (ReminderScheduler).
                     ReminderPicker(
                         minutesBefore = form.reminderMinutesBefore,
@@ -239,7 +239,7 @@ fun EventEditorScreen(
                         ReminderAccessWarning()
                     }
 
-                    // SRS 2.2.4.6: Location.
+                    // SRS R3.2e: Location.
                     OutlinedTextField(
                         value = form.location,
                         onValueChange = { location ->
@@ -252,7 +252,7 @@ fun EventEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // SRS 2.2.4.7: Link vendors.
+                    // SRS R3.2f: Link vendors.
                     EditorSectionHeader("Linked vendors")
                     if (vendors.isEmpty()) {
                         WarningText("No vendors yet. Add them in the Vendors tab to link them here.")
@@ -268,7 +268,7 @@ fun EventEditorScreen(
                         }
                     }
 
-                    // SRS 2.2.4.8: Link checklists.
+                    // SRS R3.2f: Link checklists.
                     EditorSectionHeader("Linked checklists")
                     if (checklists.isEmpty()) {
                         WarningText(
@@ -286,7 +286,7 @@ fun EventEditorScreen(
                         }
                     }
 
-                    // SRS 2.2.4.9: Notes.
+                    // SRS R3.2g: Notes.
                     EditorSectionHeader("Notes")
                     OutlinedTextField(
                         value = form.notes,
@@ -299,7 +299,7 @@ fun EventEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // SRS 2.2.2: Delete (edit mode only).
+                    // SRS R3.1: Delete (edit mode only).
                     if (!viewModel.isNewEvent) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                         OutlinedButton(

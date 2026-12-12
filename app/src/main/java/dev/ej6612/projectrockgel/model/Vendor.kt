@@ -6,15 +6,15 @@ import androidx.room.PrimaryKey
 import java.util.UUID
 
 /**
- * A wedding vendor, e.g. the florist or photographer (SRS 3.2).
+ * A wedding vendor, e.g. the florist or photographer (SRS R6).
  *
- * Holds the vendor properties from SRS 3.2.4: name (3.2.4.1), type emoji
- * (3.2.4.2), phone (3.2.4.3), email (3.2.4.4), address (3.2.4.5), and notes
- * (3.2.4.8). Links to events and checklists (3.2.4.6, 3.2.4.7) live in their
+ * Holds the vendor properties from SRS R6.3: name (a), type emoji (b),
+ * phone (c), email (d), address (e), and notes (g). Links to events and
+ * checklists (f) live in their
  * own tables (EventVendorCrossRef, VendorChecklistCrossRef).
  *
  * @property textable whether the vendor accepts text messages; controls the
- *   "Text vendor" button on the vendor card (SRS 3.1.3.1.4).
+ *   "Text vendor" button on the vendor card (SRS R6.2d).
  */
 @Entity(tableName = "vendors")
 data class Vendor(

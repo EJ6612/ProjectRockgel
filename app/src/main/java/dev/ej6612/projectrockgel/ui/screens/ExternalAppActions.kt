@@ -29,7 +29,7 @@ import dev.ej6612.projectrockgel.model.Vendor
  */
 
 /**
- * A row of icon buttons for contacting a vendor (SRS 3.1.3.1.3 to 3.1.3.1.5).
+ * A row of icon buttons for contacting a vendor (SRS R6.2c to R6.2e, R6.4).
  *
  * Buttons only appear when the vendor has the information they need:
  * - Call: phone number
@@ -46,14 +46,14 @@ fun VendorQuickActions(
     val context = LocalContext.current
 
     Row(modifier = modifier) {
-        // SRS 3.1.3.1.3: Call vendor.
+        // SRS R6.2c: Call vendor.
         if (vendor.phone.isNotBlank()) {
             FilledTonalIconButton(onClick = { context.dialVendor(vendor.phone) }) {
                 Icon(Icons.Filled.Call, contentDescription = "Call ${vendor.name}")
             }
         }
 
-        // SRS 3.1.3.1.4: Text vendor, only if the vendor accepts texts.
+        // SRS R6.2d: Text vendor, only if the vendor accepts texts.
         if (vendor.textable && vendor.phone.isNotBlank()) {
             FilledTonalIconButton(onClick = { context.textVendor(vendor.phone) }) {
                 Icon(Icons.Filled.Sms, contentDescription = "Text ${vendor.name}")
@@ -66,7 +66,7 @@ fun VendorQuickActions(
             }
         }
 
-        // SRS 3.1.3.1.5: Navigate to vendor.
+        // SRS R6.2e: Navigate to vendor.
         if (vendor.address.isNotBlank()) {
             FilledTonalIconButton(onClick = { context.navigateToVendor(vendor.address) }) {
                 Icon(Icons.Filled.Directions, contentDescription = "Navigate to ${vendor.name}")

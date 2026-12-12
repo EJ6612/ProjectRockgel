@@ -19,12 +19,13 @@ import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 
 /**
- * Makes and restores backups (SRS 7): gathers everything in the app into a
+ * Makes and restores backups (SRS R10): gathers everything in the app into a
  * backup file, and puts a backup's contents back.
  *
- * Backups only go where the user sends them (a file they pick, or a folder
- * they chose for automatic backups), through Android's file picker. The app
- * itself never sends them to a server (SRS 8.1, 8.2).
+ * Files only go where the user sends them (a file they pick, or a folder
+ * they chose for automatic backups), through Android's file picker. Cloud
+ * backups, which the user turns on, go to their account's server through
+ * [CloudBackupRepository], encrypted with the account's backup key (SRS R11.7).
  */
 class BackupRepository(context: Context) {
 
@@ -52,6 +53,24 @@ class BackupRepository(context: Context) {
                 recoveryCode = if (encrypt) codeStore.getOrCreate() else null
             )
         }
+    }
+
+    /**
+     * A backup of everything for the cloud, encrypted with the account's
+     * [backupKey] whether or not file backups are encrypted (SRS R11.7h).
+     */
+    suspend fun cloudBackup(backupKey: ByteArray): ByteArray = withContext(Dispatchers.IO) {
+        val data = collectData()
+        java.io.ByteArrayOutputStream().also {
+            BackupArchive.write(
+                output = it,
+                data = data,
+                appVersion = appVersion(),
+                createdAt = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
+                recoveryCode = null,
+                accountKey = backupKey
+            )
+        }.toByteArray()
     }
 
     /** Writes a backup to the file at [uri] (from the system's "save as" picker). */
@@ -90,6 +109,8 @@ class BackupRepository(context: Context) {
     suspend fun decode(backup: OpenedBackup, typedCode: String?): BackupData =
         withContext(Dispatchers.Default) {
             if (!backup.isEncrypted) return@withContext backup.decode(null)
+            // A cloud backup opens with the signed-in account's backup key (SRS R11.7).
+            if (backup.needsAccountKey) return@withContext backup.decode(null, CloudBackupRepository.accountBackupKey(appContext))
             val code = typedCode ?: withContext(Dispatchers.IO) { codeStore.read() }
             val data = backup.decode(code)
             // The typed code worked: use it from now on, so the user only has
@@ -100,7 +121,7 @@ class BackupRepository(context: Context) {
         }
 
     /**
-     * Replaces everything in the app with [data] (SRS 7.2).
+     * Replaces everything in the app with [data] (SRS R10.2).
      *
      * If anything in the data is broken, nothing is changed.
      * Reminders update by themselves: RockgelApplication watches the events.

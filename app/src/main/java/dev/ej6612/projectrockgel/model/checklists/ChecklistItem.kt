@@ -8,10 +8,10 @@ import androidx.room.PrimaryKey
 import java.util.UUID
 
 /**
- * One line in a checklist (SRS 4.3), e.g. "Book the photographer".
+ * One line in a checklist (SRS R7.4), e.g. "Book the photographer".
  * Deleting the checklist deletes its items (ForeignKey.CASCADE).
  *
- * @property position order within the checklist, lowest first (SRS 4.3.3.3).
+ * @property position order within the checklist, lowest first (SRS R7.4e).
  *   Positions only need to be in the right order; gaps are fine.
  */
 @Entity(

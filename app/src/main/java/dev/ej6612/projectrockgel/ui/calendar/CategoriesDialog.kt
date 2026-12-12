@@ -53,7 +53,7 @@ import dev.ej6612.projectrockgel.ui.components.EmojiPickerButton
 import dev.ej6612.projectrockgel.ui.components.EmojiPickerSheet
 
 /**
- * The floating categories window opened from the Calendar tab (SRS 2.4.5):
+ * The floating categories window opened from the Schedule tab (SRS R5.1):
  * a back button at the top left and a scrollable list of categories.
  * Tapping a category edits it; "Add category" creates a new one.
  *
@@ -78,7 +78,7 @@ fun CategoriesDialog(
             tonalElevation = 6.dp
         ) {
             Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                // Header: back button on the left (SRS 2.4.5.3.2), then the title.
+                // Header: back button on the left (SRS R5.1), then the title.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -86,7 +86,7 @@ fun CategoriesDialog(
                     Text("Categories", style = MaterialTheme.typography.titleLarge)
                 }
 
-                // Scrollable list of categories (SRS 2.4.5.3.1). The height
+                // Scrollable list of categories (SRS R5.1). The height
                 // limit keeps the window from filling the whole screen.
                 LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
                     items(categories, key = { it.id }) { category ->
@@ -97,7 +97,7 @@ fun CategoriesDialog(
                                 Icon(Icons.Filled.Edit, contentDescription = "Edit ${category.name}")
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            // SRS 2.4.4: tap a category to modify it.
+                            // SRS R5.2: tap a category to modify it.
                             modifier = Modifier.clickable {
                                 editing = category
                                 isNewCategory = false
@@ -106,7 +106,7 @@ fun CategoriesDialog(
                     }
                 }
 
-                // SRS 2.4.2: add a new category.
+                // SRS R5.2: add a new category.
                 OutlinedButton(
                     onClick = {
                         editing = Category(
@@ -165,8 +165,8 @@ private val CategoryEmojiSuggestions = listOf(
 
 /**
  * Pop-up for adding or editing one category: name, emoji, and colour
- * (SRS 2.4.1). Existing categories other than "Other" can also be deleted
- * (SRS 2.4.3).
+ * (SRS R5.2). Existing categories other than "Other" can also be deleted
+ * (SRS R5.4).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -188,7 +188,7 @@ private fun CategoryEditorDialog(
         title = { Text(if (isNew) "New category" else "Edit category") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // SRS 2.4.1.1: Name.
+                // SRS R5.2a: Name.
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -200,7 +200,7 @@ private fun CategoryEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // SRS 2.4.1.3: Emoji, chosen from the emoji picker so it
+                // SRS R5.2c: Emoji, chosen from the emoji picker so it
                 // can only ever be an emoji.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -211,7 +211,7 @@ private fun CategoryEditorDialog(
                     EmojiPickerButton(emoji = emoji, onClick = { showEmojiPicker = true })
                 }
 
-                // SRS 2.4.1.2: Colour.
+                // SRS R5.2b: Colour.
                 Text("Colour", style = MaterialTheme.typography.labelLarge)
 
                 // Colour swatches. They wrap onto as many rows as needed.

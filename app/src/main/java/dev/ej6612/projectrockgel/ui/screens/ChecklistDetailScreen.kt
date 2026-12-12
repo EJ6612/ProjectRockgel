@@ -63,7 +63,7 @@ import dev.ej6612.projectrockgel.viewmodel.ChecklistsViewModel
  * One checklist's page: its items, date, and links.
  *
  * Items are managed right here, and each change is saved immediately
- * (SRS 4.3): tick or untick, add at the bottom, and use an item's ⋮ menu to
+ * (SRS R7.4): tick or untick, add at the bottom, and use an item's ⋮ menu to
  * rename, move up or down, or delete it. The title, date, and links are
  * changed on the edit screen.
  *
@@ -214,7 +214,7 @@ private fun ChecklistDetailContent(
                 item = item,
                 canMoveUp = index > 0,
                 canMoveDown = index < items.lastIndex,
-                // SRS 4.3.3.1, 4.3.3.2: mark complete or incomplete.
+                // SRS R7.4d: mark complete or incomplete.
                 onToggle = { viewModel.toggleItem(item) },
                 onRename = { onRenameItem(item) },
                 onMoveUp = { viewModel.moveItem(items, index, index - 1) },
@@ -223,14 +223,14 @@ private fun ChecklistDetailContent(
             )
         }
 
-        // SRS 4.3.1: add an item at the bottom.
+        // SRS R7.4a: add an item at the bottom.
         if (canEdit) {
             item(key = "add-item") {
                 AddItemField(onAdd = { title -> viewModel.addItem(details.checklist.id, title) })
             }
         }
 
-        // Linked events and vendors (SRS 4.2.4.4, 4.2.4.5). Tap one to open
+        // Linked events and vendors (SRS R7.2e, R8.2). Tap one to open
         // its page; links are changed on the edit screen.
         linkedSection(
             title = "Linked events",
@@ -334,7 +334,7 @@ private fun ChecklistItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(checked = item.checked, onCheckedChange = null, enabled = canEdit)
-            // SRS 4.3.4: the item is shown as normal text.
+            // SRS R7.4a: the item is shown as plain text.
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -348,7 +348,7 @@ private fun ChecklistItemRow(
             )
         }
 
-        // ⋮ menu: rename (SRS 4.3.3), reorder (SRS 4.3.3.3), delete (SRS 4.3.2).
+        // ⋮ menu: rename (SRS R7.4b), reorder (SRS R7.4e), delete (SRS R7.4c).
         if (canEdit) Box {
             IconButton(onClick = { menuOpen = true }) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Options for ${item.title}")
