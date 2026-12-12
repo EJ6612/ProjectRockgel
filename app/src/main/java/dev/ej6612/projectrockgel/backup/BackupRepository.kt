@@ -143,10 +143,14 @@ class BackupRepository(context: Context) {
                 checklistDates = data.checklistDates.map { it.toChecklistDate() },
                 eventVendorLinks = data.eventVendorLinks.map { it.toCrossRef() },
                 eventChecklistLinks = data.eventChecklistLinks.map { it.toCrossRef() },
-                vendorChecklistLinks = data.vendorChecklistLinks.map { it.toCrossRef() }
+                vendorChecklistLinks = data.vendorChecklistLinks.map { it.toCrossRef() },
+                // A backup from before wedding colours (SRS S6) leaves none.
+                weddingColours = data.weddingColours.map { it.toWeddingColour() }
             )
         } catch (e: DateTimeParseException) {
             throw RestoreException(RestoreProblem.Damaged, e)
+        } catch (e: IllegalArgumentException) {
+            throw RestoreException(RestoreProblem.Damaged, e) // e.g. a colour that isn't one
         }
 
         try {
@@ -158,6 +162,8 @@ class BackupRepository(context: Context) {
 
         ThemeMode.entries.firstOrNull { it.name == data.settings.theme }
             ?.let { preferences.setThemeMode(it) }
+        // An ID that isn't one of the restored colours shows the usual colours.
+        preferences.setAccentColourId(data.settings.accentColourId)
         if (restoreProfile) preferences.updateProfile(data.profile.toProfile())
     }
 
@@ -170,7 +176,10 @@ class BackupRepository(context: Context) {
         val contents = database.backupDao().readAll()
         return BackupData(
             profile = preferences.profile.first().toBackup(),
-            settings = BackupSettings(theme = preferences.themeMode.first().name),
+            settings = BackupSettings(
+                theme = preferences.themeMode.first().name,
+                accentColourId = preferences.accentColourId.first()
+            ),
             categories = contents.categories.map { it.toBackup() },
             events = contents.events.map { it.toBackup() },
             vendors = contents.vendors.map { it.toBackup() },
@@ -179,7 +188,8 @@ class BackupRepository(context: Context) {
             checklistDates = contents.checklistDates.map { it.toBackup() },
             eventVendorLinks = contents.eventVendorLinks.map { it.toBackup() },
             eventChecklistLinks = contents.eventChecklistLinks.map { it.toBackup() },
-            vendorChecklistLinks = contents.vendorChecklistLinks.map { it.toBackup() }
+            vendorChecklistLinks = contents.vendorChecklistLinks.map { it.toBackup() },
+            weddingColours = contents.weddingColours.sortedWith(compareBy({ it.position }, { it.id })).map { it.toBackup() }
         )
     }
 

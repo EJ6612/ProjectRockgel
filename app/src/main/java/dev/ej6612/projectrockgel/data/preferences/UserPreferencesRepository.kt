@@ -125,6 +125,10 @@ class UserPreferencesRepository private constructor(
         // Saved as the ThemeMode name, e.g. "Dark".
         val THEME_MODE = stringPreferencesKey("theme_mode")
 
+        // The ID of the wedding colour chosen as this phone's accent colour
+        // (SRS S6.2). The colours themselves are in the plan's database.
+        val ACCENT_COLOUR_ID = stringPreferencesKey("accent_colour_id")
+
         // When the wedding date was last changed, here or on the partner's
         // phone, in milliseconds since 1970. Partner sync keeps the newer date.
         // (The names aren't timed: each phone owns its user's name.)
@@ -166,6 +170,22 @@ class UserPreferencesRepository private constructor(
             ThemeMode.entries.firstOrNull { it.name == savedName } ?: ThemeMode.System
         }
         .distinctUntilChanged()
+
+    /**
+     * The ID of the wedding colour chosen as this phone's accent colour
+     * (SRS S6.2), or null for the usual colours. It may name a colour that
+     * has since been deleted, here or by a partner: see WeddingColourRepository.
+     */
+    val accentColourId: Flow<String?> = preferences
+        .map { prefs -> prefs[Keys.ACCENT_COLOUR_ID] }
+        .distinctUntilChanged()
+
+    /** Makes the wedding colour [id] the app's accent (SRS S6.2); null for the usual colours. */
+    suspend fun setAccentColourId(id: String?) {
+        dataStore.edit { prefs ->
+            if (id == null) prefs.remove(Keys.ACCENT_COLOUR_ID) else prefs[Keys.ACCENT_COLOUR_ID] = id
+        }
+    }
 
     /** Backup settings (SRS R10.5, R10.6). */
     val backupPreferences: Flow<BackupPreferences> = preferences

@@ -241,13 +241,17 @@ Rows are named as follows:
 
 | `table` | `key` |
 | --- | --- |
-| `categories`, `vendors`, `checklists`, `checklist_items`, `events` | The row's `id`. |
+| `categories`, `vendors`, `checklists`, `checklist_items`, `events`, `wedding_colours` | The row's `id`. |
 | `checklist_dates` | `checklistId + "|" + date` |
 | `event_vendor_cross_ref` | `eventId + "|" + vendorId` |
 | `event_checklist_cross_ref` | `eventId + "|" + checklistId` |
 | `vendor_checklist_cross_ref` | `vendorId + "|" + checklistId` |
 
-The theme is not synced; each partner keeps their own.
+The theme and the accent colour are not synced; each partner keeps their own. The accent is
+chosen from the synced wedding colours, by ID. If the partner deletes that colour, the usual colours
+come back.
+
+A receiver skips a `table` it doesn't know, so an older app ignores the wedding colours.
 
 ## Merging
 
@@ -258,7 +262,8 @@ the sender's `updatedAt` and `deviceId`, so both phones agree on the row's histo
 
 The receiver saves changes in one transaction, with these rules:
 
-- Saves go parents first (categories, vendors, checklists, items, dates, events, then links), and
+- Saves go parents first (categories, vendors, checklists, items, dates, events, links, then
+  wedding colours), and
   deletions go children first.
 - A row that can't be saved, such as an item whose checklist was deleted, is skipped.
 - The built-in "Other" category is never deleted.

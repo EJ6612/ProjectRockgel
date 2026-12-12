@@ -19,7 +19,9 @@ enum class SyncTable(val tableName: String, private val keyColumns: List<String>
     Events("events", listOf("id")),
     EventVendorLinks("event_vendor_cross_ref", listOf("event_id", "vendor_id")),
     EventChecklistLinks("event_checklist_cross_ref", listOf("event_id", "checklist_id")),
-    VendorChecklistLinks("vendor_checklist_cross_ref", listOf("vendor_id", "checklist_id"));
+    VendorChecklistLinks("vendor_checklist_cross_ref", listOf("vendor_id", "checklist_id")),
+    // Database version 11. Points at nothing, and nothing points at it.
+    WeddingColours("wedding_colours", listOf("id"));
 
     /** SQL for a row's key, e.g. NEW.checklist_id || '|' || NEW.date. */
     fun keySql(row: String): String = keyColumns.joinToString(" || '|' || ") { "$row.$it" }
@@ -78,7 +80,7 @@ object SyncTriggers {
         // but make sure.
         db.execSQL("UPDATE sync_state SET applying = 0 WHERE id = 1")
 
-        SyncTable.entries.forEach { table ->
+        existingTables(db).forEach { table ->
             val name = table.tableName
             val newKey = table.keySql("NEW")
             val oldKey = table.keySql("OLD")
@@ -119,7 +121,7 @@ object SyncTriggers {
      * than any real change), when sync is first added (database version 9).
      */
     fun recordExistingRows(db: SupportSQLiteDatabase) {
-        SyncTable.entries.forEach { table ->
+        existingTables(db).forEach { table ->
             db.execSQL(
                 "INSERT OR IGNORE INTO sync_meta " +
                         "(table_name, row_key, updated_at, device_id, deleted, seq) " +
@@ -127,6 +129,19 @@ object SyncTriggers {
                         "FROM ${table.tableName}"
             )
         }
+    }
+
+    /**
+     * The synced tables [db] has. An older migration (such as 8 to 9) runs
+     * before later tables, such as the wedding colours (version 11), are
+     * created; their own migration installs their triggers.
+     */
+    private fun existingTables(db: SupportSQLiteDatabase): List<SyncTable> {
+        val names = mutableSetOf<String>()
+        db.query("SELECT name FROM sqlite_master WHERE type = 'table'").use { cursor ->
+            while (cursor.moveToNext()) names += cursor.getString(0)
+        }
+        return SyncTable.entries.filter { it.tableName in names }
     }
 
     /**

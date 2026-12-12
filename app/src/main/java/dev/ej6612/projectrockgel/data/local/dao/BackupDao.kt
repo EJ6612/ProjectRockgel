@@ -13,6 +13,7 @@ import dev.ej6612.projectrockgel.data.local.entity.VendorChecklistCrossRef
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.Vendor
+import dev.ej6612.projectrockgel.model.WeddingColour
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
@@ -27,7 +28,8 @@ data class DatabaseContents(
     val checklistDates: List<ChecklistDate>,
     val eventVendorLinks: List<EventVendorCrossRef>,
     val eventChecklistLinks: List<EventChecklistCrossRef>,
-    val vendorChecklistLinks: List<VendorChecklistCrossRef>
+    val vendorChecklistLinks: List<VendorChecklistCrossRef>,
+    val weddingColours: List<WeddingColour>
 )
 
 /**
@@ -48,7 +50,8 @@ interface BackupDao {
         checklistDates = allChecklistDates(),
         eventVendorLinks = allEventVendorLinks(),
         eventChecklistLinks = allEventChecklistLinks(),
-        vendorChecklistLinks = allVendorChecklistLinks()
+        vendorChecklistLinks = allVendorChecklistLinks(),
+        weddingColours = allWeddingColours()
     )
 
     /**
@@ -71,6 +74,7 @@ interface BackupDao {
         deleteEvents()
         deleteVendors()
         deleteCategories()
+        deleteWeddingColours()
 
         // Parents before the rows that point at them.
         insertCategories(contents.categories)
@@ -82,6 +86,7 @@ interface BackupDao {
         insertEventVendorLinks(contents.eventVendorLinks)
         insertEventChecklistLinks(contents.eventChecklistLinks)
         insertVendorChecklistLinks(contents.vendorChecklistLinks)
+        insertWeddingColours(contents.weddingColours)
 
         // The built-in "Other" category must always exist (SRS R5.4), and
         // every event needs a category that exists.
@@ -98,6 +103,7 @@ interface BackupDao {
     @Query("SELECT * FROM event_vendor_cross_ref") suspend fun allEventVendorLinks(): List<EventVendorCrossRef>
     @Query("SELECT * FROM event_checklist_cross_ref") suspend fun allEventChecklistLinks(): List<EventChecklistCrossRef>
     @Query("SELECT * FROM vendor_checklist_cross_ref") suspend fun allVendorChecklistLinks(): List<VendorChecklistCrossRef>
+    @Query("SELECT * FROM wedding_colours") suspend fun allWeddingColours(): List<WeddingColour>
 
     @Query("DELETE FROM categories") suspend fun deleteCategories()
     @Query("DELETE FROM events") suspend fun deleteEvents()
@@ -108,6 +114,7 @@ interface BackupDao {
     @Query("DELETE FROM event_vendor_cross_ref") suspend fun deleteEventVendorLinks()
     @Query("DELETE FROM event_checklist_cross_ref") suspend fun deleteEventChecklistLinks()
     @Query("DELETE FROM vendor_checklist_cross_ref") suspend fun deleteVendorChecklistLinks()
+    @Query("DELETE FROM wedding_colours") suspend fun deleteWeddingColours()
 
     // The default conflict strategy (ABORT) makes a duplicate ID fail the restore.
     @Insert suspend fun insertCategories(rows: List<Category>)
@@ -119,6 +126,7 @@ interface BackupDao {
     @Insert suspend fun insertEventVendorLinks(rows: List<EventVendorCrossRef>)
     @Insert suspend fun insertEventChecklistLinks(rows: List<EventChecklistCrossRef>)
     @Insert suspend fun insertVendorChecklistLinks(rows: List<VendorChecklistCrossRef>)
+    @Insert suspend fun insertWeddingColours(rows: List<WeddingColour>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCategoryIfMissing(category: Category)
