@@ -6,6 +6,7 @@ import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.group.CloudApi
 import dev.ej6612.projectrockgel.sync.group.GroupCrypto
 import dev.ej6612.projectrockgel.sync.group.ServerException
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -107,13 +108,12 @@ class CloudBackupRepository private constructor(context: Context) {
     } catch (e: CloudBackupException) {
         throw e
     } catch (e: IOException) {
-        throw CloudBackupException("Couldn't reach ${host(account.server)}. Check your connection and try again.", e)
+        throw CloudBackupException("Couldn't reach ${serverHost(account.server)}. Check your connection and try again.", e)
     } catch (e: IllegalArgumentException) {
         // An answer that isn't what the API describes, e.g. JSON that doesn't parse.
-        throw CloudBackupException("${host(account.server)} gave an answer this app couldn't read. Try again later.", e)
+        throw CloudBackupException("${serverHost(account.server)} gave an answer this app couldn't read. Try again later.", e)
     }
 
-    private fun host(server: String) = runCatching { java.net.URI(server).host }.getOrNull() ?: server
 
     companion object {
         private const val BACKUP_KEY_BYTES = 32

@@ -63,11 +63,11 @@ import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.backup.BackupCrypto
 import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
 import dev.ej6612.projectrockgel.sync.group.CloudApi
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.viewmodel.BackupViewModel
 import dev.ej6612.projectrockgel.viewmodel.CloudList
 import dev.ej6612.projectrockgel.viewmodel.RestoreState
-import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -538,7 +538,6 @@ private fun formatInstant(time: Instant): String =
         .withZone(ZoneId.systemDefault())
         .format(time)
 
-private fun serverHost(server: String): String = runCatching { URI(server).host }.getOrNull() ?: server
 
 /**
  * The consent screen for cloud backup (SRS R14.5, R11.7a, R11.7g): names the

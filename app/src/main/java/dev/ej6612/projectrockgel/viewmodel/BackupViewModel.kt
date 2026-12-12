@@ -1,6 +1,7 @@
 package dev.ej6612.projectrockgel.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -29,6 +30,7 @@ import dev.ej6612.projectrockgel.sync.group.CloudApi
 import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -100,7 +102,9 @@ class BackupViewModel(
 
     /** The name of the automatic backup folder, as its app shows it; null if none. */
     val autoBackupFolderName: StateFlow<String?> = preferences.backupPreferences
-        .map { prefs -> prefs.autoBackupFolder?.let { folderName(Uri.parse(it)) } }
+        .map { it.autoBackupFolder }
+        .distinctUntilChanged() // read the name again only when the folder changes
+        .map { tree -> tree?.let { backupFolderName(application, Uri.parse(it)) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** This phone's recovery code, once loaded (it is made the first time). */
@@ -357,8 +361,6 @@ class BackupViewModel(
         }
     }
 
-    private suspend fun folderName(tree: Uri): String? = backupFolderName(application, tree)
-
     companion object {
         /** The name the "save as" picker suggests, e.g. "rockgel-backup-2026-12-06.zip". */
         fun suggestedFileName(today: LocalDate = LocalDate.now()) = "rockgel-backup-$today.zip"
@@ -380,8 +382,12 @@ class BackupViewModelFactory(
     }
 }
 
-/** The name of the automatic backup folder [tree], as the app it belongs to shows it. */
-internal suspend fun backupFolderName(context: android.content.Context, tree: Uri): String? =
+/**
+ * The name of the automatic backup folder [tree], as the app it belongs to
+ * shows it (e.g. "Backups" in Google Drive). Null if it can't be read, e.g.
+ * once the folder is deleted. Also used by the Sync screen's backup card.
+ */
+internal suspend fun backupFolderName(context: Context, tree: Uri): String? =
     withContext(Dispatchers.IO) {
         runCatching {
             val document = DocumentsContract.buildDocumentUriUsingTree(

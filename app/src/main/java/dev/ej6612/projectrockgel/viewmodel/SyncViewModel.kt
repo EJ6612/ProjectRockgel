@@ -29,13 +29,24 @@ import kotlinx.coroutines.launch
  * The backups that run by themselves, at a glance, for the Sync screen's
  * Backup & restore card (SRS R10.6, R11.7).
  *
- * @property fileFrequency how often automatic backups go to a folder; Off if
- *   they're off or no folder is chosen.
- * @property folderName the automatic backup folder's name, if known.
+ * Automatic backups to a folder:
+ * @property fileFrequency how often they're made; Off if they're off or no
+ *   folder is chosen.
+ * @property folderName the folder's name, if it can be read.
+ * @property lastFileAt when the last one was made (ISO-8601), if ever.
+ * @property fileFailed whether the last one failed.
+ * @property fileRunning whether a scheduled one is being made now.
+ *
+ * Cloud backups:
  * @property cloudServer the signed-in account's server; null if signed out,
  *   when cloud backup can't be used.
  * @property cloudOn whether cloud backup is on (and signed in).
- * @property fileRunning, cloudRunning true while that kind of backup is being made.
+ * @property cloudFrequency how often they're made; Off for only when the
+ *   user taps Back up.
+ * @property lastCloudAt when the last one was made (ISO-8601), if ever.
+ * @property cloudFailed whether the last one failed.
+ * @property cloudRunning whether a scheduled one is being made now (one the
+ *   user starts with Back up now shows on the Backup & restore page instead).
  */
 data class BackupSummary(
     val fileFrequency: AutoBackupFrequency = AutoBackupFrequency.Off,
@@ -61,6 +72,7 @@ class SyncViewModel(application: Application) : ViewModel() {
 
     private val manager = SyncManager.getInstance(application)
     private val preferences = UserPreferencesRepository.getInstance(application)
+    private val workManager = WorkManager.getInstance(application)
 
     /** Whether a phone in an online team also syncs over Wi-Fi (SRS R13). */
     val wifiSyncWithTeam: StateFlow<Boolean> = preferences.wifiSyncWithTeam
@@ -70,22 +82,20 @@ class SyncViewModel(application: Application) : ViewModel() {
         viewModelScope.launch { preferences.setWifiSyncWithTeam(on) }
     }
 
+    /** The automatic backup folder's name; read again only when the folder changes. */
+    private val backupFolder: Flow<String?> = preferences.backupPreferences
+        .map { it.autoBackupFolder }
+        .distinctUntilChanged()
+        .map { tree -> tree?.let { backupFolderName(application, Uri.parse(it)) } }
+
     /** The automatic backups, and whether one is being made now. */
-    val backupSummary: StateFlow<BackupSummary> = run {
-        val workManager = WorkManager.getInstance(application)
-        fun running(name: String): Flow<Boolean> = workManager.getWorkInfosForUniqueWorkFlow(name)
-            .map { infos -> infos.any { it.state == WorkInfo.State.RUNNING } }
-            .distinctUntilChanged()
-        val folderName = preferences.backupPreferences
-            .map { it.autoBackupFolder }
-            .distinctUntilChanged()
-            .map { tree -> tree?.let { backupFolderName(application, Uri.parse(it)) } }
+    val backupSummary: StateFlow<BackupSummary> =
         combine(
             preferences.backupPreferences,
             AccountManager.getInstance(application).account,
-            folderName,
-            running(AutoBackupWorker.WORK_NAME),
-            running(CloudBackupWorker.WORK_NAME)
+            backupFolder,
+            isRunning(AutoBackupWorker.WORK_NAME),
+            isRunning(CloudBackupWorker.WORK_NAME)
         ) { prefs, account, folder, fileRunning, cloudRunning ->
             BackupSummary(
                 fileFrequency = if (prefs.autoBackupFolder == null) AutoBackupFrequency.Off else prefs.autoBackupFrequency,
@@ -101,7 +111,12 @@ class SyncViewModel(application: Application) : ViewModel() {
                 cloudRunning = cloudRunning
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackupSummary())
-    }
+
+    /** Whether the scheduled backup worker named [workName] is making a backup now. */
+    private fun isRunning(workName: String): Flow<Boolean> =
+        workManager.getWorkInfosForUniqueWorkFlow(workName)
+            .map { infos -> infos.any { it.state == WorkInfo.State.RUNNING } }
+            .distinctUntilChanged()
 
     val status: StateFlow<SyncStatus> = manager.status
     val pairing: StateFlow<SyncPairing?> = manager.pairing

@@ -67,10 +67,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ej6612.projectrockgel.sync.group.AccountCrypto
 import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.group.CloudApi
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import dev.ej6612.projectrockgel.sync.sharing.AccountStatus
 import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
-import java.net.URI
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -157,7 +157,7 @@ fun ColumnScope.AccountContent(viewModel: AccountViewModel, compact: Boolean) {
         status.waitingCode != null -> WaitingForApproval(status.waitingCode!!, onCancel = viewModel::cancelSignIn)
         current == null -> SignInOrCreate(viewModel, status)
         status.needsNewPassword -> NewPasswordForm(current, busy = status.busy, onSave = viewModel::setNewPassword)
-        compact -> Text("Signed in as ${current.username} on ${host(current.server)}.", style = MaterialTheme.typography.bodyLarge)
+        compact -> Text("Signed in as ${current.username} on ${serverHost(current.server)}.", style = MaterialTheme.typography.bodyLarge)
         else -> AccountDetails(current, status, viewModel)
     }
 }
@@ -201,14 +201,14 @@ private fun SignInOrCreate(viewModel: AccountViewModel, status: AccountStatus) {
     val server by viewModel.chosenServer.collectAsStateWithLifecycle()
 
     Text(
-        "The couple and the Day-of Coordinator sync through an account on ${host(server)}, which they can " +
+        "The couple and the Day-of Coordinator sync through an account on ${serverHost(server)}, which they can " +
                 "use on several devices. Your password never leaves this phone.",
         style = MaterialTheme.typography.bodyMedium
     )
     ListItem(
         headlineContent = { Text("Server") },
         supportingContent = {
-            Text(if (server == GroupSyncManager.DEFAULT_SERVER) "${host(server)}, the Rockgel server" else "${host(server)}, your own server")
+            Text(if (server == GroupSyncManager.DEFAULT_SERVER) "${serverHost(server)}, the Rockgel server" else "${serverHost(server)}, your own server")
         },
         trailingContent = {
             TextButton(onClick = { choosingServer = true }, enabled = !status.busy) { Text("Change") }
@@ -297,7 +297,7 @@ private fun SignInOrCreate(viewModel: AccountViewModel, status: AccountStatus) {
         ) {
             Checkbox(checked = agreed, onCheckedChange = null)
             Text(
-                "I agree to the privacy policy and terms of use of ${host(server)}.",
+                "I agree to the privacy policy and terms of use of ${serverHost(server)}.",
                 modifier = Modifier.padding(start = 8.dp)
             )
         }
@@ -350,8 +350,8 @@ private fun ServerDialog(current: String, onUse: (String) -> Unit, onUseDefault:
             ) {
                 Text(
                     "Your account, your team's sync and your cloud backups are all on one server. If you or someone " +
-                            "you trust runs a Rockgel server, you can use it instead of ${host(default)}: Rockgel then " +
-                            "doesn't contact ${host(default)} at all.",
+                            "you trust runs a Rockgel server, you can use it instead of ${serverHost(default)}: Rockgel then " +
+                            "doesn't contact ${serverHost(default)} at all.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
@@ -359,7 +359,7 @@ private fun ServerDialog(current: String, onUse: (String) -> Unit, onUseDefault:
                             "Everyone in a wedding team uses the same server: invites take care of that.",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                ServerOption(selected = !own, title = "The Rockgel server", detail = host(default)) { own = false }
+                ServerOption(selected = !own, title = "The Rockgel server", detail = serverHost(default)) { own = false }
                 ServerOption(selected = own, title = "Your own server", detail = "Its address, starting with https://") { own = true }
                 if (own) {
                     OutlinedTextField(
@@ -406,7 +406,7 @@ private fun ServerOption(selected: Boolean, title: String, detail: String, onSel
 internal fun PolicyLinks(info: CloudApi.Info?, server: String) {
     val uriHandler = LocalUriHandler.current
     Text(
-        "Creating an account on ${host(server)} means it keeps your username, your devices' names, which teams " +
+        "Creating an account on ${serverHost(server)} means it keeps your username, your devices' names, which teams " +
                 "you're in, and for 30 days where you signed in from. It can't read your plan.",
         style = MaterialTheme.typography.bodyMedium
     )
@@ -518,7 +518,7 @@ private fun AccountDetails(account: AccountState, status: AccountStatus, viewMod
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(account.username, style = MaterialTheme.typography.titleMedium)
-            Text("On ${host(account.server)}")
+            Text("On ${serverHost(account.server)}")
             info?.createdAt?.let { day(it) }?.let { Text("Member since $it", style = MaterialTheme.typography.bodySmall) }
         }
     }
@@ -798,8 +798,6 @@ private fun platformName(platform: String): String? = when (platform) {
     "ios" -> "iPhone or iPad"
     else -> null
 }
-
-internal fun host(server: String): String = runCatching { URI(server).host }.getOrNull() ?: server
 
 /** A day, "2027-04-01", or a time's day, in the user's format. */
 private fun day(text: String): String? {

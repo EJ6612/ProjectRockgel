@@ -128,3 +128,9 @@ class InviteLink(val server: String?, val role: Role, val secret: InviteSecret) 
         }
     }
 }
+
+/**
+ * The host of a server address, to show the user, e.g. "rockgel.ej6612.dev"
+ * for "https://rockgel.ej6612.dev". The address itself if it has none.
+ */
+fun serverHost(server: String): String = runCatching { URI(server).host }.getOrNull() ?: server

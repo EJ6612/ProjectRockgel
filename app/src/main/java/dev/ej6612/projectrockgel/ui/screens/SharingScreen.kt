@@ -64,9 +64,9 @@ import dev.ej6612.projectrockgel.sync.group.InviteLink
 import dev.ej6612.projectrockgel.sync.group.MyInvite
 import dev.ej6612.projectrockgel.sync.group.PendingJoin
 import dev.ej6612.projectrockgel.sync.group.Role
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
-import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -272,7 +272,7 @@ private fun NotInGroup(
 @Composable
 private fun StartTeamDialog(server: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     var method by rememberSaveable { mutableStateOf(0) }
-    val host = remember(server) { runCatching { URI(server).host }.getOrNull() ?: server }
+    val host = serverHost(server)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Start a wedding team") },
@@ -417,7 +417,7 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("You're the ${roleName(group.role).lowercase()}", style = MaterialTheme.typography.titleMedium)
             group.group.server?.let { server ->
-                Text("Syncs through ${runCatching { URI(server).host }.getOrNull() ?: server}")
+                Text("Syncs through ${serverHost(server)}")
             }
             viewModel.account.value?.takeIf { group.accountId != null }?.let { account ->
                 Text("Signed in as ${account.username}", style = MaterialTheme.typography.bodyMedium)
@@ -703,7 +703,7 @@ internal fun JoinConsent(link: String) {
 /** The server an invite link joins through, e.g. "rockgel.ej6612.dev"; null if it isn't a server invite. */
 internal fun joinServerHost(link: String): String? {
     val server = InviteLink.parse(link)?.server ?: return null
-    return runCatching { URI(server).host }.getOrNull() ?: server
+    return serverHost(server)
 }
 
 /** A 6-digit code, shown "123 456" and read out digit by digit. */

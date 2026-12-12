@@ -54,6 +54,8 @@ private object AboutInfo {
 /**
  * The About page, opened from the Profile tab: app name, version,
  * developer, and links (SRS R2.6a to R2.6e), plus the privacy policy.
+ * At the bottom, the developer's logo (which opens their website) and the
+ * copyright line.
  *
  * @param onOpenLibraries opens the list of open-source libraries.
  */

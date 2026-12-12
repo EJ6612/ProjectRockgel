@@ -19,6 +19,7 @@ import dev.ej6612.projectrockgel.sync.group.PendingJoin
 import dev.ej6612.projectrockgel.sync.group.Role
 import dev.ej6612.projectrockgel.sync.group.ServerException
 import dev.ej6612.projectrockgel.sync.group.UnknownFormatException
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -500,15 +501,28 @@ class GroupSyncManager private constructor(private val context: Context) {
         _status.value = SharingStatus()
     }
 
-    // ---- While the Sharing screen is open ----
+    // ---- While a team screen is open ----
+
+    /** How many screens that watch the team are open (see [onSharingScreenShown]). */
+    private var screensWatching = 0
 
     /**
-     * While the Sharing screen is open, checks every few seconds for a join
-     * request (inviter) or an answer (joiner), so the code shows promptly.
+     * While a screen that watches the team is open (Wedding team, Sync, or
+     * the onboarding Team step), checks every few seconds for a join request
+     * (inviter) or an answer (joiner), so the code shows promptly, and syncs
+     * about once a minute.
+     *
+     * Each screen calls this with true when it starts and false when it
+     * stops. Screens are counted, because when one opens another (Sync, then
+     * Wedding team) the new one can start before the old one stops: the
+     * checks go on until the last of them stops.
      */
+    @Synchronized
     fun onSharingScreenShown(shown: Boolean) {
+        screensWatching = if (shown) screensWatching + 1 else (screensWatching - 1).coerceAtLeast(0)
         watching?.cancel()
-        if (!shown) return
+        watching = null
+        if (screensWatching == 0) return
         checkKeyring()
         watching = scope.launch {
             var round = 0
@@ -596,7 +610,7 @@ class GroupSyncManager private constructor(private val context: Context) {
     }
 
     private fun hostOf(server: String?): String =
-        server?.let { runCatching { java.net.URI(it).host }.getOrNull() ?: it } ?: "another server"
+        server?.let(::serverHost) ?: "another server"
 
     private fun roleWord(role: Role): String = when (role) {
         Role.Partner -> "partner"

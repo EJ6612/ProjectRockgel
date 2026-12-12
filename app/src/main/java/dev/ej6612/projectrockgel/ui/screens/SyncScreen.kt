@@ -72,11 +72,11 @@ import dev.ej6612.projectrockgel.sync.SyncPhase
 import dev.ej6612.projectrockgel.sync.SyncStatus
 import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
 import dev.ej6612.projectrockgel.sync.group.GroupState
+import dev.ej6612.projectrockgel.sync.group.serverHost
 import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
 import dev.ej6612.projectrockgel.viewmodel.BackupSummary
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
-import java.net.URI
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
@@ -216,8 +216,13 @@ fun SyncScreen(
                             onCheckedChange = { on ->
                                 when {
                                     on -> viewModel.setWifiSyncWithTeam(true)
+                                    // Paired: ask first, as Stop syncing does.
                                     pairing != null -> confirmUnpair = true
-                                    else -> viewModel.setWifiSyncWithTeam(false)
+                                    // Not paired: stop any pairing under way, as it's hidden now.
+                                    else -> {
+                                        viewModel.cancelPairing()
+                                        viewModel.setWifiSyncWithTeam(false)
+                                    }
                                 }
                             }
                         )
@@ -261,6 +266,7 @@ fun SyncScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnpair = false
+                    viewModel.cancelPairing() // e.g. a Pair again under way
                     viewModel.unpair()
                     viewModel.setWifiSyncWithTeam(false)
                 }) { Text("Stop syncing") }
@@ -363,7 +369,7 @@ private fun OnlineSync(
     onSyncNow: () -> Unit,
     onDismissProblem: () -> Unit
 ) {
-    val host = team.group.server?.let { runCatching { URI(it).host }.getOrNull() ?: it }
+    val host = team.group.server?.let(::serverHost)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Online, with your wedding team", style = MaterialTheme.typography.labelLarge)
@@ -381,26 +387,26 @@ private fun OnlineSync(
 
     // What it's doing, as for Wi-Fi sync: the arrows turn while it works.
     val working = status.busy
+    val failed = !working && status.problem != null
     val message = when {
         working -> "Syncing…"
-        status.problem != null -> status.problem
-        status.lastSyncChanges != null -> when (val changes = status.lastSyncChanges) {
+        failed -> status.problem
+        else -> when (val changes = status.lastSyncChanges) {
+            null -> null // no sync yet since the app started
             0 -> "Sync complete. You're up to date."
             1 -> "Sync complete. 1 change received."
             else -> "Sync complete. $changes changes received."
         }
-        else -> null
     }
     if (message != null) {
         SyncActivity(
             message = message,
             working = working,
-            failed = !working && status.problem != null,
-            progress = if (working) null else 1f
+            failed = failed,
+            // A full bar once it's complete; while working, a moving one.
+            progress = if (working || failed) null else 1f
         )
-        if (!working && status.problem != null) {
-            TextButton(onClick = onDismissProblem) { Text("OK") }
-        }
+        if (failed) TextButton(onClick = onDismissProblem) { Text("OK") }
     }
 
     val coolingDown = rememberCooldownAfterSync(working = working, succeeded = status.problem == null)
@@ -451,7 +457,7 @@ private fun BackupCard(summary: BackupSummary, onClick: () -> Unit) {
             )
             // Cloud backup needs an account (SRS R11.7a): only shown when signed in.
             summary.cloudServer?.let { server ->
-                val host = runCatching { URI(server).host }.getOrNull() ?: server
+                val host = serverHost(server)
                 BackupLine(
                     icon = Icons.Outlined.Cloud,
                     title = if (summary.cloudOn) {
