@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.ej6612.projectrockgel.ui.screens
 
 import android.content.ClipData
@@ -243,7 +245,7 @@ private fun NotInGroup(
         }
     } else {
         Text(
-            "You'll start it as $accountName, on ${accountServer?.let(::host) ?: "your server"}.",
+            "You'll start it as $accountName, on ${accountServer?.let(::serverHost) ?: "your server"}.",
             style = MaterialTheme.typography.bodyMedium
         )
         OutlinedButton(
