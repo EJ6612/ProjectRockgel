@@ -9,6 +9,8 @@ import dev.ej6612.projectrockgel.data.preferences.UserProfile
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.Vendor
+import dev.ej6612.projectrockgel.model.WeddingColour
+import dev.ej6612.projectrockgel.model.ColourHex
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
@@ -88,7 +90,8 @@ data class BackupData(
     val checklistDates: List<BackupChecklistDate> = emptyList(),
     val eventVendorLinks: List<BackupEventVendorLink> = emptyList(),
     val eventChecklistLinks: List<BackupEventChecklistLink> = emptyList(),
-    val vendorChecklistLinks: List<BackupVendorChecklistLink> = emptyList()
+    val vendorChecklistLinks: List<BackupVendorChecklistLink> = emptyList(),
+    val weddingColours: List<BackupWeddingColour> = emptyList()
 )
 
 /**
@@ -104,21 +107,31 @@ data class BackupProfile(
 )
 
 /**
+ * This phone's own settings, which aren't synced.
+ *
  * @property theme "Light", "Dark" or "System".
- * @property weddingColours the wedding colours (SRS S6.1); empty in older backups.
- * @property accentColour the one chosen as the app's accent (S6.2), as
- *   "#RRGGBB"; null for the usual colours.
+ * @property accentColourId the ID of the wedding colour chosen as the
+ *   app's accent (SRS S6.2); null for the usual colours.
  */
 @Serializable
 data class BackupSettings(
     val theme: String = "System",
-    val weddingColours: List<BackupWeddingColour> = emptyList(),
-    val accentColour: String? = null
+    val accentColourId: String? = null
 )
 
-/** @property color "#RRGGBB". */
+/**
+ * A wedding colour (SRS S6.1).
+ *
+ * @property color "#RRGGBB".
+ * @property position the list's order: increasing, ties by ID.
+ */
 @Serializable
-data class BackupWeddingColour(val color: String, val name: String = "")
+data class BackupWeddingColour(
+    val id: String,
+    val color: String,
+    val name: String = "",
+    val position: Long = 0
+)
 
 @Serializable
 data class BackupCategory(
@@ -200,6 +213,16 @@ fun BackupProfile.toProfile() = UserProfile(
 )
 
 fun Category.toBackup() = BackupCategory(id, name, color, emoji)
+
+fun WeddingColour.toBackup() = BackupWeddingColour(id = id, color = hex, name = name, position = position)
+
+/** @throws IllegalArgumentException if the colour isn't "#RRGGBB" (or "#RGB"). */
+fun BackupWeddingColour.toWeddingColour() = WeddingColour(
+    id = id,
+    color = requireNotNull(ColourHex.parse(color)) { "Not a colour: $color" },
+    name = name.take(WeddingColour.MAX_NAME_LENGTH),
+    position = position
+)
 fun BackupCategory.toCategory() = Category(id = id, name = name, color = color, emoji = emoji)
 
 fun Event.toBackup() = BackupEvent(

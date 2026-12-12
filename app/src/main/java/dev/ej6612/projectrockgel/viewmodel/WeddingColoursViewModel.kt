@@ -5,27 +5,29 @@ package dev.ej6612.projectrockgel.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
-import dev.ej6612.projectrockgel.data.preferences.WeddingColour
+import dev.ej6612.projectrockgel.data.WeddingColourRepository
+import dev.ej6612.projectrockgel.model.WeddingColour
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * The couple's wedding colours and the accent colour (SRS S6), for the
- * Profile tab and the onboarding details page. Changes are saved at once;
- * the app's colours follow the accent straight away, because MainActivity
- * watches the same stored value.
+ * The couple's wedding colours and this phone's accent colour (SRS S6),
+ * for the Profile tab and the onboarding details page. Changes are saved
+ * at once, and sync like the rest of the plan; the app's colours follow
+ * the accent straight away, because MainActivity watches the same values.
  */
-class WeddingColoursViewModel(private val repository: UserPreferencesRepository) : ViewModel() {
+class WeddingColoursViewModel(private val repository: WeddingColourRepository) : ViewModel() {
 
     /** The saved colours; null until they have been read. */
-    val colours: StateFlow<List<WeddingColour>?> = repository.weddingColours
+    val colours: StateFlow<List<WeddingColour>?> = repository.colours
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** The accent colour, as ARGB; null for the usual colours. */
-    val accent: StateFlow<Int?> = repository.accentColour
+    /** The ID of the accent colour; null for the usual colours. */
+    val accentId: StateFlow<String?> = repository.accent
+        .map { it?.id }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
@@ -34,36 +36,36 @@ class WeddingColoursViewModel(private val repository: UserPreferencesRepository)
      */
     fun add(colour: WeddingColour, makeAccent: Boolean) {
         viewModelScope.launch {
-            if (repository.addWeddingColour(colour) && makeAccent) repository.setAccentColour(colour.color)
+            if (repository.add(colour) && makeAccent) repository.setAccent(colour.id)
         }
     }
 
     /**
-     * Changes the colour at [index]. [makeAccent] makes it the accent, and
+     * Saves the changed [colour]. [makeAccent] makes it the accent, and
      * turning it off for the accent brings back the usual colours.
      */
-    fun update(index: Int, colour: WeddingColour, wasAccent: Boolean, makeAccent: Boolean) {
+    fun update(colour: WeddingColour, wasAccent: Boolean, makeAccent: Boolean) {
         viewModelScope.launch {
-            repository.updateWeddingColour(index, colour)
+            repository.update(colour)
             when {
-                makeAccent -> repository.setAccentColour(colour.color)
-                wasAccent -> repository.setAccentColour(null)
+                makeAccent -> repository.setAccent(colour.id)
+                wasAccent -> repository.setAccent(null)
             }
         }
     }
 
-    fun remove(index: Int) {
-        viewModelScope.launch { repository.removeWeddingColour(index) }
+    fun remove(id: String) {
+        viewModelScope.launch { repository.remove(id) }
     }
 
-    /** Makes [color] the accent; null for the usual colours. */
-    fun setAccent(color: Int?) {
-        viewModelScope.launch { repository.setAccentColour(color) }
+    /** Makes the colour [id] the accent; null for the usual colours. */
+    fun setAccent(id: String?) {
+        viewModelScope.launch { repository.setAccent(id) }
     }
 }
 
 class WeddingColoursViewModelFactory(
-    private val repository: UserPreferencesRepository
+    private val repository: WeddingColourRepository
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")

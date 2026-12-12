@@ -56,8 +56,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
-import dev.ej6612.projectrockgel.data.preferences.WeddingColour
+import dev.ej6612.projectrockgel.data.WeddingColourRepository
+import dev.ej6612.projectrockgel.model.ColourHex
+import dev.ej6612.projectrockgel.model.WeddingColour
+import dev.ej6612.projectrockgel.ui.components.LocalCanEdit
 import dev.ej6612.projectrockgel.ui.theme.Tones
 import dev.ej6612.projectrockgel.viewmodel.WeddingColoursViewModel
 import dev.ej6612.projectrockgel.viewmodel.WeddingColoursViewModelFactory
@@ -65,25 +67,28 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * The couple's wedding colours (SRS S6.1), and the one used as the app's
- * accent colour (S6.2), on the Profile tab and the onboarding details page.
- * Each change is saved at once, and choosing an accent recolours the app
- * straight away.
+ * The couple's wedding colours (SRS S6.1), and the one used as this
+ * phone's accent colour (S6.2), on the Profile tab and the onboarding
+ * details page. Each change is saved at once and syncs like the rest of
+ * the plan, and choosing an accent recolours the app straight away.
+ * A wedding team's viewer sees the colours and can choose an accent, but
+ * can't change them.
  */
 @Composable
 fun WeddingColoursSection(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val viewModel: WeddingColoursViewModel = viewModel(
-        factory = WeddingColoursViewModelFactory(UserPreferencesRepository.getInstance(context))
+        factory = WeddingColoursViewModelFactory(WeddingColourRepository.create(context))
     )
     val colours by viewModel.colours.collectAsStateWithLifecycle()
-    val accent by viewModel.accent.collectAsStateWithLifecycle()
+    val accentId by viewModel.accentId.collectAsStateWithLifecycle()
     // Nothing to show until the saved colours are read, so a full list
     // never flashes up as empty.
     colours?.let {
         WeddingColoursEditor(
             colours = it,
-            accent = accent,
+            accentId = accentId,
+            canEdit = LocalCanEdit.current,
             onAdd = viewModel::add,
             onUpdate = viewModel::update,
             onRemove = viewModel::remove,
@@ -93,30 +98,37 @@ fun WeddingColoursSection(modifier: Modifier = Modifier) {
     }
 }
 
-/** Which colour the form is open for: a new one, or the one at [index]. */
+/** Which colour the form is open for: a new one, or the colour [id]. */
 private sealed interface ColourForm {
     data object New : ColourForm
-    data class Edit(val index: Int) : ColourForm
+    data class Edit(val id: String) : ColourForm
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WeddingColoursEditor(
     colours: List<WeddingColour>,
-    accent: Int?,
+    accentId: String?,
+    canEdit: Boolean,
     onAdd: (WeddingColour, Boolean) -> Unit,
-    onUpdate: (Int, WeddingColour, Boolean, Boolean) -> Unit,
-    onRemove: (Int) -> Unit,
-    onSetAccent: (Int?) -> Unit,
+    onUpdate: (WeddingColour, Boolean, Boolean) -> Unit,
+    onRemove: (String) -> Unit,
+    onSetAccent: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var form by rememberSaveable(stateSaver = ColourFormSaver) { mutableStateOf<ColourForm?>(null) }
+    // More than MAX is possible after colours were added on two phones at once.
     val full = colours.size >= WeddingColour.MAX
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Save up to ${WeddingColour.MAX} colours, and choose one as the app's accent colour. " +
-                    "Tap a colour to change it.",
+            when {
+                !canEdit && colours.isEmpty() -> "The couple hasn't chosen any wedding colours yet."
+                // A viewer can't change the plan (SRS R11.1d), but the accent is this phone's own.
+                !canEdit -> "Tap a colour to use it as the app's accent colour on this phone."
+                else -> "Save up to ${WeddingColour.MAX} colours, and choose one as the app's accent colour. " +
+                        "Tap a colour to change it."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -124,20 +136,29 @@ private fun WeddingColoursEditor(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            colours.forEachIndexed { index, colour ->
-                ColourChip(colour = colour, isAccent = colour.color == accent, onClick = { form = ColourForm.Edit(index) })
+            colours.forEach { colour ->
+                val isAccent = colour.id == accentId
+                ColourChip(
+                    colour = colour,
+                    isAccent = isAccent,
+                    clickLabel = if (canEdit) "Change" else if (isAccent) "Use the usual colours" else "Use as accent colour",
+                    onClick = {
+                        if (canEdit) form = ColourForm.Edit(colour.id)
+                        else onSetAccent(if (isAccent) null else colour.id)
+                    }
+                )
             }
             // SRS S6.1: an eleventh colour is refused, so there is no way to add one.
-            if (!full) AddChip(onClick = { form = ColourForm.New })
+            if (canEdit && !full) AddChip(onClick = { form = ColourForm.New })
         }
-        if (full) {
+        if (canEdit && full) {
             Text(
                 "That's ${WeddingColour.MAX} colours, the most there's room for. Remove one to add another.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        val accentColour = colours.firstOrNull { it.color == accent }
+        val accentColour = colours.firstOrNull { it.id == accentId }
         if (accentColour != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -161,29 +182,29 @@ private fun WeddingColoursEditor(
         ColourForm.New -> WeddingColourDialog(
             initial = null,
             isAccent = false,
-            onSave = { colour, makeAccent ->
-                onAdd(colour, makeAccent)
+            onSave = { color, name, makeAccent ->
+                onAdd(WeddingColour(color = color, name = name), makeAccent)
                 form = null
             },
             onRemove = null,
             onDismiss = { form = null }
         )
         is ColourForm.Edit -> {
-            val colour = colours.getOrNull(open.index)
-            if (colour == null) {
-                // Removed meanwhile, e.g. by a restore: close the form.
+            val colour = colours.firstOrNull { it.id == open.id }
+            if (colour == null || !canEdit) {
+                // Removed meanwhile, e.g. by a partner or a restore: close the form.
                 LaunchedEffect(open) { form = null }
             } else {
-                val wasAccent = colour.color == accent
+                val wasAccent = colour.id == accentId
                 WeddingColourDialog(
                     initial = colour,
                     isAccent = wasAccent,
-                    onSave = { changed, makeAccent ->
-                        onUpdate(open.index, changed, wasAccent, makeAccent)
+                    onSave = { color, name, makeAccent ->
+                        onUpdate(colour.copy(color = color, name = name), wasAccent, makeAccent)
                         form = null
                     },
                     onRemove = {
-                        onRemove(open.index)
+                        onRemove(colour.id)
                         form = null
                     },
                     onDismiss = { form = null }
@@ -193,33 +214,27 @@ private fun WeddingColoursEditor(
     }
 }
 
-// Keeps the open form across rotation: -2 for none, -1 for a new colour,
-// else the index of the colour being changed.
-private val ColourFormSaver = Saver<ColourForm?, Int>(
+// Keeps the open form across rotation: "" for a new colour, else the ID
+// of the colour being changed. Nothing is saved when no form is open.
+private val ColourFormSaver = Saver<ColourForm?, String>(
     save = { form ->
         when (form) {
-            null -> -2
-            ColourForm.New -> -1
-            is ColourForm.Edit -> form.index
+            null -> null
+            ColourForm.New -> ""
+            is ColourForm.Edit -> form.id
         }
     },
-    restore = { saved ->
-        when (saved) {
-            -2 -> null
-            -1 -> ColourForm.New
-            else -> ColourForm.Edit(saved)
-        }
-    }
+    restore = { saved -> if (saved.isEmpty()) ColourForm.New else ColourForm.Edit(saved) }
 )
 
 /** A saved colour: a swatch with its name below. The accent has a tick. */
 @Composable
-private fun ColourChip(colour: WeddingColour, isAccent: Boolean, onClick: () -> Unit) {
+private fun ColourChip(colour: WeddingColour, isAccent: Boolean, clickLabel: String, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(64.dp)
-            .clickable(role = Role.Button, onClickLabel = "Change", onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = colour.label + if (isAccent) ", accent colour" else ""
             }
@@ -272,20 +287,23 @@ private fun AddChip(onClick: () -> Unit) {
     }
 }
 
+/** A ready-made colour in the form. */
+private data class PresetColour(val color: Int, val name: String)
+
 /** Common wedding colours, to start from. Any other can be made with the sliders or a hex code. */
-private val PresetColours: List<WeddingColour> = listOf(
-    WeddingColour(0xFFFFFFF0.toInt(), "Ivory"),
-    WeddingColour(0xFFF7E7CE.toInt(), "Champagne"),
-    WeddingColour(0xFFF4C2C2.toInt(), "Blush"),
-    WeddingColour(0xFFDCAE96.toInt(), "Dusty rose"),
-    WeddingColour(0xFF800020.toInt(), "Burgundy"),
-    WeddingColour(0xFFE2725B.toInt(), "Terracotta"),
-    WeddingColour(0xFFD4AF37.toInt(), "Gold"),
-    WeddingColour(0xFF9CAF88.toInt(), "Sage"),
-    WeddingColour(0xFF50C878.toInt(), "Emerald"),
-    WeddingColour(0xFF8BA6C1.toInt(), "Dusty blue"),
-    WeddingColour(0xFF1F305E.toInt(), "Navy"),
-    WeddingColour(0xFFB57EDC.toInt(), "Lavender")
+private val PresetColours: List<PresetColour> = listOf(
+    PresetColour(0xFFFFFFF0.toInt(), "Ivory"),
+    PresetColour(0xFFF7E7CE.toInt(), "Champagne"),
+    PresetColour(0xFFF4C2C2.toInt(), "Blush"),
+    PresetColour(0xFFDCAE96.toInt(), "Dusty rose"),
+    PresetColour(0xFF800020.toInt(), "Burgundy"),
+    PresetColour(0xFFE2725B.toInt(), "Terracotta"),
+    PresetColour(0xFFD4AF37.toInt(), "Gold"),
+    PresetColour(0xFF9CAF88.toInt(), "Sage"),
+    PresetColour(0xFF50C878.toInt(), "Emerald"),
+    PresetColour(0xFF8BA6C1.toInt(), "Dusty blue"),
+    PresetColour(0xFF1F305E.toInt(), "Navy"),
+    PresetColour(0xFFB57EDC.toInt(), "Lavender")
 )
 
 /**
@@ -293,6 +311,7 @@ private val PresetColours: List<WeddingColour> = listOf(
  * name, and whether it is the app's accent.
  *
  * @param initial the colour being changed; null for a new one.
+ * @param onSave saves the colour (ARGB), its name and whether it is the accent.
  * @param onRemove removes it; null for a new colour.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -300,7 +319,7 @@ private val PresetColours: List<WeddingColour> = listOf(
 private fun WeddingColourDialog(
     initial: WeddingColour?,
     isAccent: Boolean,
-    onSave: (WeddingColour, Boolean) -> Unit,
+    onSave: (color: Int, name: String, makeAccent: Boolean) -> Unit,
     onRemove: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
@@ -310,18 +329,18 @@ private fun WeddingColourDialog(
     var hue by rememberSaveable { mutableFloatStateOf(startHsl[0]) }
     var saturation by rememberSaveable { mutableFloatStateOf(startHsl[1]) }
     var lightness by rememberSaveable { mutableFloatStateOf(startHsl[2]) }
-    var hexText by rememberSaveable { mutableStateOf(WeddingColour.toHex(start)) }
+    var hexText by rememberSaveable { mutableStateOf(ColourHex.format(start)) }
     var name by rememberSaveable { mutableStateOf(initial?.name ?: PresetColours[7].name) }
     var makeAccent by rememberSaveable { mutableStateOf(isAccent) }
 
     // The sliders and the hex code show the same colour: each sets the other.
     fun fromSliders() {
         color = hslToRgb(hue, saturation, lightness)
-        hexText = WeddingColour.toHex(color)
+        hexText = ColourHex.format(color)
     }
     fun fromColour(argb: Int) {
         color = argb
-        hexText = WeddingColour.toHex(argb)
+        hexText = ColourHex.format(argb)
         val hsl = rgbToHsl(argb)
         hue = hsl[0]; saturation = hsl[1]; lightness = hsl[2]
     }
@@ -342,7 +361,7 @@ private fun WeddingColourDialog(
                             .background(Color(color), CircleShape)
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                     )
-                    Text(WeddingColour.toHex(color), style = MaterialTheme.typography.titleMedium)
+                    Text(ColourHex.format(color), style = MaterialTheme.typography.titleMedium)
                 }
 
                 Text("Start from", style = MaterialTheme.typography.labelLarge)
@@ -375,7 +394,7 @@ private fun WeddingColourDialog(
                     value = hexText,
                     onValueChange = { text ->
                         hexText = text.take(7)
-                        WeddingColour.parseHex(text)?.let { parsed ->
+                        ColourHex.parse(text)?.let { parsed ->
                             color = parsed
                             val hsl = rgbToHsl(parsed)
                             hue = hsl[0]; saturation = hsl[1]; lightness = hsl[2]
@@ -383,8 +402,8 @@ private fun WeddingColourDialog(
                     },
                     label = { Text("Hex code") },
                     placeholder = { Text("#9CAF88") },
-                    isError = WeddingColour.parseHex(hexText) == null,
-                    supportingText = if (WeddingColour.parseHex(hexText) == null) {
+                    isError = ColourHex.parse(hexText) == null,
+                    supportingText = if (ColourHex.parse(hexText) == null) {
                         { Text("Six digits and letters A to F, e.g. #9CAF88") }
                     } else null,
                     singleLine = true,
@@ -418,8 +437,8 @@ private fun WeddingColourDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(WeddingColour(color, name.trim()), makeAccent) },
-                enabled = WeddingColour.parseHex(hexText) != null
+                onClick = { onSave(color, name.trim(), makeAccent) },
+                enabled = ColourHex.parse(hexText) != null
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

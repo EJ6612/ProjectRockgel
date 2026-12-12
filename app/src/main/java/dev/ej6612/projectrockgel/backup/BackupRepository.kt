@@ -9,7 +9,6 @@ import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.local.dao.DatabaseContents
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
-import dev.ej6612.projectrockgel.data.preferences.WeddingColour
 import dev.ej6612.projectrockgel.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -144,10 +143,14 @@ class BackupRepository(context: Context) {
                 checklistDates = data.checklistDates.map { it.toChecklistDate() },
                 eventVendorLinks = data.eventVendorLinks.map { it.toCrossRef() },
                 eventChecklistLinks = data.eventChecklistLinks.map { it.toCrossRef() },
-                vendorChecklistLinks = data.vendorChecklistLinks.map { it.toCrossRef() }
+                vendorChecklistLinks = data.vendorChecklistLinks.map { it.toCrossRef() },
+                // A backup from before wedding colours (SRS S6) leaves none.
+                weddingColours = data.weddingColours.map { it.toWeddingColour() }
             )
         } catch (e: DateTimeParseException) {
             throw RestoreException(RestoreProblem.Damaged, e)
+        } catch (e: IllegalArgumentException) {
+            throw RestoreException(RestoreProblem.Damaged, e) // e.g. a colour that isn't one
         }
 
         try {
@@ -159,14 +162,8 @@ class BackupRepository(context: Context) {
 
         ThemeMode.entries.firstOrNull { it.name == data.settings.theme }
             ?.let { preferences.setThemeMode(it) }
-        // Replaced like everything else: a backup from before wedding
-        // colours (SRS S6) leaves none.
-        preferences.replaceWeddingColours(
-            colours = data.settings.weddingColours.mapNotNull { saved ->
-                WeddingColour.parseHex(saved.color)?.let { WeddingColour(it, saved.name.take(WeddingColour.MAX_NAME_LENGTH)) }
-            },
-            accent = data.settings.accentColour?.let(WeddingColour::parseHex)
-        )
+        // An ID that isn't one of the restored colours shows the usual colours.
+        preferences.setAccentColourId(data.settings.accentColourId)
         if (restoreProfile) preferences.updateProfile(data.profile.toProfile())
     }
 
@@ -181,8 +178,7 @@ class BackupRepository(context: Context) {
             profile = preferences.profile.first().toBackup(),
             settings = BackupSettings(
                 theme = preferences.themeMode.first().name,
-                weddingColours = preferences.weddingColours.first().map { BackupWeddingColour(it.hex, it.name) },
-                accentColour = preferences.accentColour.first()?.let(WeddingColour::toHex)
+                accentColourId = preferences.accentColourId.first()
             ),
             categories = contents.categories.map { it.toBackup() },
             events = contents.events.map { it.toBackup() },
@@ -192,7 +188,8 @@ class BackupRepository(context: Context) {
             checklistDates = contents.checklistDates.map { it.toBackup() },
             eventVendorLinks = contents.eventVendorLinks.map { it.toBackup() },
             eventChecklistLinks = contents.eventChecklistLinks.map { it.toBackup() },
-            vendorChecklistLinks = contents.vendorChecklistLinks.map { it.toBackup() }
+            vendorChecklistLinks = contents.vendorChecklistLinks.map { it.toBackup() },
+            weddingColours = contents.weddingColours.sortedWith(compareBy({ it.position }, { it.id })).map { it.toBackup() }
         )
     }
 

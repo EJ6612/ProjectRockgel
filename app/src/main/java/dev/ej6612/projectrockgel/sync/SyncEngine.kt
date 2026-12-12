@@ -13,6 +13,7 @@ import dev.ej6612.projectrockgel.backup.BackupEventChecklistLink
 import dev.ej6612.projectrockgel.backup.BackupEventVendorLink
 import dev.ej6612.projectrockgel.backup.BackupVendor
 import dev.ej6612.projectrockgel.backup.BackupVendorChecklistLink
+import dev.ej6612.projectrockgel.backup.BackupWeddingColour
 import dev.ej6612.projectrockgel.backup.toBackup
 import dev.ej6612.projectrockgel.backup.toCategory
 import dev.ej6612.projectrockgel.backup.toChecklist
@@ -21,6 +22,7 @@ import dev.ej6612.projectrockgel.backup.toCrossRef
 import dev.ej6612.projectrockgel.backup.toEvent
 import dev.ej6612.projectrockgel.backup.toItem
 import dev.ej6612.projectrockgel.backup.toVendor
+import dev.ej6612.projectrockgel.backup.toWeddingColour
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.local.dao.SyncDao
 import dev.ej6612.projectrockgel.data.local.sync.SyncMeta
@@ -188,6 +190,7 @@ class SyncEngine(
             SyncTable.VendorChecklistLinks -> parts.pair()?.let { (a, b) ->
                 dao.vendorChecklistLink(a, b)?.toBackup()?.encode(BackupVendorChecklistLink.serializer())
             }
+            SyncTable.WeddingColours -> dao.weddingColour(key)?.toBackup()?.encode(BackupWeddingColour.serializer())
         }
     }
 
@@ -202,6 +205,7 @@ class SyncEngine(
             SyncTable.EventVendorLinks -> dao.insertEventVendorLink(row.decode(BackupEventVendorLink.serializer()).toCrossRef())
             SyncTable.EventChecklistLinks -> dao.insertEventChecklistLink(row.decode(BackupEventChecklistLink.serializer()).toCrossRef())
             SyncTable.VendorChecklistLinks -> dao.insertVendorChecklistLink(row.decode(BackupVendorChecklistLink.serializer()).toCrossRef())
+            SyncTable.WeddingColours -> dao.upsertWeddingColour(row.decode(BackupWeddingColour.serializer()).toWeddingColour())
         }
     }
 
@@ -218,6 +222,7 @@ class SyncEngine(
             SyncTable.EventVendorLinks -> parts.pair()?.let { (a, b) -> dao.deleteEventVendorLink(a, b) }
             SyncTable.EventChecklistLinks -> parts.pair()?.let { (a, b) -> dao.deleteEventChecklistLink(a, b) }
             SyncTable.VendorChecklistLinks -> parts.pair()?.let { (a, b) -> dao.deleteVendorChecklistLink(a, b) }
+            SyncTable.WeddingColours -> dao.deleteWeddingColour(key)
         }
     }
 

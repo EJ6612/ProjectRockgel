@@ -127,16 +127,13 @@ Values are written as follows:
 - Dates are `"2027-04-17"`.
 - Times are `"15:30"` (seconds may appear, e.g. `"15:30:45"`).
 - Date-times are local times with no time zone, e.g. `"2027-04-17T15:30"`.
-- Colours are ARGB as a signed 32-bit number, e.g. `-1544302` for `0xFFE86F92`.
+- Category colours are ARGB as a signed 32-bit number, e.g. `-1544302` for `0xFFE86F92`.
+  Wedding colours are `"#RRGGBB"`, e.g. `"#9CAF88"`.
 
 ```json
 {
   "profile": { "partnerOneName": "Alex", "partnerTwoName": "Sam", "weddingDate": "2027-04-17" },
-  "settings": {
-    "theme": "System",
-    "weddingColours": [ { "color": "#9CAF88", "name": "Sage" }, { "color": "#F4C2C2", "name": "Blush" } ],
-    "accentColour": "#9CAF88"
-  },
+  "settings": { "theme": "System", "accentColourId": "…" },
   "categories": [ { "id": "other", "name": "Other", "color": -7829368, "emoji": "📌" } ],
   "events": [ {
     "id": "…", "title": "Ceremony", "start": "2027-04-17T15:00", "end": "2027-04-17T15:30",
@@ -152,7 +149,11 @@ Values are written as follows:
   "checklistDates": [ { "checklistId": "…", "date": "2027-04-16", "time": "08:15", "remind": true } ],
   "eventVendorLinks": [ { "eventId": "…", "vendorId": "…" } ],
   "eventChecklistLinks": [ { "eventId": "…", "checklistId": "…" } ],
-  "vendorChecklistLinks": [ { "vendorId": "…", "checklistId": "…" } ]
+  "vendorChecklistLinks": [ { "vendorId": "…", "checklistId": "…" } ],
+  "weddingColours": [
+    { "id": "…", "color": "#9CAF88", "name": "Sage", "position": 1765040000000 },
+    { "id": "…", "color": "#F4C2C2", "name": "", "position": 1765040060000 }
+  ]
 }
 ```
 
@@ -162,11 +163,18 @@ Notes on the fields:
   the app), and `profile.partnerTwoName` is their partner's name.
 - `profile.weddingDate` may be `null`.
 - `settings.theme` is `"Light"`, `"Dark"` or `"System"`.
-- `settings.weddingColours` holds up to 10 colours (SRS S6.1), each `"#RRGGBB"` with a `name` that
-  may be empty. `settings.accentColour` is the one chosen as the app's accent (S6.2), or `null`
-  for the usual colours; it is ignored if it isn't one of `weddingColours`. Both were added after
-  format version 1 shipped and are optional: a reader treats a backup without them as having no
-  wedding colours, and older readers ignore them.
+- `settings` holds this phone's own settings, which aren't synced.
+- `settings.accentColourId` is the `id` of the wedding colour chosen as this phone's accent
+  colour (SRS S6.2), or `null` for the usual colours. An ID that isn't in `weddingColours` means
+  the usual colours.
+- `weddingColours` are the couple's wedding colours (SRS S6.1). The app lets the couple add up to
+  10, but a plan can hold more after colours were added on two synced phones at once, so a reader
+  keeps them all. They are shown in increasing `position` (the time each was added, in
+  milliseconds since 1970), ties by `id`. `name` may be empty. A `color` that isn't `"#RRGGBB"` (or
+  `"#RGB"`) makes the backup damaged.
+- `weddingColours` and `settings.accentColourId` were added after format version 1 shipped and are
+  optional: a reader treats a backup without them as having no wedding colours, and older readers
+  ignore them.
 - The category with id `"other"` is built in and always exists. A reader adds it if it's missing,
   and moves events whose category is missing into it.
 - `reminderMinutesBefore` and `customReminderAt` are `null` when there is no reminder.

@@ -14,6 +14,7 @@ import dev.ej6612.projectrockgel.data.local.sync.SyncMeta
 import dev.ej6612.projectrockgel.model.Category
 import dev.ej6612.projectrockgel.model.Event
 import dev.ej6612.projectrockgel.model.Vendor
+import dev.ej6612.projectrockgel.model.WeddingColour
 import dev.ej6612.projectrockgel.model.checklists.Checklist
 import dev.ej6612.projectrockgel.model.checklists.ChecklistDate
 import dev.ej6612.projectrockgel.model.checklists.ChecklistItem
@@ -67,6 +68,7 @@ interface SyncDao {
     @Query("SELECT * FROM checklists WHERE id = :id") suspend fun checklist(id: String): Checklist?
     @Query("SELECT * FROM checklist_items WHERE id = :id") suspend fun checklistItem(id: String): ChecklistItem?
     @Query("SELECT * FROM events WHERE id = :id") suspend fun event(id: String): Event?
+    @Query("SELECT * FROM wedding_colours WHERE id = :id") suspend fun weddingColour(id: String): WeddingColour?
 
     @Query("SELECT * FROM checklist_dates WHERE checklist_id = :checklistId AND date = :date")
     suspend fun checklistDate(checklistId: String, date: LocalDate): ChecklistDate?
@@ -88,6 +90,7 @@ interface SyncDao {
     @Upsert suspend fun upsertChecklistItem(row: ChecklistItem)
     @Upsert suspend fun upsertChecklistDate(row: ChecklistDate)
     @Upsert suspend fun upsertEvent(row: Event)
+    @Upsert suspend fun upsertWeddingColour(row: WeddingColour)
     // Links have no other columns, so "insert if missing" is all they need.
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEventVendorLink(row: EventVendorCrossRef)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEventChecklistLink(row: EventChecklistCrossRef)
@@ -102,6 +105,7 @@ interface SyncDao {
     @Query("DELETE FROM checklists WHERE id = :id") suspend fun deleteChecklist(id: String)
     @Query("DELETE FROM checklist_items WHERE id = :id") suspend fun deleteChecklistItem(id: String)
     @Query("DELETE FROM events WHERE id = :id") suspend fun deleteEvent(id: String)
+    @Query("DELETE FROM wedding_colours WHERE id = :id") suspend fun deleteWeddingColour(id: String)
 
     @Query("DELETE FROM checklist_dates WHERE checklist_id = :checklistId AND date = :date")
     suspend fun deleteChecklistDate(checklistId: String, date: String)

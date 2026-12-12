@@ -30,6 +30,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.ej6612.projectrockgel.data.local.AppDatabase
+import dev.ej6612.projectrockgel.data.WeddingColourRepository
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.notifications.ReminderNotifications
 import dev.ej6612.projectrockgel.sync.SyncManager
@@ -199,8 +200,9 @@ class MainActivity : ComponentActivity() {
         // together so the app never draws in the wrong colours first.
         // Changing either on the Profile tab saves it, and this Flow then
         // re-themes the whole app.
-        val appearanceFlow = combine(preferencesRepository.themeMode, preferencesRepository.accentColour) { mode, accent ->
-            mode to accent
+        val weddingColours = WeddingColourRepository.create(applicationContext)
+        val appearanceFlow = combine(preferencesRepository.themeMode, weddingColours.accent) { mode, accent ->
+            mode to accent?.color
         }
 
         // The couple's profile, used to decide whether onboarding is needed.
