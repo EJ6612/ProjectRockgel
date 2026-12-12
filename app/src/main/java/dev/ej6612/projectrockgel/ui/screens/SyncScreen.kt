@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,7 @@ import dev.ej6612.projectrockgel.viewmodel.BackupSummary
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
 import java.net.URI
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -401,7 +403,10 @@ private fun OnlineSync(
         }
     }
 
-    Button(onClick = onSyncNow, enabled = !working, modifier = Modifier.fillMaxWidth()) { Text("Sync now") }
+    val coolingDown = rememberCooldownAfterSync(working = working, succeeded = status.problem == null)
+    Button(onClick = onSyncNow, enabled = !working && !coolingDown, modifier = Modifier.fillMaxWidth()) {
+        Text("Sync now")
+    }
 }
 
 /**
@@ -485,6 +490,33 @@ private fun BackupLine(icon: ImageVector, title: String, detail: String?, runnin
             }
         }
     }
+}
+
+/** How long a sync button stays off after a sync that worked. */
+private const val SYNC_COOLDOWN_MS = 3_000L
+
+/**
+ * True for [SYNC_COOLDOWN_MS] after a sync finishes and works: while
+ * [working] goes from true to false with [succeeded] true. It isn't set
+ * by a sync that had already finished when the screen opened.
+ */
+@Composable
+private fun rememberCooldownAfterSync(working: Boolean, succeeded: Boolean): Boolean {
+    var wasWorking by remember { mutableStateOf(working) }
+    var coolingDown by remember { mutableStateOf(false) }
+    LaunchedEffect(working, succeeded) {
+        val justSucceeded = wasWorking && !working && succeeded
+        wasWorking = working
+        if (justSucceeded) {
+            coolingDown = true
+            try {
+                delay(SYNC_COOLDOWN_MS)
+            } finally {
+                coolingDown = false
+            }
+        }
+    }
+    return coolingDown
 }
 
 private fun frequencyWord(frequency: AutoBackupFrequency): String = when (frequency) {
@@ -602,10 +634,14 @@ private fun Paired(
 
     SyncProgress(status, partner)
 
+    val coolingDown = rememberCooldownAfterSync(
+        working = status.phase.inProgress,
+        succeeded = status.phase == SyncPhase.Done
+    )
     if (status.phase.inProgress) {
         OutlinedButton(onClick = onCancelSync, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
     } else {
-        Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) { Text(syncLabel) }
+        Button(onClick = onSyncNow, enabled = !coolingDown, modifier = Modifier.fillMaxWidth()) { Text(syncLabel) }
     }
     if (status.phase == SyncPhase.Ready) {
         Text(
