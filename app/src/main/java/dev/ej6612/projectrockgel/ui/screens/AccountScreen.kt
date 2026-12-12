@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 @file:OptIn(ExperimentalMaterial3Api::class)
 
 package dev.ej6612.projectrockgel.ui.screens

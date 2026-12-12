@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.ej6612.projectrockgel.ui.screens
 
 import androidx.compose.foundation.Image
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.ej6612.projectrockgel.R
 
@@ -47,8 +50,12 @@ private object AboutInfo {
     const val REPOSITORY_URL = "https://github.com/EJ6612/ProjectRockgel"
     const val PRIVACY_POLICY_URL =
         "https://github.com/EJ6612/ProjectRockgel/blob/main/PrivacyPolicy.md"
+    const val LICENSE_URL = "https://github.com/EJ6612/ProjectRockgel/blob/main/LICENSE"
     const val WEBSITE_URL = "https://ej6612.dev"
     const val COPYRIGHT = "© Elijah Dodge 2026"
+    const val LICENSE_NOTICE =
+        "Free software: you can share and change it under the GNU General Public License, " +
+            "version 3 or later. It comes with no warranty."
 }
 
 /**
@@ -122,6 +129,15 @@ fun AboutScreen(onOpenLibraries: () -> Unit, onBack: () -> Unit) {
                     trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
                     modifier = Modifier.clickable { context.openWebPage(AboutInfo.REPOSITORY_URL) }
                 )
+                // SRS R16.3a: the app's licence. With the copyright line and
+                // LICENSE_NOTICE at the bottom, these are the GPL's
+                // "Appropriate Legal Notices" for an app with a screen.
+                ListItem(
+                    headlineContent = { Text("Licence") },
+                    supportingContent = { Text("GNU General Public License, version 3 or later") },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                    modifier = Modifier.clickable { context.openWebPage(AboutInfo.LICENSE_URL) }
+                )
                 ListItem(
                     headlineContent = { Text("Privacy policy") },
                     trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
@@ -162,6 +178,13 @@ fun AboutScreen(onOpenLibraries: () -> Unit, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp)
+                    )
+                    Text(
+                        AboutInfo.LICENSE_NOTICE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp)
                     )
                 }
             }
