@@ -23,12 +23,17 @@ class AccountViewModel(application: Application) : ViewModel() {
     val defaultDeviceName: String get() = manager.defaultDeviceName
     val server: String get() = manager.server
 
+    /** The server to sign in to while signed out (R11.11a). */
+    val chosenServer: StateFlow<String> = manager.chosenServer
+
     /** True while cloud backup is on (SRS R11.7): the account then holds a copy of the plan. */
     val cloudBackupOn: StateFlow<Boolean> = UserPreferencesRepository.getInstance(application).backupPreferences
         .map { it.cloudBackupOn }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     fun loadServerInfo() = manager.loadServerInfo()
+    fun chooseServer(address: String) = manager.chooseServer(address)
+    fun useDefaultServer() = manager.useDefaultServer()
     fun createAccount(username: String, password: String, deviceName: String) =
         manager.createAccount(username, password, deviceName)
     fun signIn(username: String, secret: String, recovery: Boolean, deviceName: String) =

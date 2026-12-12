@@ -33,6 +33,11 @@ class SharingViewModel(application: Application) : ViewModel() {
 
     /** True if joining with [link] needs this device to sign in first. */
     fun needsAccountFor(link: String): Boolean = InviteLink.parse(link)?.let(accounts::needsAccountFor) ?: false
+
+    /** Before signing in to join with [link]: the account goes on the invite's server (R11.11d). */
+    fun signInFor(link: String) {
+        InviteLink.parse(link)?.let(accounts::useServerOf)
+    }
     fun createInvite(role: Role) = manager.createInvite(role)
     fun inviteLink(inviteId: String): String? = manager.inviteLink(inviteId)
     fun approve(inviteId: String) = manager.approve(inviteId)

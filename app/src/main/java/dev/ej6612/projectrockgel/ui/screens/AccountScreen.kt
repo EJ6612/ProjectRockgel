@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -66,6 +68,7 @@ import dev.ej6612.projectrockgel.sync.group.AccountCrypto
 import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.group.CloudApi
 import dev.ej6612.projectrockgel.sync.sharing.AccountStatus
+import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import dev.ej6612.projectrockgel.viewmodel.AccountViewModel
 import java.net.URI
 import java.time.Instant
@@ -193,13 +196,40 @@ private fun SignInOrCreate(viewModel: AccountViewModel, status: AccountStatus) {
     var useRecovery by rememberSaveable { mutableStateOf(false) }
     var deviceName by rememberSaveable { mutableStateOf(viewModel.defaultDeviceName) }
     var agreed by rememberSaveable { mutableStateOf(false) }
-    val server = viewModel.server
+    var choosingServer by rememberSaveable { mutableStateOf(false) }
+    // Signed out, the chosen server is the one used (R11.11a).
+    val server by viewModel.chosenServer.collectAsStateWithLifecycle()
 
     Text(
         "The couple and the Day-of Coordinator sync through an account on ${host(server)}, which they can " +
                 "use on several devices. Your password never leaves this phone.",
         style = MaterialTheme.typography.bodyMedium
     )
+    ListItem(
+        headlineContent = { Text("Server") },
+        supportingContent = {
+            Text(if (server == GroupSyncManager.DEFAULT_SERVER) "${host(server)}, the Rockgel server" else "${host(server)}, your own server")
+        },
+        trailingContent = {
+            TextButton(onClick = { choosingServer = true }, enabled = !status.busy) { Text("Change") }
+        }
+    )
+    if (choosingServer) {
+        ServerDialog(
+            current = server,
+            onUse = { address ->
+                choosingServer = false
+                agreed = false
+                viewModel.chooseServer(address)
+            },
+            onUseDefault = {
+                choosingServer = false
+                agreed = false
+                viewModel.useDefaultServer()
+            },
+            onDismiss = { choosingServer = false }
+        )
+    }
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         SegmentedButton(
             selected = !creating, onClick = { creating = false },
@@ -298,6 +328,76 @@ private fun passwordHint(creating: Boolean, username: String, password: String):
         AccountCrypto.PasswordProblem.TooShort -> "At least ${AccountCrypto.MIN_PASSWORD_CHARS} characters."
         AccountCrypto.PasswordProblem.TooCommon -> "That password is too easy to guess. Try a few unrelated words."
         null -> null
+    }
+}
+
+/**
+ * Choosing the server: Rockgel's, or the user's own over HTTPS (R11.11a).
+ * The address is checked before it's used (R11.11b).
+ */
+@Composable
+private fun ServerDialog(current: String, onUse: (String) -> Unit, onUseDefault: () -> Unit, onDismiss: () -> Unit) {
+    val default = GroupSyncManager.DEFAULT_SERVER
+    var own by rememberSaveable { mutableStateOf(current != default) }
+    var address by rememberSaveable { mutableStateOf(if (current != default) current else "https://") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose a server") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Your account, your team's sync and your cloud backups are all on one server. If you or someone " +
+                            "you trust runs a Rockgel server, you can use it instead of ${host(default)}: Rockgel then " +
+                            "doesn't contact ${host(default)} at all.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "An account stays on the server it was created on, so sign in on the server you created it on. " +
+                            "Everyone in a wedding team uses the same server: invites take care of that.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                ServerOption(selected = !own, title = "The Rockgel server", detail = host(default)) { own = false }
+                ServerOption(selected = own, title = "Your own server", detail = "Its address, starting with https://") { own = true }
+                if (own) {
+                    OutlinedTextField(
+                        value = address,
+                        onValueChange = { address = it.trim() },
+                        label = { Text("Server address") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (own) onUse(address) else onUseDefault() },
+                enabled = !own || address.removePrefix("https://").isNotBlank()
+            ) { Text(if (own) "Check and use" else "Use") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun ServerOption(selected: Boolean, title: String, detail: String, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = SemanticsRole.RadioButton, onClick = onSelect),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column(modifier = Modifier.padding(start = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

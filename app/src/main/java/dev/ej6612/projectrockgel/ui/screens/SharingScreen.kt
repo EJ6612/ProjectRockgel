@@ -64,7 +64,6 @@ import dev.ej6612.projectrockgel.sync.group.InviteLink
 import dev.ej6612.projectrockgel.sync.group.MyInvite
 import dev.ej6612.projectrockgel.sync.group.PendingJoin
 import dev.ej6612.projectrockgel.sync.group.Role
-import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import java.net.URI
@@ -140,7 +139,9 @@ fun SharingScreen(viewModel: SharingViewModel, onOpenAccount: () -> Unit, onBack
                     busy = status.busy,
                     incomingLink = incomingLink,
                     accountName = account?.username,
+                    accountServer = account?.server,
                     needsAccount = viewModel::needsAccountFor,
+                    signInFor = viewModel::signInFor,
                     onOpenAccount = onOpenAccount,
                     onCreate = viewModel::createGroup,
                     onJoin = { link -> viewModel.join(link) }
@@ -179,7 +180,9 @@ private fun NotInGroup(
     busy: Boolean,
     incomingLink: String?,
     accountName: String?,
+    accountServer: String?,
     needsAccount: (String) -> Boolean,
+    signInFor: (String) -> Unit,
     onOpenAccount: () -> Unit,
     onCreate: () -> Unit,
     onJoin: (String) -> Unit
@@ -214,7 +217,13 @@ private fun NotInGroup(
             "You're invited as ${InviteLink.parse(link)?.let { roleName(it.role) } ?: "a member"}. " +
                     "Sign in or create an account first, so the plan syncs to all your devices."
         )
-        Button(onClick = onOpenAccount, modifier = Modifier.fillMaxWidth()) { Text("Sign in or create an account") }
+        Button(
+            onClick = {
+                signInFor(link)
+                onOpenAccount()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Sign in or create an account") }
     } else {
         Button(
             onClick = { onJoin(link) },
@@ -233,7 +242,10 @@ private fun NotInGroup(
             Text("Sign in or create an account")
         }
     } else {
-        Text("You'll start it as $accountName.", style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "You'll start it as $accountName, on ${accountServer?.let(::host) ?: "your server"}.",
+            style = MaterialTheme.typography.bodyMedium
+        )
         OutlinedButton(
             onClick = { showConsent = true },
             enabled = !busy,
@@ -241,9 +253,9 @@ private fun NotInGroup(
         ) { Text("Start a team") }
     }
 
-    if (showConsent) {
+    if (showConsent && accountServer != null) {
         StartTeamDialog(
-            server = GroupSyncManager.DEFAULT_SERVER,
+            server = accountServer,
             onConfirm = {
                 showConsent = false
                 onCreate()

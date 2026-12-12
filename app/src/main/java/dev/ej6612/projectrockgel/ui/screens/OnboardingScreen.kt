@@ -336,6 +336,7 @@ fun OnboardingScreen(
                 onPrimary = {
                     if (needsAccount) {
                         signInForInvite = true
+                        joinViewModel.signInFor(inviteLink)
                         step = OnboardingStep.Account
                     } else {
                         joinViewModel.join(inviteLink, viewModel.form.yourName)

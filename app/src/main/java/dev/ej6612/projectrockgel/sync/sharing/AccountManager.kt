@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import javax.net.ssl.SSLException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -89,8 +90,20 @@ class AccountManager private constructor(private val context: Context) {
     val defaultDeviceName: String
         get() = Build.MODEL?.trim()?.takeIf { it.isNotEmpty() }?.take(NewDevice.MAX_DEVICE_NAME_CHARS) ?: "Android phone"
 
-    /** The server accounts are on for now; choosing another comes later (R11.11). */
-    val server: String get() = account.value?.server ?: GroupSyncManager.DEFAULT_SERVER
+    private val serverPrefs = context.getSharedPreferences(SERVER_PREFS, Context.MODE_PRIVATE)
+    private val _chosenServer = MutableStateFlow(
+        serverPrefs.getString(KEY_SERVER, null)?.let(InviteLink::normalizeServer) ?: GroupSyncManager.DEFAULT_SERVER
+    )
+
+    /**
+     * The server to sign in to or create an account on while signed out:
+     * the Rockgel server, or the user's own (R11.11a). Signed in, the
+     * account's server is used instead, see [server].
+     */
+    val chosenServer: StateFlow<String> = _chosenServer.asStateFlow()
+
+    /** The server everything online uses: the account's, or the chosen one while signed out (R11.11d). */
+    val server: String get() = account.value?.server ?: _chosenServer.value
 
     /** Runs [work] as one step, showing [working] and turning a failure into a problem. */
     private fun launchStep(working: String, work: suspend () -> Unit) {
@@ -113,10 +126,13 @@ class AccountManager private constructor(private val context: Context) {
     fun dismissProblem() = _status.update { it.copy(problem = null, notice = null) }
 
     /** Fetches the server's description for the consent screen's links. */
-    fun loadServerInfo(server: String = this.server) {
+    fun loadServerInfo() {
         if (_status.value.serverInfo != null) return
+        val server = server
         scope.launch {
-            runCatching { CloudApi(server).info() }.getOrNull()?.let { info -> _status.update { it.copy(serverInfo = info) } }
+            val info = runCatching { CloudApi(server).info() }.getOrNull() ?: return@launch
+            // Not if another server was chosen meanwhile.
+            if (this@AccountManager.server == server) _status.update { it.copy(serverInfo = info) }
         }
     }
 
@@ -225,8 +241,65 @@ class AccountManager private constructor(private val context: Context) {
         refreshLocked()
     }
 
+    // ---- Choosing the server (R11.11) ----
+
+    /**
+     * Chooses the server to sign in to or create an account on, after
+     * checking that it is a Rockgel server over HTTPS with an API this
+     * version of the app speaks (R11.11b). An account stays on its server,
+     * so this is only while signed out.
+     */
+    fun chooseServer(address: String) = launchStep("Checking the server…") {
+        if (account.value != null) throw Problem("Sign out first: an account stays on the server it was created on.")
+        val typed = address.trim()
+        val server = InviteLink.normalizeServer(if ("://" in typed) typed else "https://$typed")
+            ?: throw Problem("Enter the server's address, such as https://rockgel.example.com. Rockgel only uses servers over HTTPS.")
+        checkServer(server)
+        saveServer(server)
+    }
+
+    /** Goes back to the Rockgel server. */
+    fun useDefaultServer() {
+        if (account.value != null) return
+        saveServer(GroupSyncManager.DEFAULT_SERVER)
+        _status.update { it.copy(serverInfo = null, problem = null) }
+        loadServerInfo()
+    }
+
+    /**
+     * Signs in on the server an invite is for (R11.11d), while signed out:
+     * the account the invite needs must be on that server.
+     */
+    fun useServerOf(link: InviteLink) {
+        val server = link.server ?: return
+        if (account.value != null || server == _chosenServer.value) return
+        saveServer(server)
+        _status.update { it.copy(serverInfo = null) }
+        loadServerInfo()
+    }
+
+    private fun saveServer(server: String) {
+        if (server == GroupSyncManager.DEFAULT_SERVER) {
+            serverPrefs.edit().remove(KEY_SERVER).apply()
+        } else {
+            serverPrefs.edit().putString(KEY_SERVER, server).apply()
+        }
+        _chosenServer.value = server
+    }
+
     private fun checkServer(server: String) {
-        val info = CloudApi(server).info()
+        val info = try {
+            CloudApi(server).info()
+        } catch (e: SSLException) {
+            throw Problem("Couldn't connect to that server securely. Its HTTPS certificate isn't trusted by this phone.")
+        } catch (e: ServerException) {
+            throw Problem("That address isn't a Rockgel server.")
+        } catch (e: IOException) {
+            throw Problem("Couldn't reach that server. Check the address and your internet connection.")
+        } catch (e: IllegalArgumentException) {
+            // Not JSON, or not the info the API describes.
+            throw Problem("That address isn't a Rockgel server.")
+        }
         if (info.service != CloudApi.SERVICE) throw Problem("That address isn't a Rockgel server.")
         if (info.apiVersion != CloudApi.API_VERSION) {
             throw Problem("That server needs a different version of Rockgel. Check for an update.")
@@ -399,6 +472,8 @@ class AccountManager private constructor(private val context: Context) {
 
     companion object {
         private const val APPROVAL_POLL_MS = 3_000L
+        private const val SERVER_PREFS = "account_server"
+        private const val KEY_SERVER = "server"
 
         @Volatile
         private var instance: AccountManager? = null
