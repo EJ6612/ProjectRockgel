@@ -549,6 +549,105 @@ class GroupServerTest {
         GroupJoin.abandon(pending)
     }
 
+    /**
+     * A phone drops a message that doesn't decrypt, has a bad signature, is
+     * from someone not in the roster or from another epoch, or that the
+     * sender's role may not send (R11.6e), even when the server delivers it:
+     * here a partner's own device key posts every forged message, as a
+     * server or a stolen key could. A replayed message changes nothing.
+     */
+    @Test
+    fun forgedAndReplayedMessagesAreDropped() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+
+        val t = startTeam()
+        val alice = t.alice
+        val alicePlan = t.alicePlan
+        alicePlan.edit("events", "e1", "Ceremony")
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, newAccount(bobPlan))
+        val carolPlan = MemoryPlan(newId(), "Carol")
+        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator, newAccount(carolPlan))
+        val danPlan = MemoryPlan(newId(), "Dan")
+        val dan = join(alice, alicePlan, danPlan, Role.Viewer, null)
+        val everyone = listOf(alice to alicePlan, bob to bobPlan, carol to carolPlan, dan to danPlan)
+        everyone.forEach { (client, plan) -> client.sync(plan) }
+        bob.sync(bobPlan)
+        assertEquals(mapOf("e1" to "Ceremony"), bobPlan.titles())
+        val epoch = bob.state.epoch
+        val roster = bob.state.roster
+
+        val api = CloudApi(server)
+        val secret = alice.state.secret!!
+        val postingKey = alice.state.device!!.deviceKey
+        var wall = 1_900_000_000_000L // later than any real edit, so a forged change would win
+        fun change(key: String, title: String, signer: Envelopes.Signer, stampDevice: ByteArray = signer.deviceId) =
+            encodePayload(
+                ChangesPayload(listOf(ItemChange(ItemChange.OP_UPSERT, "events", key, Stamp(++wall, 0, GroupCrypto.b64(stampDevice)),
+                    JsonObject(mapOf("title" to JsonPrimitive(title))))))
+            )
+        fun body(inner: ByteArray, signer: Envelopes.Signer, epoch: Int = alice.state.epoch) =
+            Envelopes.forMailbox(inner, signer, epoch, secret.mailboxId, secret.encryptKey)
+        fun post(body: ByteArray) = api.send(postingKey, secret.mailboxId, body)
+        val aliceSigner = alice.state.signer
+        val stranger = GroupCrypto.newKeyPair()
+
+        // 1. Signed with a key that isn't the claimed device's.
+        post(body(change("e1", "Bad signature", aliceSigner), Envelopes.Signer(aliceSigner.memberId, aliceSigner.deviceId, stranger.private)))
+        // 2. From a member who isn't in the roster.
+        val outsider = Envelopes.Signer(GroupCrypto.randomBytes(ID_BYTES), GroupCrypto.randomBytes(ID_BYTES), stranger.private)
+        post(body(change("e1", "Not a member", outsider), outsider))
+        // 3. From another epoch, ahead or behind.
+        post(body(change("e1", "Next epoch", aliceSigner), aliceSigner, epoch + 1))
+        post(body(change("e1", "Last epoch", aliceSigner), aliceSigner, epoch - 1))
+        // 4. A viewer's edit, signed by the viewer's own device.
+        post(body(change("e1", "Viewer's edit", dan.state.signer), dan.state.signer))
+        // 5. The coordinator sending a change stamped by another member's device.
+        post(body(change("e1", "On Bob's behalf", carol.state.signer, bob.state.deviceIdBytes), carol.state.signer))
+        // 6. The coordinator adding a partner to the roster: only partners may (R11.1c).
+        val fakePartner = Member(GroupCrypto.b64(GroupCrypto.randomBytes(ID_BYTES)), Role.Partner, "Mallory",
+            GroupCrypto.b64(stranger.public.encoded), GroupCrypto.b64(stranger.public.encoded))
+        post(body(encodePayload(RosterPayload.of(RosterPayload.ADD, fakePartner)), carol.state.signer))
+        // 7. Signed for another mailbox, then encrypted for this one.
+        val elsewhere = Envelopes.sign(change("e1", "Other mailbox", aliceSigner), aliceSigner, epoch, GroupCrypto.randomBytes(32))
+        post(GroupCrypto.encrypt(secret.encryptKey, elsewhere, "rockgel/v1".toByteArray() + secret.mailboxId))
+        // 8. Changed on the way, and encrypted with the wrong key.
+        val tampered = body(change("e1", "Tampered", aliceSigner), aliceSigner)
+        tampered[tampered.size - 20] = (tampered[tampered.size - 20].toInt() xor 1).toByte()
+        post(tampered)
+        post(Envelopes.forMailbox(change("e1", "Wrong key", aliceSigner), aliceSigner, epoch, secret.mailboxId, GroupCrypto.randomBytes(32)))
+        // 9. Not JSON at all, and an empty body.
+        post(body("not a payload".toByteArray(), aliceSigner))
+        post(ByteArray(1))
+        // 10. A genuine change, then a newer one, then the first sent again.
+        val older = body(change("e2", "Older", aliceSigner), aliceSigner)
+        post(older)
+        post(body(change("e2", "Newer", aliceSigner), aliceSigner))
+        post(older)
+        // 11. A coordinator's rekey to Bob's inbox: only partners move the group to a new secret.
+        val bobInbox = bob.state.inbox!!
+        val rekey = RekeyPayload(GroupCrypto.b64(GroupCrypto.randomBytes(SECRET_BYTES)), epoch + 1, roster)
+        api.send(bobInbox.sendKey(epoch), bobInbox.inboxId,
+            Envelopes.forInbox(encodePayload(rekey), carol.state.signer, epoch, bobInbox.inboxId, bob.state.agreementPublicBytes))
+        // A partner's rekey on the group mailbox instead of an inbox is ignored too.
+        post(body(encodePayload(rekey), aliceSigner))
+        // 12. Finally a genuine change, to show Bob read past everything above.
+        post(body(change("e3", "Genuine", aliceSigner), aliceSigner))
+
+        bob.sync(bobPlan)
+        assertEquals(mapOf("e1" to "Ceremony", "e2" to "Newer", "e3" to "Genuine"), bobPlan.titles())
+        assertEquals(epoch, bob.state.epoch)
+        assertEquals(roster.map { it.id to it.role }, bob.state.roster.map { it.id to it.role })
+        assertEquals(false, bob.state.removed)
+
+        // The others drop the same messages; the coordinator's own phone too.
+        carol.sync(carolPlan)
+        dan.sync(danPlan)
+        assertEquals(bobPlan.titles(), carolPlan.titles())
+        assertEquals(bobPlan.titles(), danPlan.titles())
+        assertEquals(roster.size, carol.state.roster.size)
+    }
+
     private companion object {
         const val ITERATIONS = 1000
     }
