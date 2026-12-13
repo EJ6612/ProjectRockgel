@@ -10,3 +10,10 @@
 #-keepclassmembers class fqcn.of.javascript.interface.for.webview {
 #   public *;
 #}
+# R8 moves kotlin.sequences.SequencesKt___SequencesJvmKt out of its package
+# but leaves its package-private parent, SequencesKt__SequenceBuilderKt,
+# behind. Android then refuses to load it (IllegalAccessError), and the
+# release build crashes on startup. Keeping the names stops the move; the
+# classes can still be shrunk and optimized.
+-keep,allowshrinking,allowoptimization class kotlin.sequences.SequencesKt__*
+-keep,allowshrinking,allowoptimization class kotlin.sequences.SequencesKt___*
