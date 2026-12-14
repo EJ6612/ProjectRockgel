@@ -50,8 +50,9 @@ interface ChecklistDao {
     @Query("SELECT * FROM checklist_dates WHERE remind = 1")
     fun observeReminderDates(): Flow<List<ChecklistDate>>
 
-    // The same dates with their checklist's title, for the calendar.
-    // Emits again when a date or a checklist's title changes.
+    // Every checklist date with its checklist's title, for the calendar,
+    // whether or not its reminder is on (SRS R4.12: checklists with a date
+    // are shown on that day). Emits again when a date or a title changes.
     @Query(
         """
         SELECT checklist_dates.checklist_id AS checklistId,
@@ -60,7 +61,6 @@ interface ChecklistDao {
                checklist_dates.time AS time
         FROM checklist_dates
         JOIN checklists ON checklists.id = checklist_dates.checklist_id
-        WHERE checklist_dates.remind = 1
         """
     )
     fun observeChecklistReminders(): Flow<List<ChecklistReminder>>

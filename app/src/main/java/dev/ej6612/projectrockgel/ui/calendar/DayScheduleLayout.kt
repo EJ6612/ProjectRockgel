@@ -40,17 +40,16 @@ data class PlacedEvent(
 )
 
 /**
- * A checklist reminder with a time, placed in the day view at that time.
- * It has no length, so it is drawn (and takes up room) as a block of the
- * minimum height; it shares columns with events so neither covers the other.
+ * A checklist with a time, placed in the day view at that time (SRS R4.12).
+ * It is drawn as a marker across the day and takes no column, so it never
+ * narrows the events (SRS Table 4.5: Dinner keeps the full width with
+ * "Hand to the DJ" at 18:00).
  *
- * @property startMinute the reminder's time, in minutes from midnight.
+ * @property startMinute the checklist's time, in minutes from midnight.
  */
 data class PlacedChecklistReminder(
     val reminder: ChecklistReminder,
-    val startMinute: Int,
-    val column: Int,
-    val columnCount: Int
+    val startMinute: Int
 )
 
 /**
@@ -73,6 +72,14 @@ data class DaySchedule(
 )
 
 /**
+ * Very short events are drawn at least this many minutes tall so they stay
+ * readable. 15, so a 15-minute event followed straight away by another
+ * (First dance, then Reception party, in the demo wedding) keeps the full
+ * width, as SRS Table 4.5 expects.
+ */
+const val MIN_VISIBLE_MINUTES = 15
+
+/**
  * Builds the day view for [day] from all [events] and
  * [checklistReminders] (other days' are skipped).
  *
@@ -84,7 +91,7 @@ fun buildDaySchedule(
     events: List<Event>,
     day: LocalDate,
     checklistReminders: List<ChecklistReminder> = emptyList(),
-    minVisibleMinutes: Int = 30
+    minVisibleMinutes: Int = MIN_VISIBLE_MINUTES
 ): DaySchedule {
     val dayStart = day.atStartOfDay()
     val nextDayStart = day.plusDays(1).atStartOfDay()
@@ -103,40 +110,29 @@ fun buildDaySchedule(
     val segments = partDay.map { event ->
         val start = minutesSinceStartOfDay(maxOf(event.start, dayStart), dayStart)
         val end = minutesSinceStartOfDay(minOf(event.end, nextDayStart), dayStart)
-        Segment(TimelineItem.OfEvent(event), start, end)
+        Segment(event, start, end)
     }
 
-    // Checklist reminders on this day: those with a time go in the grid at
-    // that time; the rest are shown above it.
+    // Checklists on this day: those with a time are markers in the grid at
+    // that time (taking no column); the rest are shown above it.
     val (timedReminders, untimedReminders) = checklistReminders
         .filter { it.date == day }
         .partition { it.time != null }
-    val reminderSegments = timedReminders.mapNotNull { reminder ->
+    val placedReminders = timedReminders.mapNotNull { reminder ->
         reminder.time?.let { time ->
-            val minute = time.toSecondOfDay() / 60
-            Segment(TimelineItem.OfChecklistReminder(reminder), minute, minute)
+            PlacedChecklistReminder(reminder, time.toSecondOfDay() / 60)
         }
-    }
+    }.sortedWith(compareBy<PlacedChecklistReminder> { it.startMinute }.thenBy { it.reminder.title.lowercase() })
 
-    val placedEvents = mutableListOf<PlacedEvent>()
-    val placedReminders = mutableListOf<PlacedChecklistReminder>()
-    assignColumns(segments + reminderSegments, minVisibleMinutes).forEach { placement ->
+    val placedEvents = assignColumns(segments, minVisibleMinutes).map { placement ->
         val segment = placement.segment
-        when (val item = segment.item) {
-            is TimelineItem.OfEvent -> placedEvents += PlacedEvent(
-                event = item.event,
-                startMinute = segment.startMinute,
-                endMinute = segment.endMinute,
-                column = placement.column,
-                columnCount = placement.columnCount
-            )
-            is TimelineItem.OfChecklistReminder -> placedReminders += PlacedChecklistReminder(
-                reminder = item.reminder,
-                startMinute = segment.startMinute,
-                column = placement.column,
-                columnCount = placement.columnCount
-            )
-        }
+        PlacedEvent(
+            event = segment.event,
+            startMinute = segment.startMinute,
+            endMinute = segment.endMinute,
+            column = placement.column,
+            columnCount = placement.columnCount
+        )
     }
 
     return DaySchedule(
@@ -147,17 +143,8 @@ fun buildDaySchedule(
     )
 }
 
-/** Something drawn in the day view's time grid. */
-private sealed interface TimelineItem {
-    data class OfEvent(val event: Event) : TimelineItem
-    data class OfChecklistReminder(val reminder: ChecklistReminder) : TimelineItem
-}
-
-/**
- * An event cut down to the part shown on one day, or a checklist reminder
- * (which starts and ends at its time), before columns are assigned.
- */
-private data class Segment(val item: TimelineItem, val startMinute: Int, val endMinute: Int)
+/** An event cut down to the part shown on one day, before columns are assigned. */
+private data class Segment(val event: Event, val startMinute: Int, val endMinute: Int)
 
 /** Where a segment goes: its column, out of [columnCount] side by side. */
 private data class Placement(val segment: Segment, val column: Int, val columnCount: Int)
@@ -166,8 +153,7 @@ private fun minutesSinceStartOfDay(time: LocalDateTime, dayStart: LocalDateTime)
     Duration.between(dayStart, time).toMinutes().toInt()
 
 /**
- * Splits overlapping events and checklist reminders into side-by-side
- * columns (SRS R4.10).
+ * Splits overlapping events into side-by-side columns (SRS R4.10).
  *
  * Events are grouped into "clusters": events that overlap each other,
  * directly or through a chain of overlaps. Within a cluster each event goes
@@ -175,8 +161,7 @@ private fun minutesSinceStartOfDay(time: LocalDateTime, dayStart: LocalDateTime)
  * cluster gets the same width, so the blocks line up neatly.
  */
 private fun assignColumns(segments: List<Segment>, minVisibleMinutes: Int): List<Placement> {
-    // Earliest first; for equal starts, put longer events on the left
-    // (checklist reminders have no length, so they go right of events).
+    // Earliest first; for equal starts, put longer events on the left.
     val sorted = segments.sortedWith(
         compareBy<Segment> { it.startMinute }.thenByDescending { it.endMinute }
     )

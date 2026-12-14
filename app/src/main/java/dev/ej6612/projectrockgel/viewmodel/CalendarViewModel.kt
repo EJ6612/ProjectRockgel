@@ -42,7 +42,7 @@ data class CalendarFilter(
  * @property events every event; the screen lays out each day's own.
  * @property categories every category, "Other" last.
  * @property weddingDate the wedding day, or null if not set yet.
- * @property checklistReminders every checklist date with its reminder on,
+ * @property checklistReminders every checklist date (SRS R4.12),
  *   shown on its day.
  * @property filter what the user has chosen to hide.
  */
