@@ -452,7 +452,7 @@ class GroupClient(
      *
      * @return how many items it changed.
      */
-    private suspend fun handle(plan: PlanData, body: ByteArray, viaInbox: Boolean): Int {
+    private suspend fun handle(plan: PlanData, body: ByteArray, viaInbox: Boolean, viaWifi: Boolean = false): Int {
         val s = state
         val opened = try {
             if (viaInbox) {
@@ -477,6 +477,8 @@ class GroupClient(
         }
 
         val sender = s.member(opened.fromId) ?: return 0
+        // Only the server has checked that a new device is signed in to its account.
+        if (viaWifi && payload is RosterPayload && payload.action == RosterPayload.DEVICE_ADD) return NOT_OVER_WIFI
         val signingKey = if (payload is RosterPayload && payload.action == RosterPayload.DEVICE_ADD) {
             // Signed by the new device itself, which its certificate vouches for.
             val device = payload.addedDevice ?: return 0
@@ -637,6 +639,141 @@ class GroupClient(
     private suspend fun updatePartnerName(plan: PlanData) {
         if (state.role != Role.Partner) return
         state.otherPartner?.name?.takeIf { it.isNotBlank() }?.let { plan.setPartnerName(it) }
+    }
+
+    // ---- Wi-Fi sync (R13) ----
+
+    /**
+     * The tags for a Wi-Fi sync now: the one this phone announces, with its
+     * key, and those it looks for, each with the key to connect with: the
+     * current epoch's, and for 30 days after a new one, the previous
+     * epoch's, to pass the new secret on to members who missed it.
+     */
+    class WifiKeys(val announce: String, val key: ByteArray, val lookFor: Map<String, ByteArray>)
+
+    /** Null if this phone can't sync over Wi-Fi: no team, or no group secret. */
+    fun wifiKeys(): WifiKeys? {
+        val s = state
+        if (s.removed || s.roster.isEmpty() || s.role == Role.Vendor) return null
+        val t = now()
+        val current = s.secret?.wifiKey ?: return null
+        val lookFor = linkedMapOf<String, ByteArray>()
+        WifiTags.around(current, t).forEach { lookFor[it] = current }
+        s.previous(t)?.wifiKey?.let { previous -> WifiTags.around(previous, t).forEach { lookFor[it] = previous } }
+        return WifiKeys(WifiTags.tag(current, WifiTags.hour(t)), current, lookFor)
+    }
+
+    /**
+     * Before a Wi-Fi sync: this phone's changes go into the outbox as
+     * envelopes, so they travel over Wi-Fi now and to the mailbox later.
+     */
+    suspend fun prepareWifi(plan: PlanData) = mutex.withLock {
+        if (!state.removed && state.role.canEdit && state.roster.isNotEmpty()) queueOwnChanges(plan)
+    }
+
+    /** This phone's `hello` for the connection with [transcript]. */
+    internal fun wifiHello(transcript: ByteArray): WifiHello {
+        val s = state
+        val name = s.me?.name.orEmpty()
+        val sig = GroupCrypto.sign(s.deviceSigningKey, WIFI_HELLO_LABEL + transcript)
+        return WifiHello(WifiExchange.PROTOCOL, s.myId, s.deviceId, s.epoch, name, s.role, s.lastSeen, GroupCrypto.b64(sig))
+    }
+
+    /**
+     * Checks another phone's `hello`: its member is in this phone's current
+     * roster with that role, the device is that member's, and the signature
+     * of this connection's transcript verifies (R13.6b). A vendor's is refused:
+     * vendors come in a later update.
+     *
+     * @return the member, or null.
+     */
+    internal fun checkWifiHello(hello: WifiHello, transcript: ByteArray): Member? {
+        val s = state
+        if (hello.memberId == s.myId && hello.device == s.deviceId) return null
+        val member = s.member(hello.memberId) ?: return null
+        if (member.role != hello.role || member.role == Role.Vendor) return null
+        val key = member.deviceSigningKey(hello.device) ?: return null
+        val sig = runCatching { GroupCrypto.unb64(hello.sig) }.getOrNull() ?: return null
+        return member.takeIf { GroupCrypto.verify(key, WIFI_HELLO_LABEL + transcript, sig) }
+    }
+
+    /** [memberId]'s sealed rekey from the bundle, for 30 days after this phone moved to a new epoch. */
+    internal fun sealedRekeyFor(memberId: String): String? {
+        val s = state
+        if (s.previousUntil <= now()) return null
+        return s.rekeyBundle?.takeIf { it.epoch == s.epoch }?.rekeys?.firstOrNull { it.member == memberId }?.sealed
+    }
+
+    /** True if a member whose newest applied change is [lastSeen] needs the whole plan: away more than 30 days. */
+    internal fun needsWifiSnapshot(lastSeen: Stamp?): Boolean =
+        state.role.canEdit && (lastSeen == null || lastSeen.wallMillis < now() - EnvelopeLog.KEEP_MS)
+
+    /** The whole plan as an envelope signed by this phone, sent over Wi-Fi only; null if this phone can't send one. */
+    internal fun wifiSnapshot(): ByteArray? = wifiSnapshotCache?.takeIf { it.epoch == state.epoch }?.let(::groupEnvelope)
+
+    // Taken once, before connecting, under the lock that every use of the plan takes.
+    @Volatile private var wifiSnapshotCache: SnapshotPayload? = null
+
+    /** Takes the snapshot a Wi-Fi sync may send, before it connects. */
+    suspend fun prepareWifiSnapshot(plan: PlanData) = mutex.withLock {
+        wifiSnapshotCache = if (state.role.canEdit && state.roster.isNotEmpty()) snapshotPayload(plan) else null
+    }
+
+    /** What one Wi-Fi connection changed here. */
+    data class WifiResult(val applied: Int, val movedEpoch: Boolean)
+
+    /**
+     * Applies what a Wi-Fi connection brought: each envelope once, checked
+     * exactly as one from the group mailbox, and added to the log, so a
+     * partner's or the coordinator's phone sends it on at its next online
+     * sync (R13.4c); the other phone's name (R13.5a); or a rekey this phone
+     * missed (R13.5c).
+     */
+    suspend fun finishWifi(outcome: WifiExchange.Outcome, plan: PlanData): WifiResult = mutex.withLock {
+        when (outcome) {
+            is WifiExchange.Outcome.Synced -> {
+                var applied = 0
+                val epoch = state.epoch
+                for (body in outcome.received) {
+                    if (state.epoch != epoch || state.removed) break
+                    if (log.entry(EnvelopeLog.idOf(body)) != null) continue
+                    // A snapshot is for this connection only: applied, never logged or sent on.
+                    if (isSnapshot(body)) {
+                        applied += handle(plan, body, viaInbox = false, viaWifi = true).coerceAtLeast(0)
+                        continue
+                    }
+                    val result = handle(plan, body, viaInbox = false, viaWifi = true)
+                    // One not accepted over Wi-Fi is applied when it comes from the mailbox.
+                    log.add(body, epoch, now(), received = result != NOT_OVER_WIFI)
+                    applied += result.coerceAtLeast(0)
+                }
+                updateWifiName(outcome.member, outcome.name, plan)
+                WifiResult(applied, movedEpoch = false)
+            }
+            is WifiExchange.Outcome.GotRekey -> {
+                val before = state.epoch
+                val body = runCatching { GroupCrypto.unb64(outcome.sealed) }.getOrNull() ?: return@withLock WifiResult(0, false)
+                if (state.inbox != null) handle(plan, body, viaInbox = true)
+                WifiResult(0, movedEpoch = state.epoch > before)
+            }
+            else -> WifiResult(0, false)
+        }
+    }
+
+    private fun isSnapshot(body: ByteArray): Boolean = try {
+        val secret = groupSecret
+        decodePayload(Envelopes.openMailbox(body, secret.mailboxId, secret.encryptKey).inner) is SnapshotPayload
+    } catch (e: GroupProtocolException) {
+        false
+    }
+
+    // Each hello updates the sender's name, as in R11.5 (R13.5a).
+    private suspend fun updateWifiName(member: Member, name: String, plan: PlanData) {
+        val trimmed = name.trim().take(MAX_NAME_CHARS)
+        val current = state.member(member.id) ?: return
+        if (trimmed.isEmpty() || trimmed == current.name) return
+        update(state.copy(roster = state.roster.map { if (it.id == member.id) it.copy(name = trimmed) else it }))
+        updatePartnerName(plan)
     }
 
     // ---- Signed-out devices and deleted accounts (R12.4e, R12.7) ----
@@ -1243,7 +1380,7 @@ class GroupClient(
      * backup", R11.7f). Only a partner can; the app first says that it
      * replaces the plan for everyone, and asks to confirm.
      *
-     * @throws RestoreException if the backup can't be opened or checked; nothing changed.
+     * @throws CloudRestoreException if the backup can't be opened or checked; nothing changed.
      * @throws InviteNotAllowedException if this member isn't a partner.
      */
     suspend fun restoreBackup(backup: CloudApi.CloudBackup, plan: PlanData) = mutex.withLock {
@@ -1255,7 +1392,7 @@ class GroupClient(
             groupSecret to state.roster
         } else {
             val earlier = state.earlierSecrets.firstOrNull { it.epoch == backup.epoch }
-                ?: throw RestoreException(RestoreException.Reason.NoKey)
+                ?: throw CloudRestoreException(CloudRestoreException.Reason.NoKey)
             GroupSecret(GroupCrypto.unb64(earlier.secret, SECRET_BYTES)) to earlier.roster
         }
         // 1. Download, open with that epoch's secret, and check the signer against that epoch's roster.
@@ -1263,10 +1400,10 @@ class GroupClient(
         val opened = try {
             TeamCloud.open(copy.body, secret)
         } catch (e: GroupProtocolException) {
-            throw RestoreException(RestoreException.Reason.Unreadable)
+            throw CloudRestoreException(CloudRestoreException.Reason.Unreadable)
         }
         if (opened.epoch != backup.epoch || !opened.signedByEditorIn(roster)) {
-            throw RestoreException(RestoreException.Reason.Unreadable)
+            throw CloudRestoreException(CloudRestoreException.Reason.Unreadable)
         }
 
         // 2. The restored plan, with fresh stamps that win on every device:
@@ -1375,6 +1512,9 @@ class GroupClient(
         private const val CLOUD_ATTEMPTS = 3
         /** The server keeps a team cloud's 3 newest daily backups (cloudBackupsKept). */
         private const val CLOUD_BACKUPS_KEPT = 3
+        private val WIFI_HELLO_LABEL = "rockgel/wifi/hello/v1".toByteArray(Charsets.US_ASCII)
+        /** [handle]'s answer for a message that is only accepted from the group mailbox. */
+        private const val NOT_OVER_WIFI = -1
         /** The most payload bytes in one message; a server message is at most 4 MiB, and base64 adds a third. */
         private const val MAX_PART_BYTES = 2_000_000
 
@@ -1518,7 +1658,7 @@ class GroupMailboxGoneException(val status: Int) : IOException("The group mailbo
 class DeviceSignedOutException : IOException("This device was signed out")
 
 /** A team cloud backup couldn't be restored; nothing changed (R10.3, R10.4). */
-class RestoreException(val reason: Reason) : Exception(reason.name) {
+class CloudRestoreException(val reason: Reason) : Exception(reason.name) {
     enum class Reason {
         /** The group secret of the backup's epoch is no longer kept. */
         NoKey,

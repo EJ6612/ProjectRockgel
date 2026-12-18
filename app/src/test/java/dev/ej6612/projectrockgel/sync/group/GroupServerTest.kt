@@ -2,6 +2,9 @@
 
 package dev.ej6612.projectrockgel.sync.group
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -11,6 +14,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 
 /**
  * Runs the whole server-first flow against a real Rockgel server, version 2:
@@ -32,7 +38,7 @@ class GroupServerTest {
         var weddingDate: WeddingDateValue? = null
         var partnerName: String? = null
         private var seq = 0L
-        private var clock = 1_765_000_000_000L
+        private var clock = System.currentTimeMillis() - 3_600_000L
 
         fun edit(table: String, key: String, title: String?) {
             val stamp = Stamp(++clock, 0, id)
@@ -580,6 +586,111 @@ class GroupServerTest {
         carol.sync(carolPlan)
         alice.sync(alicePlan)
         assertEquals(restored + ("e4" to "Toast"), alicePlan.titles())
+    }
+
+    @Test
+    fun wifiSyncWithoutTheServer() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+
+        val t = startTeam()
+        val alice = t.alice
+        val alicePlan = t.alicePlan
+        alicePlan.edit("events", "e1", "Ceremony")
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, newAccount(bobPlan))
+        val carolPlan = MemoryPlan(newId(), "Carol")
+        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator, newAccount(carolPlan))
+        val danPlan = MemoryPlan(newId(), "Dan")
+        val dan = join(alice, alicePlan, danPlan, Role.Viewer, null)
+        val everyone = listOf(alice to alicePlan, bob to bobPlan, carol to carolPlan, dan to danPlan)
+        everyone.forEach { (client, plan) -> client.sync(plan) }
+
+        // At the venue, with no signal: Alice and Bob edit, and sync over Wi-Fi (R13.3b).
+        alicePlan.edit("events", "e2", "Dinner")
+        bobPlan.edit("events", "e3", "First dance")
+        bobPlan.name = "Bobby"
+        val (toBob, toAlice) = wifiSync(alice, alicePlan, bob, bobPlan)
+        assertTrue("$toBob", toBob is WifiExchange.Outcome.Synced)
+        assertTrue("$toAlice", toAlice is WifiExchange.Outcome.Synced)
+        val both = mapOf("e1" to "Ceremony", "e2" to "Dinner", "e3" to "First dance")
+        assertEquals(both, alicePlan.titles())
+        assertEquals(both, bobPlan.titles())
+        // The viewer gets Alice's change from Bob's phone, still signed by Alice (R13.4b).
+        wifiSync(dan, danPlan, bob, bobPlan)
+        assertEquals(both, danPlan.titles())
+        // A second sync brings nothing new.
+        val again = wifiSync(alice, alicePlan, bob, bobPlan).first as WifiExchange.Outcome.Synced
+        assertTrue(again.received.isEmpty())
+
+        // Back online, Bob's phone sends on what it got over Wi-Fi (A sync, step 5),
+        // so Carol gets Alice's change though Alice hasn't synced.
+        bob.sync(bobPlan)
+        carol.sync(carolPlan)
+        assertEquals(both, carolPlan.titles())
+        alice.sync(alicePlan)
+        assertEquals(both, alicePlan.titles())
+        assertTrue(alice.log.waiting(alice.state.epoch, mineOnly = false).isEmpty())
+        // Bob's name changed only on his phone, and his hello said so (R13.5a); the team cloud has everything.
+        assertEquals("Bobby", alicePlan.partnerName)
+        val copy = CloudApi(server).getCloud(carol.state.device!!.deviceKey, carol.state.secret!!.mailboxId)!!
+        assertEquals(both.keys, TeamCloud.open(copy.body, carol.state.secret!!).snapshot.items.map { it.key }.toSet())
+
+        // Alice removes Dan while Bob is away from the server. Over Wi-Fi, her
+        // phone finds Bob's by the old epoch's tag and passes on his rekey (R13.5c).
+        alice.removeMember(danPlan.id, alicePlan)
+        assertEquals(2, alice.state.epoch)
+        val passed = wifiSync(alice, alicePlan, bob, bobPlan)
+        assertTrue("${passed.first}", passed.first is WifiExchange.Outcome.PassedRekey)
+        assertTrue("${passed.second}", passed.second is WifiExchange.Outcome.GotRekey)
+        assertEquals(2, bob.state.epoch)
+        assertEquals(listOf("Alice", "Bobby", "Carol"), bob.state.roster.map { it.name })
+        // Then they sync on the new epoch's tag.
+        alicePlan.edit("events", "e4", "Toast")
+        wifiSync(alice, alicePlan, bob, bobPlan)
+        assertEquals("Toast", bobPlan.titles()["e4"])
+
+        // Dan, removed, still has the old key: his hello fails Alice's check, and he gets nothing.
+        val refused = wifiSync(alice, alicePlan, dan, danPlan)
+        assertEquals(WifiExchange.Outcome.Refused, refused.first)
+        assertNull(danPlan.titles()["e4"])
+
+        // Bob finishes moving at his next online sync, and loads the new team cloud.
+        bob.sync(bobPlan)
+        assertTrue(!bob.state.rekeyFollowUp)
+        assertTrue(!bob.state.cloudToLoad)
+        assertEquals(alicePlan.titles(), bobPlan.titles())
+    }
+
+    /**
+     * One Wi-Fi sync, as after [a]'s phone found [b]'s service: [a] connects
+     * over a loopback socket with the key for the tag [b] announces.
+     *
+     * @return what each side made of it, after applying it.
+     */
+    private suspend fun wifiSync(
+        a: GroupClient, aPlan: MemoryPlan, b: GroupClient, bPlan: MemoryPlan
+    ): Pair<WifiExchange.Outcome, WifiExchange.Outcome> = coroutineScope {
+        for ((client, plan) in listOf(a to aPlan, b to bPlan)) {
+            client.prepareWifi(plan)
+            client.prepareWifiSnapshot(plan)
+        }
+        val bKeys = b.wifiKeys()!!
+        val key = a.wifiKeys()!!.lookFor[bKeys.announce] ?: throw AssertionError("not looking for that tag")
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+            val serverSide = async(Dispatchers.IO) {
+                listener.accept().use { runCatching { WifiExchange(b).asServer(it, bKeys.key, bKeys.announce) } }
+            }
+            val clientSide = async(Dispatchers.IO) {
+                Socket(InetAddress.getLoopbackAddress(), listener.localPort).use {
+                    runCatching { WifiExchange(a).asClient(it, key, bKeys.announce) }
+                }
+            }
+            val outcomes = clientSide.await().getOrElse { WifiExchange.Outcome.Refused } to
+                    serverSide.await().getOrElse { WifiExchange.Outcome.Refused }
+            a.finishWifi(outcomes.first, aPlan)
+            b.finishWifi(outcomes.second, bPlan)
+            outcomes
+        }
     }
 
     /**
