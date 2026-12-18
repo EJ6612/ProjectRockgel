@@ -187,7 +187,9 @@ object GroupJoin {
             epoch = welcome.epoch,
             roster = welcome.roster,
             groupReader = welcome.reader,
-            inboxReader = pending.inboxReader
+            inboxReader = pending.inboxReader,
+            // The plan comes from the team cloud ("The answer", step 11).
+            cloudToLoad = true
         )
     }
 }

@@ -282,18 +282,51 @@ data class RosterPayload(val action: String, val member: JsonElement, val device
     }
 }
 
-/** The whole plan and roster, so a new member doesn't wait for the group's history. */
+/**
+ * The whole plan and roster: the team cloud's content (R11.7), and sent
+ * over Wi-Fi to a member that has been away a long time (R13.4).
+ *
+ * @property items every item, as an `upsert`.
+ * @property tombstones the deletions still kept, as a `delete`.
+ * @property changes an older app's single list of both, still read.
+ */
 @Serializable
 @SerialName("snapshot")
 data class SnapshotPayload(
     val group: GroupRecord,
     val epoch: Int,
     val roster: List<Member>,
-    val changes: List<ItemChange>,
+    val items: List<ItemChange> = emptyList(),
+    val tombstones: List<ItemChange> = emptyList(),
     val weddingDate: WeddingDateValue? = null,
-    val part: Int = 1,
-    val parts: Int = 1
-) : Payload
+    val changes: List<ItemChange>? = null
+) : Payload {
+    /** Every item and tombstone. */
+    val allChanges: List<ItemChange> get() = items + tombstones + changes.orEmpty()
+
+    companion object {
+        /** A snapshot of [changes], split into items and tombstones. */
+        fun of(group: GroupRecord, epoch: Int, roster: List<Member>, changes: List<ItemChange>, weddingDate: WeddingDateValue?) =
+            SnapshotPayload(
+                group = group,
+                epoch = epoch,
+                roster = roster,
+                items = changes.filterNot { it.deleted },
+                tombstones = changes.filter { it.deleted },
+                weddingDate = weddingDate
+            )
+    }
+}
+
+/**
+ * A partner restored a team cloud backup (R11.7f): every member loads team
+ * cloud [version], which replaces their plan.
+ *
+ * @property day the backup's day, e.g. "2026-12-17", to show.
+ */
+@Serializable
+@SerialName("restore")
+data class RestorePayload(val day: String, val version: Long) : Payload
 
 /**
  * An invite opened or closed, so it counts toward the role limits (R11.1b).
@@ -382,7 +415,7 @@ fun decodePayload(bytes: ByteArray): Payload? {
 fun encodePayload(payload: Payload): ByteArray =
     groupJson.encodeToString(Payload.serializer(), payload).toByteArray(Charsets.UTF_8)
 
-private val KNOWN_TYPES = setOf("changes", "roster", "snapshot", "invite", "sync-extend", "rekey", "rekey-bundle")
+private val KNOWN_TYPES = setOf("changes", "roster", "snapshot", "restore", "invite", "sync-extend", "rekey", "rekey-bundle")
 
 // ---- Joining ----
 

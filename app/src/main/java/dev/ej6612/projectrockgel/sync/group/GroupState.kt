@@ -37,6 +37,24 @@ import java.security.PrivateKey
  * @property inKeyring the team is in the account's keyring.
  * @property removed true once this device finds it is no longer in the group:
  *   it stops syncing. [endReason] says why.
+ * @property cloudVersion the team cloud version this device last read or
+ *   wrote, the base of its next update (R11.7b); 0 for none yet.
+ * @property cloudPending this device sent changes the team cloud doesn't
+ *   have yet: it updates it at its next sync.
+ * @property cloudToLoad the plan is to be loaded from the team cloud: after
+ *   joining, signing in, a new epoch, or missed messages (R11.7c).
+ * @property earlierSecrets on a partner's device, the earlier epochs'
+ *   secrets that a team cloud backup still needs (R11.7g).
+ * @property earlierCheckedAt when [earlierSecrets] was last checked against the backups.
+ * @property restoredDay the day of the backup a partner last restored, to
+ *   tell the user; null once seen.
+ * @property lastSeen the largest stamp applied from the group, sent in a Wi-Fi `hello`.
+ * @property previousSecret `G` of the epoch before this one, kept for 30
+ *   days after a new one ([previousUntil]) to find, over Wi-Fi, members
+ *   who missed it, and pass it on from [rekeyBundle] (R13.5c).
+ * @property rekeyFollowUp after a new epoch, this phone's open invites are
+ *   still to be told to the group again, and the inbox send key replaced:
+ *   done at the next online sync (a new epoch can arrive over Wi-Fi).
  */
 @Serializable
 data class GroupState(
@@ -70,7 +88,18 @@ data class GroupState(
     val deviceAnnounced: Boolean = true,
     val inKeyring: Boolean = false,
     val removed: Boolean = false,
-    val endReason: EndReason? = null
+    val endReason: EndReason? = null,
+    val cloudVersion: Long = 0,
+    val cloudPending: Boolean = false,
+    val cloudToLoad: Boolean = false,
+    val earlierSecrets: List<EarlierSecret> = emptyList(),
+    val earlierCheckedAt: Long = 0,
+    val restoredDay: String? = null,
+    val lastSeen: Stamp? = null,
+    val previousSecret: String? = null,
+    val previousUntil: Long = 0,
+    val rekeyBundle: RekeyBundlePayload? = null,
+    val rekeyFollowUp: Boolean = false
 ) {
     @Transient private var signingKeyCache: PrivateKey? = null
     @Transient private var deviceKeyCache: PrivateKey? = null
@@ -105,7 +134,19 @@ data class GroupState(
 
     /** This team as the account's keyring holds it. */
     fun keyringTeam(): KeyringTeam =
-        KeyringTeam(group = group, server = group.server, role = role, memberId = myId, secret = groupSecret, epoch = epoch)
+        KeyringTeam(
+            group = group,
+            server = group.server,
+            role = role,
+            memberId = myId,
+            secret = groupSecret,
+            epoch = epoch,
+            earlierSecrets = if (role == Role.Partner) earlierSecrets else emptyList()
+        )
+
+    /** The previous epoch's secret, while it is still looked for over Wi-Fi. */
+    fun previous(now: Long): GroupSecret? =
+        previousSecret?.takeIf { previousUntil > now }?.let { GroupSecret(GroupCrypto.unb64(it, SECRET_BYTES)) }
 }
 
 /** Why a device stopped syncing with its team. */
@@ -139,7 +180,9 @@ enum class EndReason {
  * @property created the new mailbox exists, with grants and readers.
  * @property rekeys the inbox messages sent so far, by member id, base64url.
  * @property switched this phone has moved to the new epoch.
- * @property announced the snapshot and rekey bundle are on the new mailbox.
+ * @property cloudUploaded the team cloud, for the new epoch, is on the new mailbox.
+ * @property cloudMoved the old mailbox's team cloud backups are moved to the new one.
+ * @property announced the rekey bundle is on the new mailbox.
  */
 @Serializable
 data class PendingRemoval(
@@ -152,6 +195,8 @@ data class PendingRemoval(
     val created: Boolean = false,
     val rekeys: Map<String, String> = emptyMap(),
     val switched: Boolean = false,
+    val cloudUploaded: Boolean = false,
+    val cloudMoved: Boolean = false,
     val announced: Boolean = false
 )
 
@@ -232,7 +277,7 @@ interface PlanData {
      */
     suspend fun localChanges(afterSeq: Long): LocalChanges
 
-    /** The whole plan, for a snapshot. */
+    /** The whole plan, with its tombstones: for the team cloud and Wi-Fi snapshots. */
     suspend fun snapshot(): LocalChanges
 
     /**

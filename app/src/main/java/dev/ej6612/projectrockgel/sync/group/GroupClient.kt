@@ -17,11 +17,13 @@ import java.time.Instant
  * the next server call, so a call interrupted at any point can be repeated.
  *
  * @param save stores the state; on Android, encrypted with a Keystore key.
+ * @param log the group envelopes of the last 30 days and the outbox ("The log").
  */
 class GroupClient(
     initial: GroupState,
     private val save: (GroupState) -> Unit,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    val log: EnvelopeLog = EnvelopeLog()
 ) {
     private val mutex = Mutex()
 
@@ -113,8 +115,8 @@ class GroupClient(
     /**
      * Approves the join request on an invite, after the inviter compared
      * the code (R11.2d). Gives the joiner's account (or a viewer's device
-     * key) its access, sends the sealed welcome, tells the group, and sends
-     * the joiner a snapshot.
+     * key) its access, sends the sealed welcome, tells the group, and
+     * updates the team cloud, from which the joiner loads the plan.
      *
      * Safe to repeat if it fails partway: every step is.
      *
@@ -256,21 +258,37 @@ class GroupClient(
             if (!state.deviceAnnounced) announceDevice()
             // The inbox first: it may hold a new group secret ("Removing a member").
             applied += fetchInbox(plan)
+            // The plan from the team cloud, after joining, signing in or a new epoch (R11.7c).
+            if (state.cloudToLoad) applied += loadCloud(plan)
+            if (state.rekeyFollowUp) followUpRekey()
             // Approvals a dropped connection interrupted.
             state.myInvites.filter { it.member != null }.forEach { finishApproval(it, plan) }
             dropExpiredInvites()
             if (state.role.canEdit) {
-                sent = sendOwnChanges(plan)
+                // 1. The outbox: this phone's changes, and any it made for Wi-Fi sync.
+                sent = queueOwnChanges(plan)
+                if (sendWaiting(mineOnly = true) > 0) markCloudPending()
                 shareOwnName(plan)
             }
-            // Until the roster arrives in a snapshot, nothing on the group mailbox can be checked.
+            // 2–4. Until the roster arrives (from the team cloud), nothing on the group mailbox can be checked.
             if (state.roster.isNotEmpty()) applied += fetchGroup(plan)
+            // A cloud signed by a member this device has only just heard of, or a restore.
+            if (state.cloudToLoad && state.roster.isNotEmpty()) applied += loadCloud(plan)
+            // 5. What this phone received over Wi-Fi and the mailbox doesn't have yet (R13.4c).
+            if (state.role.canEdit && sendWaiting(mineOnly = false) > 0) markCloudPending()
             // A new phone takes the member's own name from the roster.
             state.member(state.myId)?.name?.let { plan.fillMyName(it) }
+            // 7.
             if (state.role == Role.Partner && state.roster.isNotEmpty()) {
                 checkServerMembers(plan)
                 removeLeavers(plan)
+                if (now() - state.earlierCheckedAt >= DAY_MS) checkEarlierSecrets()
             }
+            // 8. The team cloud, if this phone sent changes, or there is none yet.
+            if (state.role.canEdit && state.roster.isNotEmpty() && (state.cloudPending || state.cloudVersion == 0L)) {
+                updateCloud(plan)
+            }
+            log.prune(state.epoch, now() - EnvelopeLog.KEEP_MS)
         } catch (e: GroupMailboxGoneException) {
             // The group mailbox is gone or shut to this device: either the
             // group moved to a new secret, whose rekey is now in the inbox
@@ -311,7 +329,7 @@ class GroupClient(
      * Tells the team about this device, which signed in to an account that
      * is already in it: a certificate from the member's identity key, a
      * `device-add` on the group mailbox, and readers on the group mailbox and
-     * the inbox. A snapshot then arrives in the inbox.
+     * the inbox. The plan and roster then come from the team cloud.
      */
     private fun announceDevice() {
         val s = state
@@ -333,15 +351,22 @@ class GroupClient(
         )
     }
 
-    private suspend fun sendOwnChanges(plan: PlanData): Int {
+    /**
+     * Puts this phone's changes not yet sent into the outbox ([log]), as
+     * envelopes: sent to the group mailbox at the next online sync, and
+     * over Wi-Fi meanwhile.
+     *
+     * @return how many changes.
+     */
+    private suspend fun queueOwnChanges(plan: PlanData): Int {
         val local = plan.localChanges(state.sentUpToSeq)
         val date = local.weddingDate?.takeIf { it.stamp.wallMillis > state.weddingDateSent }
         val parts = chunk(local.changes)
         if (parts.isEmpty() && date != null) {
-            sendToGroup(ChangesPayload(emptyList(), date))
+            queueToGroup(ChangesPayload(emptyList(), date))
         }
         parts.forEachIndexed { index, part ->
-            sendToGroup(ChangesPayload(part, if (index == 0) date else null))
+            queueToGroup(ChangesPayload(part, if (index == 0) date else null))
         }
         update(
             state.copy(
@@ -364,12 +389,25 @@ class GroupClient(
 
     private suspend fun fetchGroup(plan: PlanData): Int {
         val secret = groupSecret
+        val epoch = state.epoch
         val reader = state.groupReader?.let { GroupCrypto.unb64(it, ID_BYTES) }
         var applied = 0
+        var gapChecked = false
         while (true) {
             val page = groupCall { api.fetch(key, secret.mailboxId, state.groupAfter) }
+            val first = page.messages.firstOrNull()
+            if (!gapChecked && first != null && state.groupAfter > 0 && first.seq > state.groupAfter + 1) {
+                // Messages this device never fetched have expired (R11.9b):
+                // the team cloud has what they changed.
+                gapChecked = true
+                update(state.copy(cloudToLoad = true))
+                applied += loadCloud(plan)
+            }
             for (message in page.messages) {
-                applied += handle(plan, message.body, viaInbox = false)
+                // One that came over Wi-Fi first was applied then ("The log").
+                val logged = log.entry(EnvelopeLog.idOf(message.body))
+                if (logged?.received != true) applied += handle(plan, message.body, viaInbox = false)
+                log.add(message.body, epoch, now(), onMailbox = true)
                 // A rekey can't arrive here, but a snapshot after one can
                 // carry on into the next page safely: stop if the epoch moved.
                 if (state.secret?.mailboxId?.contentEquals(secret.mailboxId) != true) return applied
@@ -457,6 +495,7 @@ class GroupClient(
                 val own = payload.changes.filter { it.stamp.deviceId == opened.deviceId }
                 val date = payload.weddingDate?.takeIf { it.stamp.deviceId == opened.deviceId }
                 date?.let { update(state.copy(weddingDateSent = maxOf(state.weddingDateSent, it.stamp.wallMillis))) }
+                noteSeen(own)
                 plan.apply(own, date)
             }
             is SnapshotPayload -> {
@@ -480,16 +519,37 @@ class GroupClient(
                 if (viaInbox) applyRekey(sender, payload, plan)
                 0
             }
-            // Kept for passing on over Wi-Fi, which comes with Wi-Fi sync (R13.5c).
-            is RekeyBundlePayload -> 0
+            // Kept for passing on over Wi-Fi to a member who missed their rekey (R13.5c).
+            is RekeyBundlePayload -> {
+                if (!viaInbox && sender.role == Role.Partner && payload.epoch == state.epoch) {
+                    update(state.copy(rekeyBundle = payload))
+                }
+                0
+            }
+            // A partner restored a backup: the plan is replaced from the team cloud, loaded online (R11.7f).
+            is RestorePayload -> {
+                if (!viaInbox && sender.role == Role.Partner) {
+                    update(state.copy(cloudToLoad = true, restoredDay = payload.day))
+                }
+                0
+            }
         }
+    }
+
+    // The largest stamp applied from the group, for the Wi-Fi hello.
+    private fun noteSeen(changes: List<ItemChange>) {
+        val newest = changes.maxOfOrNull { it.stamp } ?: return
+        val seen = state.lastSeen
+        if (seen == null || newest > seen) update(state.copy(lastSeen = newest))
     }
 
     private suspend fun applySnapshotPlan(payload: SnapshotPayload, plan: PlanData): Int {
         payload.weddingDate?.let {
             update(state.copy(weddingDateSent = maxOf(state.weddingDateSent, it.stamp.wallMillis)))
         }
-        return plan.apply(payload.changes, payload.weddingDate).also { updatePartnerName(plan) }
+        val changes = payload.allChanges
+        noteSeen(changes)
+        return plan.apply(changes, payload.weddingDate).also { updatePartnerName(plan) }
     }
 
     /**
@@ -549,7 +609,6 @@ class GroupClient(
                 update(state.copy(roster = state.roster.map {
                     if (it.id == sender.id) it.copy(devices = it.devices.filterNot { d -> d.id == device.id } + device) else it
                 }))
-                if (shouldSendSnapshotFor(sender.id, device.id)) state.member(sender.id)?.let { sendSnapshot(it, plan) }
             }
             RosterPayload.DEVICE_REMOVE -> {
                 // The member's own other device, or a partner's for a device the server no longer lists.
@@ -563,17 +622,6 @@ class GroupClient(
             }
         }
     }
-
-    /**
-     * After a `device-add`, every other device that can edit sends the plan
-     * to the member's inbox: the member's own devices, the partners' and the
-     * coordinator's. Waiting on one chosen device could wait forever: a
-     * reinstalled app's old install stays in the roster but never syncs.
-     * The new device keeps the first snapshot it trusts; later ones change
-     * nothing it already has.
-     */
-    private fun shouldSendSnapshotFor(memberId: String, newDevice: String): Boolean =
-        newDevice != state.deviceId && (memberId == state.myId || state.role.canEdit)
 
     private fun applyInviteMessage(invite: InvitePayload) {
         val others = state.invites.filterNot { it.id == invite.id }
@@ -646,7 +694,7 @@ class GroupClient(
     suspend fun removeMember(memberId: String, plan: PlanData) = mutex.withLock {
         if (state.role != Role.Partner) throw InviteNotAllowedException(InviteNotAllowedException.Reason.NotAllowed)
         require(memberId != state.myId) { "To leave, use leave()" }
-        // Up to date first, so the snapshot for the new mailbox is complete.
+        // Up to date first, so the team cloud for the new mailbox is complete.
         syncLocked(plan)
         if (state.removed || state.removal != null) return@withLock
         val target = state.member(memberId) ?: return@withLock
@@ -702,7 +750,7 @@ class GroupClient(
 
     /**
      * The other accounts the server lists on the team's group mailbox, for a
-     * device still waiting for its first snapshot: whoever might yet have
+     * device that found no team cloud to load: whoever might yet have
      * the plan. Their usernames come from the server, not the roster, which
      * this device doesn't have.
      */
@@ -826,29 +874,53 @@ class GroupClient(
 
             // 4. This device moves to the new epoch.
             r = r.copy(switched = true)
+            val old = state
             update(
-                state.copy(
+                old.copy(
                     groupSecret = r.secret,
                     epoch = r.epoch,
                     roster = r.roster,
-                    groupReader = r.readers[state.myId]?.get(state.deviceId),
+                    groupReader = r.readers[old.myId]?.get(old.deviceId),
                     groupAfter = 0,
                     invites = emptyList(),
-                    left = state.left - r.removed.toSet(),
-                    removal = r
+                    left = old.left - r.removed.toSet(),
+                    removal = r,
+                    cloudVersion = 0,
+                    cloudPending = true,
+                    cloudToLoad = false,
+                    earlierSecrets = old.earlierSecrets + EarlierSecret(old.epoch, r.oldSecret, old.roster),
+                    previousSecret = r.oldSecret,
+                    previousUntil = now() + EnvelopeLog.KEEP_MS,
+                    rekeyBundle = null
                 )
             )
+            log.prune(state.epoch, now() - EnvelopeLog.KEEP_MS)
         }
 
-        // 5. The plan and the rekeys on the new mailbox; this phone's open invites again.
+        // 5. The team cloud for the new epoch on the new mailbox, and the
+        // old mailbox's backups moved there (R11.7d); the removed member
+        // can read neither.
+        if (!r.cloudUploaded) {
+            if (!updateCloud(plan)) throw IOException("The team cloud couldn't be uploaded")
+            save(r.copy(cloudUploaded = true))
+        }
+        if (!r.cloudMoved) {
+            try {
+                api.moveCloud(key, newSecret.mailboxId, oldSecret.mailboxId)
+            } catch (e: ServerException) {
+                // The old mailbox is already gone (step 6 ran before): nothing to move.
+                if (e.status != 404) throw e
+            }
+            save(r.copy(cloudMoved = true))
+        }
+        // The rekeys on the new mailbox, for passing on over Wi-Fi; this phone's open invites again.
         if (!r.announced) {
-            snapshotPayloads(plan).forEach(::sendToGroup)
-            sendToGroup(
-                RekeyBundlePayload(
-                    r.epoch,
-                    r.rekeys.filterValues { it.isNotEmpty() }.map { (id, body) -> SealedRekey(id, body) }
-                )
+            val bundle = RekeyBundlePayload(
+                r.epoch,
+                r.rekeys.filterValues { it.isNotEmpty() }.map { (id, body) -> SealedRekey(id, body) }
             )
+            sendToGroup(bundle)
+            update(state.copy(rekeyBundle = bundle))
             announceMyInvites()
             replaceInboxSendKey()
             save(r.copy(announced = true))
@@ -875,8 +947,9 @@ class GroupClient(
         }
         val reader = rekey.readers[state.deviceId]?.let { runCatching { GroupCrypto.unb64(it, ID_BYTES) }.getOrNull() }
             ?: GroupCrypto.randomBytes(ID_BYTES).also { api.addReader(key, newSecret.mailboxId, it) }
+        val old = state
         update(
-            state.copy(
+            old.copy(
                 groupSecret = rekey.secret,
                 epoch = rekey.epoch,
                 roster = rekey.roster,
@@ -884,19 +957,40 @@ class GroupClient(
                 groupReader = GroupCrypto.b64(reader),
                 groupAfter = 0,
                 invites = emptyList(),
-                left = state.left.filter { id -> rekey.roster.any { it.id == id } }
+                left = old.left.filter { id -> rekey.roster.any { it.id == id } },
+                // The new mailbox's team cloud is loaded at the next online sync (R11.7c).
+                cloudVersion = 0,
+                cloudPending = false,
+                cloudToLoad = true,
+                // A partner keeps the old secret while a backup from its epoch exists (R11.7g).
+                earlierSecrets = if (me.role == Role.Partner && old.groupSecret != null) {
+                    old.earlierSecrets + EarlierSecret(old.epoch, old.groupSecret, old.roster)
+                } else {
+                    emptyList()
+                },
+                earlierCheckedAt = 0,
+                previousSecret = old.groupSecret,
+                previousUntil = now() + EnvelopeLog.KEEP_MS,
+                rekeyBundle = null,
+                rekeyFollowUp = true
             )
         )
+        log.prune(state.epoch, now() - EnvelopeLog.KEEP_MS)
         // Changes sent to the old mailbox may not have reached the remover:
         // send this device's from the last 30 days again (duplicates are harmless).
         if (state.role.canEdit) {
             val since = now() - RESEND_MS
             val recent = plan.localChanges(0).changes.filter { it.stamp.wallMillis >= since }
-            chunk(recent).forEach { sendToGroup(ChangesPayload(it)) }
+            chunk(recent).forEach { queueToGroup(ChangesPayload(it)) }
         }
+        updatePartnerName(plan)
+    }
+
+    // The rest of moving to a new epoch, online.
+    private fun followUpRekey() {
         announceMyInvites()
         replaceInboxSendKey()
-        updatePartnerName(plan)
+        update(state.copy(rekeyFollowUp = false))
     }
 
     /**
@@ -982,47 +1076,265 @@ class GroupClient(
         GroupCrypto.decrypt(mine.inviteSecret.key, request).fromJsonBytes(JoinRequest.serializer())
 
     // The rest of approving, once the server has the approval: tell the
-    // group, send the joiner the plan, close the invite.
+    // group, update the team cloud so its roster has the joiner, close the invite.
     private suspend fun finishApproval(mine: MyInvite, plan: PlanData) {
         val member = mine.member ?: return
         sendToGroup(RosterPayload.of(RosterPayload.ADD, member))
-        sendSnapshot(member, plan)
+        markCloudPending()
+        updateCloud(plan)
         closeInvite(mine)
     }
 
-    /** Sends [member] the whole plan and roster in its inbox, so it needn't wait for history. */
-    private suspend fun sendSnapshot(member: Member, plan: PlanData) {
-        val inboxId = member.inboxId?.let { GroupCrypto.unb64(it, 32) } ?: return
-        val sendKey = member.inboxSendKey?.let { GroupCrypto.unb64(it, 32) } ?: return
-        for (payload in snapshotPayloads(plan)) {
-            val body = Envelopes.forInbox(
-                encodePayload(payload), state.signer, state.epoch, inboxId, GroupCrypto.unb64(member.agreementPub)
-            )
-            api.send(sendKey, inboxId, body)
-        }
+    /** The whole plan and roster: the team cloud's content. */
+    internal suspend fun snapshotPayload(plan: PlanData): SnapshotPayload {
+        val snapshot = plan.snapshot()
+        return SnapshotPayload.of(state.group, state.epoch, state.roster, snapshot.changes, snapshot.weddingDate)
     }
 
-    /** The whole plan and roster, in parts small enough for one message each. */
-    private suspend fun snapshotPayloads(plan: PlanData): List<SnapshotPayload> {
-        val snapshot = plan.snapshot()
-        val parts = chunk(snapshot.changes).ifEmpty { listOf(emptyList()) }
-        return parts.mapIndexed { index, part ->
-            SnapshotPayload(
-                group = state.group,
-                epoch = state.epoch,
-                roster = state.roster,
-                changes = part,
-                weddingDate = if (index == 0) snapshot.weddingDate else null,
-                part = index + 1,
-                parts = parts.size
-            )
-        }
+    /** [payload] as an envelope on the group mailbox of the current epoch. */
+    internal fun groupEnvelope(payload: Payload): ByteArray {
+        val secret = groupSecret
+        return Envelopes.forMailbox(encodePayload(payload), state.signer, state.epoch, secret.mailboxId, secret.encryptKey)
     }
 
     private fun sendToGroup(payload: Payload) {
         val secret = groupSecret
-        val body = Envelopes.forMailbox(encodePayload(payload), state.signer, state.epoch, secret.mailboxId, secret.encryptKey)
+        val body = groupEnvelope(payload)
         groupCall { api.send(key, secret.mailboxId, body) }
+        log.add(body, state.epoch, now(), mine = true, onMailbox = true)
+    }
+
+    /** Puts [payload] in the outbox, for the group mailbox at the next online sync and for Wi-Fi meanwhile. */
+    private fun queueToGroup(payload: Payload) {
+        log.add(groupEnvelope(payload), state.epoch, now(), mine = true)
+    }
+
+    /**
+     * Sends the envelopes waiting in the outbox, exactly as they are: with
+     * [mineOnly], this phone's own; otherwise also those it received over Wi-Fi.
+     *
+     * @return how many were sent.
+     */
+    private fun sendWaiting(mineOnly: Boolean): Int {
+        val secret = groupSecret
+        var sent = 0
+        for (entry in log.waiting(state.epoch, mineOnly)) {
+            val body = log.body(entry.id) ?: continue
+            groupCall { api.send(key, secret.mailboxId, body) }
+            log.markOnMailbox(entry.id)
+            sent++
+        }
+        return sent
+    }
+
+    private fun markCloudPending() {
+        if (!state.cloudPending) update(state.copy(cloudPending = true))
+    }
+
+    // ---- The team cloud (R11.7) ----
+
+    /**
+     * Loads the team cloud and merges it into the plan by stamp, then clears
+     * [GroupState.cloudToLoad] (R11.7c). A copy that can't be checked yet
+     * (signed by a member this device hasn't heard of) is tried again after
+     * the group mailbox. With no copy yet, a partner's or the coordinator's
+     * device uploads one; other devices keep looking.
+     *
+     * @return how many items changed.
+     */
+    private suspend fun loadCloud(plan: PlanData): Int {
+        val copy = groupCall { api.getCloud(key, groupSecret.mailboxId) }
+        if (copy == null) {
+            if (state.role.canEdit && state.roster.isNotEmpty()) update(state.copy(cloudToLoad = false))
+            return 0
+        }
+        val applied = mergeCloud(copy, plan) ?: return 0
+        update(state.copy(cloudToLoad = false, cloudVersion = copy.version))
+        return applied
+    }
+
+    /**
+     * Merges a copy of the team cloud into the plan, after checking it
+     * ("Format"). A device with only the keyring (no roster yet) trusts the
+     * copy's own roster if it lists this member with this device's identity
+     * keys and a partner's or coordinator's device it certifies signed it.
+     *
+     * @return how many items changed, or null if the copy wasn't used.
+     */
+    private suspend fun mergeCloud(copy: CloudApi.CloudCopy, plan: PlanData): Int? {
+        val s = state
+        if (copy.epoch != s.epoch) return null
+        val opened = try {
+            TeamCloud.open(copy.body, groupSecret)
+        } catch (e: GroupProtocolException) {
+            return null
+        }
+        val snapshot = opened.snapshot
+        if (snapshot.group.method != s.group.method) return null
+        if (s.roster.isEmpty()) {
+            val me = snapshot.roster.firstOrNull { it.id == s.myId } ?: return null
+            if (me.signingPub != s.signingPublic || me.agreementPub != s.agreementPublic) return null
+            if (!opened.signedByEditorIn(snapshot.roster)) return null
+            update(state.copy(roster = snapshot.roster, role = me.role))
+            plan.fillMyName(me.name)
+        } else {
+            if (!opened.signedByEditorIn(s.roster)) return null
+            // Members added that this device hasn't heard of yet.
+            val known = s.roster.map { it.id }.toSet()
+            val added = snapshot.roster.filter { it.id !in known && it.id !in s.left }
+            if (added.isNotEmpty()) update(state.copy(roster = state.roster + added))
+        }
+        return applySnapshotPlan(snapshot, plan)
+    }
+
+    /**
+     * Uploads the team cloud from this device's plan, which holds every
+     * change it has fetched ("Keeping it up to date"). On `409` it merges the
+     * newer copy and tries again. If it can't (offline), the pending flag
+     * stays for the next sync.
+     *
+     * @return true if the team cloud now has this device's plan.
+     */
+    private suspend fun updateCloud(plan: PlanData): Boolean {
+        if (!state.role.canEdit || state.roster.isEmpty()) return false
+        markCloudPending()
+        repeat(CLOUD_ATTEMPTS) {
+            val secret = groupSecret
+            val body = TeamCloud.seal(snapshotPayload(plan), state.signer, state.epoch, secret)
+            try {
+                val version = groupCall { api.putCloud(key, secret.mailboxId, body, state.cloudVersion, state.epoch) }
+                update(state.copy(cloudVersion = version, cloudPending = false))
+                return true
+            } catch (e: ServerException) {
+                // Too large (413) stays pending; a changed copy (409) is merged below.
+                if (!e.isConflict) return if (e.status == 413) false else throw e
+            } catch (e: GroupMailboxGoneException) {
+                throw e
+            } catch (e: IOException) {
+                return false // no connection: tried again at the next sync
+            }
+            val copy = try {
+                groupCall { api.getCloud(key, secret.mailboxId) }
+            } catch (e: GroupMailboxGoneException) {
+                throw e
+            } catch (e: ServerException) {
+                throw e
+            } catch (e: IOException) {
+                return false
+            }
+            // A copy this device can't check is replaced by its own.
+            copy?.let { mergeCloud(it, plan) }
+            update(state.copy(cloudVersion = copy?.version ?: 0))
+        }
+        return false
+    }
+
+    /** The team cloud's daily backups, newest first (R11.7f). */
+    suspend fun cloudBackups(): List<CloudApi.CloudBackup> = mutex.withLock {
+        groupCall { api.listCloudBackups(key, groupSecret.mailboxId) }
+    }
+
+    /** True if this device has the group secret that opens [backup]: its epoch's, now or kept (R11.7g). */
+    fun canOpen(backup: CloudApi.CloudBackup): Boolean =
+        backup.epoch == state.epoch || state.earlierSecrets.any { it.epoch == backup.epoch }
+
+    /**
+     * Restores a team cloud backup for the whole team ("Restoring a
+     * backup", R11.7f). Only a partner can; the app first says that it
+     * replaces the plan for everyone, and asks to confirm.
+     *
+     * @throws RestoreException if the backup can't be opened or checked; nothing changed.
+     * @throws InviteNotAllowedException if this member isn't a partner.
+     */
+    suspend fun restoreBackup(backup: CloudApi.CloudBackup, plan: PlanData) = mutex.withLock {
+        if (state.role != Role.Partner) throw InviteNotAllowedException(InviteNotAllowedException.Reason.NotAllowed)
+        // Up to date first, so every item now in the plan gets its tombstone.
+        syncLocked(plan)
+        if (state.removed) return@withLock
+        val (secret, roster) = if (backup.epoch == state.epoch) {
+            groupSecret to state.roster
+        } else {
+            val earlier = state.earlierSecrets.firstOrNull { it.epoch == backup.epoch }
+                ?: throw RestoreException(RestoreException.Reason.NoKey)
+            GroupSecret(GroupCrypto.unb64(earlier.secret, SECRET_BYTES)) to earlier.roster
+        }
+        // 1. Download, open with that epoch's secret, and check the signer against that epoch's roster.
+        val copy = groupCall { api.downloadCloudBackup(key, groupSecret.mailboxId, backup.id) }
+        val opened = try {
+            TeamCloud.open(copy.body, secret)
+        } catch (e: GroupProtocolException) {
+            throw RestoreException(RestoreException.Reason.Unreadable)
+        }
+        if (opened.epoch != backup.epoch || !opened.signedByEditorIn(roster)) {
+            throw RestoreException(RestoreException.Reason.Unreadable)
+        }
+
+        // 2. The restored plan, with fresh stamps that win on every device:
+        // every item in the backup, and a tombstone for each current item it lacks.
+        val current = plan.snapshot()
+        val deviceId = plan.deviceId()
+        val newest = (current.changes + opened.snapshot.allChanges).maxOfOrNull { it.stamp.wallMillis } ?: 0
+        val newestDate = maxOf(current.weddingDate?.stamp?.wallMillis ?: 0, opened.snapshot.weddingDate?.stamp?.wallMillis ?: 0)
+        val stamp = Stamp(maxOf(now(), newest + 1, newestDate + 1), 0, deviceId)
+        val fromBackup = opened.snapshot.allChanges.associateBy { it.table to it.key }
+        val restored = fromBackup.values.map { it.copy(stamp = stamp) } +
+                current.changes
+                    .filter { !it.deleted && (it.table to it.key) !in fromBackup }
+                    .map { ItemChange(ItemChange.OP_DELETE, it.table, it.key, stamp) }
+        val date = (opened.snapshot.weddingDate ?: current.weddingDate)?.copy(stamp = stamp)
+        // Tombstones the backup doesn't have are kept, so deleted items stay deleted.
+        val keptTombstones = current.changes.filter { it.deleted && (it.table to it.key) !in fromBackup }
+        val snapshot = SnapshotPayload.of(state.group, state.epoch, state.roster, restored + keptTombstones, date)
+
+        // 3. Encrypted for the current epoch, it replaces the team cloud.
+        val body = TeamCloud.seal(snapshot, state.signer, state.epoch, groupSecret)
+        var version: Long? = null
+        repeat(CLOUD_ATTEMPTS) {
+            if (version != null) return@repeat
+            try {
+                version = groupCall {
+                    api.restoreCloud(key, groupSecret.mailboxId, body, state.cloudVersion, state.epoch, backup.id)
+                }
+            } catch (e: ServerException) {
+                if (!e.isConflict) throw e
+                // Changed meanwhile: the restore replaces it all the same.
+                update(state.copy(cloudVersion = groupCall { api.getCloud(key, groupSecret.mailboxId) }?.version ?: 0))
+            }
+        }
+        val restoredVersion = version ?: throw ServerException(409)
+        update(state.copy(cloudVersion = restoredVersion, cloudPending = false))
+        plan.apply(restored, date)
+        noteSeen(restored)
+
+        // 4. Everyone else loads it.
+        sendToGroup(RestorePayload(backup.day, restoredVersion))
+    }
+
+    /** The day of the backup a partner restored, once, for the app to say so. */
+    suspend fun takeRestoredDay(): String? = mutex.withLock {
+        state.restoredDay?.also { update(state.copy(restoredDay = null)) }
+    }
+
+    /**
+     * Drops earlier group secrets that no team cloud backup needs any more
+     * (R11.7g): after each new epoch, and once a day. Only once the server
+     * keeps its full set of backups, none from an epoch, is that epoch's
+     * surely gone; until then, its secret stays.
+     */
+    private fun checkEarlierSecrets() {
+        val t = now()
+        if (state.earlierSecrets.isEmpty()) {
+            update(state.copy(earlierCheckedAt = t))
+            return
+        }
+        val backups = groupCall { api.listCloudBackups(key, groupSecret.mailboxId) }
+        val epochs = backups.map { it.epoch }.toSet()
+        val keep = if (backups.size >= CLOUD_BACKUPS_KEPT) {
+            state.earlierSecrets.filter { it.epoch in epochs }
+        } else {
+            state.earlierSecrets
+        }
+        update(state.copy(earlierSecrets = keep, earlierCheckedAt = t))
     }
 
     private fun replaceInvite(mine: MyInvite) {
@@ -1058,6 +1370,11 @@ class GroupClient(
         const val INVITE_TTL_MS = 72 * 3_600_000L
         /** After a new group secret, a member sends its changes from this long ago again. */
         private const val RESEND_MS = 30 * 24 * 3_600_000L
+        private const val DAY_MS = 24 * 3_600_000L
+        /** Tries to update the team cloud when it keeps changing meanwhile. */
+        private const val CLOUD_ATTEMPTS = 3
+        /** The server keeps a team cloud's 3 newest daily backups (cloudBackupsKept). */
+        private const val CLOUD_BACKUPS_KEPT = 3
         /** The most payload bytes in one message; a server message is at most 4 MiB, and base64 adds a third. */
         private const val MAX_PART_BYTES = 2_000_000
 
@@ -1092,7 +1409,7 @@ class GroupClient(
          * on each. The caller then adds the team to the keyring.
          *
          * @param sentUpToSeq this device's current change number: its plan
-         *   reaches joiners in their snapshot, so it isn't sent again.
+         *   reaches joiners in the team cloud, so it isn't sent again.
          */
         fun createServerGroup(account: AccountState, name: String, sentUpToSeq: Long, now: Long = System.currentTimeMillis()): GroupState {
             val api = CloudApi(account.server)
@@ -1136,7 +1453,9 @@ class GroupClient(
                 roster = listOf(me),
                 groupReader = GroupCrypto.b64(groupReader),
                 inboxReader = GroupCrypto.b64(inboxReader),
-                sentUpToSeq = sentUpToSeq
+                sentUpToSeq = sentUpToSeq,
+                // The first team cloud (base 0) goes up at the first sync, with the plan.
+                cloudPending = true
             )
         }
 
@@ -1144,7 +1463,7 @@ class GroupClient(
          * The team [team] from the keyring, on a device that just signed in
          * to an account already in it ("Signing in on a new device"). It has
          * no roster yet: at its first sync it sends `device-add`, and the
-         * plan and roster then come in a snapshot to the member's inbox.
+         * plan and roster then come from the team cloud (R12.4b).
          */
         fun fromKeyring(account: AccountState, team: KeyringTeam): GroupState {
             val identity = account.keyring.identity
@@ -1165,7 +1484,9 @@ class GroupClient(
                 groupSecret = team.secret,
                 epoch = team.epoch,
                 deviceAnnounced = false,
-                inKeyring = true
+                inKeyring = true,
+                cloudToLoad = true,
+                earlierSecrets = if (team.role == Role.Partner) team.earlierSecrets else emptyList()
             )
         }
 
@@ -1195,6 +1516,16 @@ class GroupMailboxGoneException(val status: Int) : IOException("The group mailbo
 
 /** This device was signed out of its account: the server no longer knows its key (R12.4e). */
 class DeviceSignedOutException : IOException("This device was signed out")
+
+/** A team cloud backup couldn't be restored; nothing changed (R10.3, R10.4). */
+class RestoreException(val reason: Reason) : Exception(reason.name) {
+    enum class Reason {
+        /** The group secret of the backup's epoch is no longer kept. */
+        NoKey,
+        /** It doesn't decrypt, or isn't signed by a partner's or the coordinator's device. */
+        Unreadable
+    }
+}
 
 /** This member may not make that invite. */
 class InviteNotAllowedException(val reason: Reason) : Exception(reason.name) {
