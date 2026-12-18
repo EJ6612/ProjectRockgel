@@ -76,24 +76,13 @@ enum class AutoBackupFrequency { Off, Daily, Weekly }
  *   Storage Access Framework tree URI; null if none was chosen.
  * @property lastAutoBackupAt when the last automatic backup finished, ISO-8601 in UTC.
  * @property lastAutoBackupFailed true if the most recent automatic backup failed.
- * @property cloudBackupOn cloud backup to the account's server (SRS R11.7a):
- *   off unless the user turns it on. While off, the app never contacts the
- *   server for backups by itself.
- * @property cloudBackupFrequency how often automatic cloud backups run;
- *   Off means only when the user taps Back up now.
- * @property lastCloudBackupAt when the last cloud backup finished, ISO-8601 in UTC.
- * @property lastCloudBackupFailed true if the most recent automatic cloud backup failed.
  */
 data class BackupPreferences(
     val encrypt: Boolean = true,
     val autoBackupFolder: String? = null,
     val autoBackupFrequency: AutoBackupFrequency = AutoBackupFrequency.Off,
     val lastAutoBackupAt: String? = null,
-    val lastAutoBackupFailed: Boolean = false,
-    val cloudBackupOn: Boolean = false,
-    val cloudBackupFrequency: AutoBackupFrequency = AutoBackupFrequency.Daily,
-    val lastCloudBackupAt: String? = null,
-    val lastCloudBackupFailed: Boolean = false
+    val lastAutoBackupFailed: Boolean = false
 )
 
 /**
@@ -141,13 +130,13 @@ class UserPreferencesRepository private constructor(
         val AUTO_BACKUP_FREQUENCY = stringPreferencesKey("auto_backup_frequency")
         val LAST_AUTO_BACKUP_AT = stringPreferencesKey("last_auto_backup_at")
         val LAST_AUTO_BACKUP_FAILED = booleanPreferencesKey("last_auto_backup_failed")
-        // Cloud backups (SRS R11.7).
+        // The account cloud backups of earlier versions, replaced by the team
+        // cloud (SRS R11.7): removed by forgetOldSettings.
         val CLOUD_BACKUP_ON = booleanPreferencesKey("cloud_backup_on")
         val CLOUD_BACKUP_FREQUENCY = stringPreferencesKey("cloud_backup_frequency")
         val LAST_CLOUD_BACKUP_AT = stringPreferencesKey("last_cloud_backup_at")
         val LAST_CLOUD_BACKUP_FAILED = booleanPreferencesKey("last_cloud_backup_failed")
-
-        // Whether a phone in an online wedding team also syncs over local Wi-Fi (SRS R13).
+        // Earlier versions' switch for Wi-Fi sync in a team, which now needs none (SRS R13).
         val WIFI_SYNC_WITH_TEAM = booleanPreferencesKey("wifi_sync_with_team")
     }
 
@@ -197,27 +186,10 @@ class UserPreferencesRepository private constructor(
                 autoBackupFrequency = AutoBackupFrequency.entries
                     .firstOrNull { it.name == frequencyName } ?: AutoBackupFrequency.Off,
                 lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP_AT],
-                lastAutoBackupFailed = prefs[Keys.LAST_AUTO_BACKUP_FAILED] ?: false,
-                cloudBackupOn = prefs[Keys.CLOUD_BACKUP_ON] ?: false,
-                cloudBackupFrequency = AutoBackupFrequency.entries
-                    .firstOrNull { it.name == prefs[Keys.CLOUD_BACKUP_FREQUENCY] } ?: AutoBackupFrequency.Daily,
-                lastCloudBackupAt = prefs[Keys.LAST_CLOUD_BACKUP_AT],
-                lastCloudBackupFailed = prefs[Keys.LAST_CLOUD_BACKUP_FAILED] ?: false
+                lastAutoBackupFailed = prefs[Keys.LAST_AUTO_BACKUP_FAILED] ?: false
             )
         }
         .distinctUntilChanged()
-
-    /**
-     * Whether a phone in an online wedding team also shows Wi-Fi sync with
-     * the partner's phone (SRS R13): off until the user turns it on.
-     */
-    val wifiSyncWithTeam: Flow<Boolean> = preferences
-        .map { prefs -> prefs[Keys.WIFI_SYNC_WITH_TEAM] ?: false }
-        .distinctUntilChanged()
-
-    suspend fun setWifiSyncWithTeam(on: Boolean) {
-        dataStore.edit { prefs -> prefs[Keys.WIFI_SYNC_WITH_TEAM] = on }
-    }
 
     /**
      * The profile and when its wedding date last changed (0 if it never
@@ -315,35 +287,14 @@ class UserPreferencesRepository private constructor(
         dataStore.edit { prefs -> prefs[Keys.AUTO_BACKUP_FREQUENCY] = frequency.name }
     }
 
-    /** Turns cloud backup on or off (SRS R11.7a). */
-    suspend fun setCloudBackupOn(on: Boolean) {
+    /** Removes the settings of features earlier versions had and this one doesn't. */
+    suspend fun forgetOldSettings() {
         dataStore.edit { prefs ->
-            prefs[Keys.CLOUD_BACKUP_ON] = on
-            if (!on) prefs.remove(Keys.LAST_CLOUD_BACKUP_FAILED)
-        }
-    }
-
-    suspend fun setCloudBackupFrequency(frequency: AutoBackupFrequency) {
-        dataStore.edit { prefs -> prefs[Keys.CLOUD_BACKUP_FREQUENCY] = frequency.name }
-    }
-
-    /** Forgets when the latest cloud backup was: it was another account's, now signed out. */
-    suspend fun clearCloudBackupRecord() {
-        dataStore.edit { prefs ->
+            prefs.remove(Keys.CLOUD_BACKUP_ON)
+            prefs.remove(Keys.CLOUD_BACKUP_FREQUENCY)
             prefs.remove(Keys.LAST_CLOUD_BACKUP_AT)
             prefs.remove(Keys.LAST_CLOUD_BACKUP_FAILED)
-        }
-    }
-
-    /** Records how the latest cloud backup went: when it finished, or null if it failed. */
-    suspend fun recordCloudBackup(succeededAt: String?) {
-        dataStore.edit { prefs ->
-            if (succeededAt != null) {
-                prefs[Keys.LAST_CLOUD_BACKUP_AT] = succeededAt
-                prefs[Keys.LAST_CLOUD_BACKUP_FAILED] = false
-            } else {
-                prefs[Keys.LAST_CLOUD_BACKUP_FAILED] = true
-            }
+            prefs.remove(Keys.WIFI_SYNC_WITH_TEAM)
         }
     }
 

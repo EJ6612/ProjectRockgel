@@ -17,9 +17,6 @@ import dev.ej6612.projectrockgel.R
 import dev.ej6612.projectrockgel.backup.AutoBackupWorker
 import dev.ej6612.projectrockgel.backup.BackupData
 import dev.ej6612.projectrockgel.backup.BackupRepository
-import dev.ej6612.projectrockgel.backup.CloudBackupException
-import dev.ej6612.projectrockgel.backup.CloudBackupRepository
-import dev.ej6612.projectrockgel.backup.CloudBackupWorker
 import dev.ej6612.projectrockgel.backup.OpenedBackup
 import dev.ej6612.projectrockgel.backup.RestoreException
 import dev.ej6612.projectrockgel.backup.RestoreProblem
@@ -27,9 +24,10 @@ import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
 import dev.ej6612.projectrockgel.data.preferences.BackupPreferences
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.data.preferences.UserProfile
-import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.group.CloudApi
-import dev.ej6612.projectrockgel.sync.sharing.AccountManager
+import dev.ej6612.projectrockgel.sync.group.GroupState
+import dev.ej6612.projectrockgel.sync.group.Role
+import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -63,11 +61,12 @@ sealed interface RestoreState {
     data class Restored(val profile: UserProfile?) : RestoreState
 }
 
-/** The account's cloud backups, while the user picks one to restore (SRS R11.7c). */
+/** The team cloud's daily backups (SRS R11.7f). */
 sealed interface CloudList {
-    data object Closed : CloudList
+    /** No online wedding team, so no team cloud. */
+    data object NoTeam : CloudList
     data object Loading : CloudList
-    data class Loaded(val backups: List<CloudApi.BackupInfo>) : CloudList
+    data class Loaded(val backups: List<GroupSyncManager.TeamBackup>) : CloudList
     data class Failed(val message: String) : CloudList
 }
 
@@ -85,17 +84,17 @@ class BackupViewModel(
 
     private val repository = BackupRepository.getInstance(application)
     private val preferences = UserPreferencesRepository.getInstance(application)
-    private val cloud = CloudBackupRepository.getInstance(application)
+    private val team = GroupSyncManager.getInstance(application)
 
-    /** The signed-in account, which cloud backups need (SRS R11.7a); null if none. */
-    val account: StateFlow<AccountState?> = AccountManager.getInstance(application).account
+    /** This phone's wedding team, whose server keeps the team cloud (SRS R11.7); null if none. */
+    val group: StateFlow<GroupState?> = team.group
 
-    /** True while a cloud backup is uploading or the backups are being deleted. */
+    /** True while a partner's restore of a team cloud backup is under way. */
     var isCloudWorking by mutableStateOf(false)
         private set
 
-    /** The cloud backups to choose from, while restoring from the cloud. */
-    var cloudList by mutableStateOf<CloudList>(CloudList.Closed)
+    /** The team cloud's backups. */
+    var cloudList by mutableStateOf<CloudList>(CloudList.NoTeam)
         private set
 
     /** The backup settings; null until read. */
@@ -197,91 +196,47 @@ class BackupViewModel(
         }
     }
 
-    // ---- Cloud backups (SRS R11.7) ----
+    // ---- The team cloud (SRS R11.7) ----
 
-    /**
-     * Turns cloud backup on, after the user agreed to the consent screen
-     * (R14.5), and backs up at once; or turns it off. Off stops automatic
-     * cloud backups; the ones on the server stay until deleted.
-     */
-    fun setCloudBackupOn(on: Boolean) {
-        viewModelScope.launch {
-            preferences.setCloudBackupOn(on)
-            val frequency = preferences.backupPreferences.first().cloudBackupFrequency
-            CloudBackupWorker.schedule(application, on, frequency)
-            if (on) backUpToCloudNow()
-        }
-    }
+    /** True if this phone's member may restore a team cloud backup: partners only (R11.7f). */
+    fun canRestoreCloud(): Boolean = team.canRestoreBackups()
 
-    fun setCloudBackupFrequency(frequency: AutoBackupFrequency) {
-        viewModelScope.launch {
-            preferences.setCloudBackupFrequency(frequency)
-            CloudBackupWorker.schedule(application, preferences.backupPreferences.first().cloudBackupOn, frequency)
-        }
-    }
-
-    /** Uploads a cloud backup now (SRS R11.7b). */
-    fun backUpToCloudNow() {
-        if (isCloudWorking) return
-        isCloudWorking = true
-        viewModelScope.launch {
-            message = try {
-                cloud.backUpNow()
-                "Backed up to the cloud"
-            } catch (e: CloudBackupException) {
-                e.message
-            } finally {
-                isCloudWorking = false
-            }
-        }
-    }
-
-    /** Lists the account's cloud backups, to choose one to restore (SRS R11.7c). */
+    /** Lists the team cloud's backups; with no online team, there are none. */
     fun loadCloudBackups() {
+        val state = team.group.value
+        if (state == null || state.removed || state.group.server == null) {
+            cloudList = CloudList.NoTeam
+            return
+        }
         cloudList = CloudList.Loading
         viewModelScope.launch {
             cloudList = try {
-                CloudList.Loaded(cloud.list())
-            } catch (e: CloudBackupException) {
-                CloudList.Failed(e.message ?: "Couldn't list your cloud backups.")
+                CloudList.Loaded(team.cloudBackups())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CloudList.Failed("Couldn't get the team cloud's backups. Check your internet connection.")
             }
         }
     }
 
-    fun closeCloudList() {
-        cloudList = CloudList.Closed
-    }
-
-    /** Downloads the cloud backup [id] and restores it, as for a file (SRS R11.7c, R10). */
-    fun restoreFromCloud(id: String) {
-        if (restoreState == RestoreState.Working) return
-        cloudList = CloudList.Closed
-        restoreState = RestoreState.Working
-        viewModelScope.launch {
-            try {
-                val backup = cloud.open(id)
-                pendingBackup = backup
-                finishRestore(backup, typedCode = null)
-            } catch (e: RestoreException) {
-                fail(e.problem)
-            } catch (e: CloudBackupException) {
-                pendingBackup = null
-                restoreState = RestoreState.Idle
-                message = e.message
-            }
-        }
-    }
-
-    /** Deletes all of the account's cloud backups (SRS R11.7d). */
-    fun deleteAllCloudBackups() {
-        if (isCloudWorking) return
+    /**
+     * Restores [backup] for the whole team (SRS R11.7f), once a partner
+     * confirmed. A problem shows on the Sync and Wedding team screens'
+     * status, and here as a message.
+     */
+    fun restoreFromCloud(backup: CloudApi.CloudBackup) {
+        if (isCloudWorking || team.group.value?.role != Role.Partner) return
         isCloudWorking = true
         viewModelScope.launch {
-            message = try {
-                cloud.deleteAll()
-                "Your cloud backups were deleted"
-            } catch (e: CloudBackupException) {
-                e.message
+            try {
+                val ok = team.restoreBackup(backup)
+                message = if (ok) {
+                    "Restored the backup of ${backup.day} for the whole team"
+                } else {
+                    team.status.value.problem ?: "Couldn't restore that backup. Nothing was changed."
+                }
+                if (!ok) team.dismissProblem()
             } finally {
                 isCloudWorking = false
             }
@@ -359,7 +314,7 @@ class BackupViewModel(
             RestoreProblem.Damaged -> "This backup is damaged and can't be restored. Nothing was changed."
             RestoreProblem.WrongRecoveryCode -> "Wrong recovery code. Nothing was changed."
             RestoreProblem.WrongAccount ->
-                "This is a cloud backup of another account. Sign in to that account to restore it. Nothing was changed."
+                "This is a cloud backup from an older version of $appName, which can't be restored. Nothing was changed."
         }
     }
 

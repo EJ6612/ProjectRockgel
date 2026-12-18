@@ -6,7 +6,7 @@ import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
+import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import dev.ej6612.projectrockgel.sync.sharing.AccountStatus
@@ -28,9 +28,9 @@ class AccountViewModel(application: Application) : ViewModel() {
     /** The server to sign in to while signed out (R11.11a). */
     val chosenServer: StateFlow<String> = manager.chosenServer
 
-    /** True while cloud backup is on (SRS R11.7): the account then holds a copy of the plan. */
-    val cloudBackupOn: StateFlow<Boolean> = UserPreferencesRepository.getInstance(application).backupPreferences
-        .map { it.cloudBackupOn }
+    /** True while in an online wedding team, whose team cloud keeps the plan (SRS R11.7). */
+    val inTeam: StateFlow<Boolean> = GroupSyncManager.getInstance(application).group
+        .map { it != null && !it.removed && it.group.server != null }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     fun loadServerInfo() = manager.loadServerInfo()

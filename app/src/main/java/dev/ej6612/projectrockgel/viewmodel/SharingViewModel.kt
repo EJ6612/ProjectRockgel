@@ -13,6 +13,7 @@ import dev.ej6612.projectrockgel.sync.group.Role
 import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
+import dev.ej6612.projectrockgel.sync.sharing.TeamWifiStatus
 import kotlinx.coroutines.flow.StateFlow
 
 /** Drives the Sharing screen. The work itself is done by [GroupSyncManager]. */
@@ -55,7 +56,15 @@ class SharingViewModel(application: Application) : ViewModel() {
     fun checkJoin() = manager.checkJoin()
 
     fun cancelJoin() = manager.cancelJoin()
-    fun syncNow() = manager.syncNow()
+    fun syncNow() {
+        manager.syncNow()
+    }
+
+    /** Wi-Fi sync with the team's phones nearby, with no pairing (SRS R13). */
+    val wifiStatus: StateFlow<TeamWifiStatus> = manager.wifiStatus
+    fun syncOverWifi() = manager.syncOverWifi()
+    fun stopWifiSync() = manager.stopWifiSync()
+    fun dismissWifiResult() = manager.dismissWifiResult()
     fun removeMember(memberId: String) = manager.removeMember(memberId)
     fun leaveGroup() = manager.leaveGroup()
     suspend fun othersInWaitingTeam(): List<String>? = manager.othersInWaitingTeam()
