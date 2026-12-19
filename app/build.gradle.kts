@@ -18,8 +18,8 @@ android {
         // SRS R1.2: runs on Android 9 Pie (API 28) and later.
         minSdk = 28
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.4.32"
+        versionCode = 7
+        versionName = "0.4.33"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
