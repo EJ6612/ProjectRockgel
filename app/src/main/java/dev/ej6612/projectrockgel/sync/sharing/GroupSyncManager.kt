@@ -89,7 +89,7 @@ class GroupSyncManager private constructor(private val context: Context) {
 
     // One step at a time: the group's state is saved after every server call.
     private val steps = Mutex()
-    private var client: GroupClient? = null
+    @Volatile private var client: GroupClient? = null
 
     private val _status = MutableStateFlow(SharingStatus())
     val status: StateFlow<SharingStatus> = _status.asStateFlow()
@@ -125,6 +125,9 @@ class GroupSyncManager private constructor(private val context: Context) {
         _incomingLink.value = null
     }
 
+    // Synchronized: the Sync screen, the background sync and a Wi-Fi sync can
+    // all ask at once, and two clients would each keep their own copy of the log.
+    @Synchronized
     private fun clientFor(state: GroupState): GroupClient =
         client?.takeIf { it.state.myId == state.myId && it.state.group == state.group }
             ?: GroupClient(state, save = store::saveGroup, log = logFor(state)).also { client = it }
@@ -133,14 +136,21 @@ class GroupSyncManager private constructor(private val context: Context) {
     // this phone only. A new team starts with an empty one.
     private val logDir = File(context.noBackupFilesDir, "group-log")
 
+    // The one EnvelopeLog open on logDir, and the team it is for: a second
+    // one on the same folder would overwrite the first one's index.
+    private var openLog: Pair<String, EnvelopeLog>? = null
+
+    @Synchronized
     private fun logFor(state: GroupState): EnvelopeLog {
         val team = "${state.group.server}|${state.group.createdAt}|${state.myId}"
+        openLog?.takeIf { it.first == team }?.let { return it.second }
         val marker = File(context.noBackupFilesDir, "group-log.team")
-        val log = EnvelopeLog(logDir)
+        val log = openLog?.second ?: EnvelopeLog(logDir)
         if (runCatching { marker.readText() }.getOrNull() != team) {
             log.clear()
             marker.writeText(team)
         }
+        openLog = team to log
         return log
     }
 
@@ -399,7 +409,12 @@ class GroupSyncManager private constructor(private val context: Context) {
     private fun forgetTeamHere() {
         teamWifi.stop()
         store.clearGroup()
-        runCatching { EnvelopeLog(logDir).clear() }
+        runCatching { clearLog() }
+    }
+
+    @Synchronized
+    private fun clearLog() {
+        (openLog?.second ?: EnvelopeLog(logDir)).clear()
     }
 
     // ---- Wi-Fi sync with the team (R13), no pairing ----

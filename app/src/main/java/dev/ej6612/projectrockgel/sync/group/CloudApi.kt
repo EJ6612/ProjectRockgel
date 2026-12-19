@@ -544,7 +544,7 @@ class CloudApi(val server: String) {
     private fun Response.cloudCopy(): CloudCopy {
         val version = headers[CLOUD_VERSION_HEADER.lowercase()]?.toLongOrNull()
         val epoch = headers[CLOUD_EPOCH_HEADER.lowercase()]?.toLongOrNull()
-        if (version == null || epoch == null || epoch !in 1..0xFFFF_FFFFL) {
+        if (version == null || epoch == null || epoch !in 1..Int.MAX_VALUE.toLong()) {
             throw UnreadableAnswerException(IllegalStateException("No team cloud version or epoch"))
         }
         return CloudCopy(body, version, epoch.toInt())

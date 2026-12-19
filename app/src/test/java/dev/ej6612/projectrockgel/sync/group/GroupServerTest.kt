@@ -391,6 +391,12 @@ class GroupServerTest {
         assertTrue(!fresh.state.cloudToLoad)
         // Its device-add put the new device in the roster, on every phone.
         assertTrue(fresh.state.me!!.devices.any { it.id == freshAccount.deviceId })
+        // Bob's old install has the device-add; over Wi-Fi, Alice's phone refuses it
+        // (only the server vouches for a new device) and doesn't send it on either.
+        bob.sync(bobPlan)
+        wifiSync(alice, alicePlan, bob, bobPlan)
+        assertTrue(alice.state.member(bob.state.myId)!!.devices.none { it.id == freshAccount.deviceId })
+        assertTrue(alice.log.waiting(alice.state.epoch, mineOnly = false).none { !it.mine })
         alice.sync(alicePlan)
         assertTrue(alice.state.member(bob.state.myId)!!.devices.any { it.id == freshAccount.deviceId })
 

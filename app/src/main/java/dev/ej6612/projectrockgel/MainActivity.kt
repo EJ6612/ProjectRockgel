@@ -2,6 +2,7 @@
 
 package dev.ej6612.projectrockgel
 
+import android.annotation.SuppressLint
 import android.Manifest
 import android.app.Application
 import android.content.Intent
@@ -385,6 +386,9 @@ fun AppContent(pageToOpen: PageToOpen?, onPageOpened: () -> Unit) {
     // in the back stack. Linked items open on top of the current tab, so e.g.
     // opening a vendor from a checklist's page keeps Checklists highlighted,
     // and Back returns to the checklist.
+    // Navigation has no public way to watch the whole back stack; currentBackStack
+    // is restricted to its own library group, but stable since Navigation 2.6.
+    @SuppressLint("RestrictedApi")
     val backStack by navController.currentBackStack.collectAsState()
     val currentTab = backStack.lastOrNull { it.destination.route in TAB_ROUTES }
         ?.destination?.route

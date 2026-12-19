@@ -353,6 +353,7 @@ private fun WaitingToJoin(pending: PendingJoin, onCancel: () -> Unit) {
 
 @Composable
 private fun InGroup(group: GroupState, status: SharingStatus, viewModel: SharingViewModel) {
+    val account by viewModel.account.collectAsStateWithLifecycle()
     var showInvite by rememberSaveable { mutableStateOf(false) }
     var confirmLeave by rememberSaveable { mutableStateOf(false) }
     // The member id of the person to remove, while asking to confirm.
@@ -421,7 +422,7 @@ private fun InGroup(group: GroupState, status: SharingStatus, viewModel: Sharing
             group.group.server?.let { server ->
                 Text("Syncs through ${serverHost(server)}")
             }
-            viewModel.account.value?.takeIf { group.accountId != null }?.let { account ->
+            account?.takeIf { group.accountId != null }?.let { account ->
                 Text("Signed in as ${account.username}", style = MaterialTheme.typography.bodyMedium)
             }
             if (!group.role.canEdit) {

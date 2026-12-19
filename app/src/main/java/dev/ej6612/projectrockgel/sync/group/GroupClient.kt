@@ -743,8 +743,11 @@ class GroupClient(
                         continue
                     }
                     val result = handle(plan, body, viaInbox = false, viaWifi = true)
-                    // One not accepted over Wi-Fi is applied when it comes from the mailbox.
-                    log.add(body, epoch, now(), received = result != NOT_OVER_WIFI)
+                    // One not accepted over Wi-Fi is applied when it comes from the
+                    // mailbox. It is already there (the other phone fetched it), so
+                    // it isn't sent on: the server, not this phone, vouches for it.
+                    val refused = result == NOT_OVER_WIFI
+                    log.add(body, epoch, now(), received = !refused, onMailbox = refused)
                     applied += result.coerceAtLeast(0)
                 }
                 updateWifiName(outcome.member, outcome.name, plan)
