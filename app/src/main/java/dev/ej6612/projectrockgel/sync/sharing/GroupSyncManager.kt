@@ -6,11 +6,14 @@ import android.content.Context
 import dev.ej6612.projectrockgel.data.local.AppDatabase
 import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.sync.SyncEngine
+import dev.ej6612.projectrockgel.sync.SyncManager
 import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.group.Accounts
 import dev.ej6612.projectrockgel.sync.group.CloudApi
+import dev.ej6612.projectrockgel.sync.group.CloudRestoreException
 import dev.ej6612.projectrockgel.sync.group.DeviceSignedOutException
 import dev.ej6612.projectrockgel.sync.group.EndReason
+import dev.ej6612.projectrockgel.sync.group.EnvelopeLog
 import dev.ej6612.projectrockgel.sync.group.GroupClient
 import dev.ej6612.projectrockgel.sync.group.GroupJoin
 import dev.ej6612.projectrockgel.sync.group.GroupProtocolException
@@ -43,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
@@ -85,7 +89,7 @@ class GroupSyncManager private constructor(private val context: Context) {
 
     // One step at a time: the group's state is saved after every server call.
     private val steps = Mutex()
-    private var client: GroupClient? = null
+    @Volatile private var client: GroupClient? = null
 
     private val _status = MutableStateFlow(SharingStatus())
     val status: StateFlow<SharingStatus> = _status.asStateFlow()
@@ -121,9 +125,34 @@ class GroupSyncManager private constructor(private val context: Context) {
         _incomingLink.value = null
     }
 
+    // Synchronized: the Sync screen, the background sync and a Wi-Fi sync can
+    // all ask at once, and two clients would each keep their own copy of the log.
+    @Synchronized
     private fun clientFor(state: GroupState): GroupClient =
         client?.takeIf { it.state.myId == state.myId && it.state.group == state.group }
-            ?: GroupClient(state, save = store::saveGroup).also { client = it }
+            ?: GroupClient(state, save = store::saveGroup, log = logFor(state)).also { client = it }
+
+    // The envelope log ("The envelope log") of this phone's team, kept on
+    // this phone only. A new team starts with an empty one.
+    private val logDir = File(context.noBackupFilesDir, "group-log")
+
+    // The one EnvelopeLog open on logDir, and the team it is for: a second
+    // one on the same folder would overwrite the first one's index.
+    private var openLog: Pair<String, EnvelopeLog>? = null
+
+    @Synchronized
+    private fun logFor(state: GroupState): EnvelopeLog {
+        val team = "${state.group.server}|${state.group.createdAt}|${state.myId}"
+        openLog?.takeIf { it.first == team }?.let { return it.second }
+        val marker = File(context.noBackupFilesDir, "group-log.team")
+        val log = openLog?.second ?: EnvelopeLog(logDir)
+        if (runCatching { marker.readText() }.getOrNull() != team) {
+            log.clear()
+            marker.writeText(team)
+        }
+        openLog = team to log
+        return log
+    }
 
     private fun currentClient(): GroupClient? = store.group.value?.let(::clientFor)
 
@@ -227,7 +256,7 @@ class GroupSyncManager private constructor(private val context: Context) {
         val account = accounts.account.value ?: throw ProblemException("Sign in first.")
         client.abandon()
         accounts.saveAccount(Accounts.updateKeyring(account) { it.withoutTeam(state.group.server, state.myId) })
-        store.clearGroup()
+        forgetTeamHere()
         this.client = null
         _status.value = SharingStatus()
         if (state.role == Role.Partner) createGroupLocked()
@@ -353,7 +382,110 @@ class GroupSyncManager private constructor(private val context: Context) {
 
     // ---- Syncing (R11.4) ----
 
-    fun syncNow() = launchStep { syncOnce() }
+    /**
+     * Syncs with the server. Where it can't be reached, such as at a venue
+     * with no signal, the team's phones on the same Wi-Fi sync instead
+     * (R13.3b), if the app may use the local network.
+     */
+    fun syncNow() = scope.launch {
+        var offline = false
+        step {
+            try {
+                syncOnce()
+            } catch (e: IOException) {
+                // A server that answered, or a signed-out device, isn't a reason to try Wi-Fi.
+                if (e is ServerException || e is DeviceSignedOutException || !canUseWifi()) throw e
+                offline = true
+            }
+            Unit
+        }
+        if (offline) {
+            _status.update { it.copy(lastSyncChanges = null) }
+            syncOverWifi(offline = true)
+        }
+    }
+
+    // The team is gone from this phone: no more Wi-Fi syncs with it, and its envelopes go.
+    private fun forgetTeamHere() {
+        teamWifi.stop()
+        store.clearGroup()
+        runCatching { clearLog() }
+    }
+
+    @Synchronized
+    private fun clearLog() {
+        (openLog?.second ?: EnvelopeLog(logDir)).clear()
+    }
+
+    // ---- Wi-Fi sync with the team (R13), no pairing ----
+
+    private val teamWifi = TeamWifiSync(context, scope, plan) { currentClient()?.takeIf { !it.state.removed } }
+
+    /** What a Wi-Fi sync with the team is doing. */
+    val wifiStatus: StateFlow<TeamWifiStatus> = teamWifi.status
+
+    /** True if this app may use the local network (asked for on Android 17+). */
+    fun canUseWifi(): Boolean = SyncManager.getInstance(context).hasNetworkPermission()
+
+    /**
+     * Looks for the team's phones on this Wi-Fi for up to a minute, and
+     * syncs with each that is syncing too (R13.3). The others tap Sync over
+     * Wi-Fi, or Sync now with no signal, at about the same time.
+     */
+    fun syncOverWifi(offline: Boolean = false) {
+        if (store.group.value?.removed != false) return
+        teamWifi.start(offline) { result ->
+            if (result is TeamWifiStatus.Done) {
+                // A new group secret received over Wi-Fi goes into the keyring, once the server can be reached.
+                runCatching { steps.withLock { keepInKeyring() } }
+                if (result.applied > 0) _status.update { it.copy(lastSyncChanges = result.applied) }
+            }
+        }
+    }
+
+    fun stopWifiSync() = teamWifi.stop()
+
+    fun dismissWifiResult() = teamWifi.dismiss()
+
+    // ---- The team cloud's backups (R11.7f, R11.7g) ----
+
+    /** One of the team cloud's daily backups, and whether this phone has the key to open it. */
+    data class TeamBackup(val backup: CloudApi.CloudBackup, val canOpen: Boolean)
+
+    /**
+     * The team cloud's backups, newest first; empty with no team or none
+     * yet. Throws if the server can't be reached.
+     */
+    suspend fun cloudBackups(): List<TeamBackup> = withContext(Dispatchers.IO) {
+        val client = currentClient()?.takeIf { !it.state.removed && it.state.roster.isNotEmpty() }
+            ?: return@withContext emptyList()
+        client.cloudBackups().map { TeamBackup(it, client.canOpen(it)) }
+    }
+
+    /** True if this phone's member may restore a backup for the team: partners only (R11.7f). */
+    fun canRestoreBackups(): Boolean = store.group.value?.let { !it.removed && it.role == Role.Partner } == true
+
+    /**
+     * Restores [backup] for the whole team (R11.7f), after the user
+     * confirmed. Problems show as the sharing status's problem.
+     *
+     * @return true if it was restored.
+     */
+    suspend fun restoreBackup(backup: CloudApi.CloudBackup): Boolean {
+        val ok = step {
+            val client = currentClient() ?: throw ProblemException("Join a wedding team first.")
+            client.restoreBackup(backup, plan)
+            keepInKeyring()
+        }
+        if (ok) _status.update { it.copy(notice = "The plan was restored from the backup of ${backup.day} for the whole team.") }
+        return ok
+    }
+
+    // Says once that a partner restored the plan from a backup.
+    private suspend fun noticeRestore() {
+        val day = currentClient()?.takeRestoredDay() ?: return
+        _status.update { it.copy(notice = "A partner restored the plan from the backup of $day.") }
+    }
 
     private suspend fun syncOnce() {
         val client = currentClient() ?: return
@@ -364,6 +496,7 @@ class GroupSyncManager private constructor(private val context: Context) {
             throw e
         }
         _status.update { it.copy(lastSyncChanges = result.applied) }
+        noticeRestore()
         keepInKeyring()
     }
 
@@ -373,6 +506,7 @@ class GroupSyncManager private constructor(private val context: Context) {
         return steps.withLock {
             try {
                 currentClient()?.sync(plan)
+                noticeRestore()
                 keepInKeyring()
                 true
             } catch (e: CancellationException) {
@@ -404,7 +538,11 @@ class GroupSyncManager private constructor(private val context: Context) {
         val account = accounts.account.value ?: return
         if (state.accountId == null || state.accountId != account.accountId || state.removed) return
         val inKeyring = account.keyring.team(state.group.server, state.myId)
-        if (!state.inKeyring || inKeyring == null || inKeyring.epoch < state.epoch || inKeyring.role != state.role) {
+        val earlierDiffer = state.role == Role.Partner && inKeyring != null &&
+                inKeyring.earlierSecrets.map { it.epoch }.toSet() != state.earlierSecrets.map { it.epoch }.toSet()
+        if (!state.inKeyring || inKeyring == null || inKeyring.epoch < state.epoch || inKeyring.role != state.role ||
+            (inKeyring.epoch == state.epoch && earlierDiffer)
+        ) {
             if (state.inKeyring && inKeyring == null) {
                 // Taken out of the keyring: check the server's copy before writing it back.
                 val fresh = Accounts.refreshKeyring(account)
@@ -425,7 +563,7 @@ class GroupSyncManager private constructor(private val context: Context) {
     // The member left the team on another device: this one forgets it too ("Leaving").
     private suspend fun leftElsewhere(client: GroupClient) {
         client.edit { it.copy(removed = true, endReason = EndReason.Left) }
-        store.clearGroup()
+        forgetTeamHere()
         this.client = null
         _status.value = SharingStatus(notice = "You left the wedding team on another device. The plan stays on this phone.")
     }
@@ -472,7 +610,7 @@ class GroupSyncManager private constructor(private val context: Context) {
     suspend fun forgetAccountTeam() {
         val state = store.group.value ?: return
         if (state.accountId == null) return
-        store.clearGroup()
+        forgetTeamHere()
         client = null
         _status.value = SharingStatus()
     }
@@ -498,7 +636,7 @@ class GroupSyncManager private constructor(private val context: Context) {
                 accounts.saveAccount(Accounts.updateKeyring(account) { it.withoutTeam(state.group.server, state.myId) })
             }
         }
-        store.clearGroup()
+        forgetTeamHere()
         this.client = null
         _status.value = SharingStatus()
     }
@@ -599,6 +737,12 @@ class GroupSyncManager private constructor(private val context: Context) {
         }
         is UnknownFormatException -> "Update Rockgel to keep syncing."
         is DeviceSignedOutException -> "This phone was signed out of your account. The plan stays on this phone."
+        is CloudRestoreException -> when (e.reason) {
+            CloudRestoreException.Reason.NoKey ->
+                "This phone no longer has the key for that backup. It's from before someone left the team."
+            CloudRestoreException.Reason.Unreadable ->
+                "That backup couldn't be read or checked, so the plan wasn't changed."
+        }
         is ServerException -> when {
             e.isTooManyRequests -> "The server is busy. Try again in a minute."
             e.isGone -> GONE_INVITE

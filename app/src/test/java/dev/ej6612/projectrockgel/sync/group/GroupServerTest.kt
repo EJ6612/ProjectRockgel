@@ -2,6 +2,9 @@
 
 package dev.ej6612.projectrockgel.sync.group
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -11,6 +14,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 
 /**
  * Runs the whole server-first flow against a real Rockgel server, version 2:
@@ -23,6 +29,7 @@ import org.junit.Test
 class GroupServerTest {
 
     private val server: String = System.getenv("ROCKGEL_TEST_SERVER").orEmpty()
+    private val database: String = System.getenv("ROCKGEL_TEST_DATABASE").orEmpty()
 
     /** A plan on one device, kept in maps, with the same rules as the app's. */
     private class MemoryPlan(val id: String, var name: String) : PlanData {
@@ -31,7 +38,7 @@ class GroupServerTest {
         var weddingDate: WeddingDateValue? = null
         var partnerName: String? = null
         private var seq = 0L
-        private var clock = 1_765_000_000_000L
+        private var clock = System.currentTimeMillis() - 3_600_000L
 
         fun edit(table: String, key: String, title: String?) {
             val stamp = Stamp(++clock, 0, id)
@@ -164,7 +171,7 @@ class GroupServerTest {
         bobPlan.edit("vendors", "v1", "Florist")
         val bob = join(alice, alicePlan, bobPlan, Role.Partner, newAccount(bobPlan))
 
-        // Bob gets the snapshot; his own plan merges in and goes to Alice.
+        // Bob loads the team cloud; his own plan merges in and goes to Alice.
         bob.sync(bobPlan)
         assertEquals(mapOf("e1" to "Ceremony", "e2" to "Reception", "v1" to "Florist"), bobPlan.titles())
         assertEquals("2027-04-17", bobPlan.weddingDate?.date)
@@ -296,8 +303,7 @@ class GroupServerTest {
         alice.sync(alicePlan)
 
         // Bob signs in on his tablet: the team comes from the keyring, the plan
-        // from a snapshot his phone sends after the tablet's device-add (R12.4b).
-        // A fresh install: no name yet.
+        // from the team cloud (R12.4b). A fresh install: no name yet.
         val tabletPlan = MemoryPlan(newId(), "")
         val tabletAccount = signInAgain(bobAccount, tabletPlan)
         val keyringTeam = tabletAccount.keyring.teams.single()
@@ -305,11 +311,9 @@ class GroupServerTest {
         val tablet = GroupClient(GroupClient.fromKeyring(tabletAccount, keyringTeam), save = {})
         tablet.sync(tabletPlan)
         assertTrue(tablet.state.deviceAnnounced)
-        assertTrue(tablet.state.roster.isEmpty())
         bob.sync(bobPlan)
         alice.sync(alicePlan)
         assertEquals(2, alice.state.member(bob.state.myId)!!.devices.size)
-        tablet.sync(tabletPlan)
         assertEquals(listOf("Alice", "Bob"), tablet.state.roster.map { it.name })
         assertEquals(alicePlan.titles(), tabletPlan.titles())
         // The names come with the team, which ends onboarding.
@@ -361,7 +365,7 @@ class GroupServerTest {
     }
 
     @Test
-    fun reinstalledPhoneGetsThePlanFromAnyPartner() = runBlocking {
+    fun newDeviceLoadsThePlanFromTheTeamCloud() = runBlocking {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
 
         val t = startTeam()
@@ -375,26 +379,32 @@ class GroupServerTest {
         bob.sync(bobPlan)
         alice.sync(alicePlan)
 
-        // Bob reinstalls the app: his old install stays signed in and in the
-        // team, but never syncs again. He signs in on the fresh install.
+        // Bob reinstalls the app and signs in on the fresh install. No other
+        // phone is open: the plan and roster come from the team cloud (R12.4b).
         val freshPlan = MemoryPlan(newId(), "")
         val freshAccount = signInAgain(bobAccount, freshPlan)
         val fresh = GroupClient(GroupClient.fromKeyring(freshAccount, freshAccount.keyring.teams.single()), save = {})
         fresh.sync(freshPlan)
-        assertTrue(fresh.state.roster.isEmpty())
-
-        // Only Alice's phone is open: it sends the plan, though Bob has another device.
-        alice.sync(alicePlan)
-        fresh.sync(freshPlan)
         assertEquals(listOf("Alice", "Bob"), fresh.state.roster.map { it.name })
         assertEquals(alicePlan.titles(), freshPlan.titles())
         assertEquals("Bob", freshPlan.name)
-
-        // A second snapshot, from Bob's old phone had it been open, changes nothing.
+        assertTrue(!fresh.state.cloudToLoad)
+        // Its device-add put the new device in the roster, on every phone.
+        assertTrue(fresh.state.me!!.devices.any { it.id == freshAccount.deviceId })
+        // Bob's old install has the device-add; over Wi-Fi, Alice's phone refuses it
+        // (only the server vouches for a new device) and doesn't send it on either.
         bob.sync(bobPlan)
+        wifiSync(alice, alicePlan, bob, bobPlan)
+        assertTrue(alice.state.member(bob.state.myId)!!.devices.none { it.id == freshAccount.deviceId })
+        assertTrue(alice.log.waiting(alice.state.epoch, mineOnly = false).none { !it.mine })
+        alice.sync(alicePlan)
+        assertTrue(alice.state.member(bob.state.myId)!!.devices.any { it.id == freshAccount.deviceId })
+
+        // It syncs like any other device.
+        freshPlan.edit("events", "e2", "Dinner")
         fresh.sync(freshPlan)
-        assertEquals(alicePlan.titles(), freshPlan.titles())
-        assertEquals(listOf("Alice", "Bob"), fresh.state.roster.map { it.name })
+        alice.sync(alicePlan)
+        assertEquals(mapOf("e1" to "Ceremony", "e2" to "Dinner"), alicePlan.titles())
     }
 
     @Test
@@ -402,9 +412,9 @@ class GroupServerTest {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
 
         // Alice's team is only her; she reinstalls, so no phone has the plan.
+        // She never synced after creating it, so there is no team cloud either.
         val t = startTeam()
         t.alicePlan.edit("events", "e1", "Ceremony")
-        t.alice.sync(t.alicePlan)
         val freshPlan = MemoryPlan(newId(), "")
         var freshAccount = signInAgain(t.aliceAccount, freshPlan)
         val oldTeam = freshAccount.keyring.teams.single()
@@ -460,30 +470,247 @@ class GroupServerTest {
     }
 
     @Test
-    fun cloudBackupsBelongToTheAccount() {
+    fun teamCloudMergesAndOnlyEditorsUpdateIt() = runBlocking {
         assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
-        val phonePlan = MemoryPlan(newId(), "Erin")
-        val phone = newAccount(phonePlan)
+
+        val t = startTeam()
+        val alice = t.alice
+        val alicePlan = t.alicePlan
+        alicePlan.edit("events", "e1", "Ceremony")
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, newAccount(bobPlan))
+        val danPlan = MemoryPlan(newId(), "Dan")
+        val dan = join(alice, alicePlan, danPlan, Role.Viewer, null)
+        for ((client, plan) in listOf(alice to alicePlan, bob to bobPlan, dan to danPlan)) client.sync(plan)
+        assertEquals(mapOf("e1" to "Ceremony"), danPlan.titles())
+
+        // Both partners edit. Alice updates the team cloud first, so Bob's
+        // update meets a newer copy (409): he merges it and tries again (R11.7b).
+        alicePlan.edit("events", "e2", "Dinner")
+        bobPlan.edit("events", "e3", "First dance")
+        val bobVersion = bob.state.cloudVersion
+        alice.sync(alicePlan)
+        assertTrue(alice.state.cloudVersion > bobVersion)
+        bob.sync(bobPlan)
+        assertTrue(!bob.state.cloudPending)
+
         val api = CloudApi(server)
+        val mailbox = alice.state.secret!!.mailboxId
+        val copy = api.getCloud(dan.state.device!!.deviceKey, mailbox)!!
+        assertEquals(bob.state.cloudVersion, copy.version)
+        assertEquals(1, copy.epoch)
+        val opened = TeamCloud.open(copy.body, alice.state.secret!!)
+        assertTrue(opened.signedByEditorIn(alice.state.roster))
+        assertEquals(bob.state.myId, opened.fromId)
+        assertEquals(setOf("e1", "e2", "e3"), opened.snapshot.items.map { it.key }.toSet())
+        assertEquals(listOf("Alice", "Bob", "Dan"), opened.snapshot.roster.map { it.name })
 
-        // Four backups: the server keeps the newest three (R11.9a).
-        val files = (1..4).map { n -> ByteArray(1000 + n) { (it * n).toByte() } }
-        val uploaded = files.map { api.uploadBackup(phone.key, it, formatVersion = 1) }
-        assertEquals("Erin's phone", uploaded.last().device)
-        val listed = api.listBackups(phone.key)
-        assertEquals(uploaded.drop(1).reversed().map { it.id }, listed.map { it.id })
+        // A viewer reads it but can't change it; it never tries (R11.7b).
+        try {
+            api.putCloud(dan.state.device!!.deviceKey, mailbox, copy.body, copy.version, copy.epoch)
+            throw AssertionError("a viewer updated the team cloud")
+        } catch (e: ServerException) {
+            assertEquals(403, e.status)
+        }
+        dan.sync(danPlan)
+        assertEquals(bobPlan.titles(), danPlan.titles())
+        assertEquals(copy.version, api.getCloud(dan.state.device!!.deviceKey, mailbox)!!.version)
 
-        // Another device signed in to the account lists and downloads them (R11.7f).
-        val tablet = signInAgain(phone, MemoryPlan(newId(), "Erin"))
-        val (bytes, format) = api.downloadBackup(tablet.key, listed.first().id)
-        assertTrue(files.last().contentEquals(bytes))
-        assertEquals(1, format)
+        // A copy signed by a viewer's device is refused, even if the server took it.
+        val forged = TeamCloud.seal(opened.snapshot, dan.state.signer, 1, alice.state.secret!!)
+        assertTrue(!TeamCloud.open(forged, alice.state.secret!!).signedByEditorIn(alice.state.roster))
+    }
 
-        // Another account sees none of them.
-        assertTrue(api.listBackups(newAccount(MemoryPlan(newId(), "Finn")).key).isEmpty())
+    @Test
+    fun partnerRestoresABackupAndRemovalKeepsBackups() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+        assumeTrue("ROCKGEL_TEST_DATABASE not set", database.isNotEmpty())
 
-        api.deleteAllBackups(tablet.key)
-        assertTrue(api.listBackups(phone.key).isEmpty())
+        val t = startTeam()
+        val alice = t.alice
+        val alicePlan = t.alicePlan
+        alicePlan.edit("events", "e1", "Ceremony")
+        alicePlan.setDate("2027-04-17")
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, newAccount(bobPlan))
+        val carolPlan = MemoryPlan(newId(), "Carol")
+        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator, newAccount(carolPlan))
+        val danPlan = MemoryPlan(newId(), "Dan")
+        val dan = join(alice, alicePlan, danPlan, Role.Viewer, null)
+        val everyone = listOf(alice to alicePlan, bob to bobPlan, carol to carolPlan, dan to danPlan)
+        everyone.forEach { (client, plan) -> client.sync(plan) }
+
+        // The next day the plan changes: the first update backs up the day before (R11.7e).
+        ageCloud(alice.state.secret!!.mailboxId)
+        alicePlan.edit("events", "e1", "Ceremony at noon")
+        alicePlan.edit("events", "e2", "Dinner")
+        alicePlan.setDate("2027-05-01")
+        alice.sync(alicePlan)
+        val backup = alice.cloudBackups().single()
+        assertEquals(1, backup.epoch)
+
+        // Bob removes Dan. The backups move to the new mailbox; the partners
+        // keep epoch 1's secret while a backup needs it (R11.7d, R11.7g).
+        bob.removeMember(danPlan.id, bobPlan)
+        assertEquals(2, bob.state.epoch)
+        assertEquals(listOf(1), bob.state.earlierSecrets.map { it.epoch })
+        for ((client, plan) in listOf(alice to alicePlan, carol to carolPlan)) client.sync(plan)
+        assertEquals(2, alice.state.epoch)
+        assertEquals(listOf(backup.id), alice.cloudBackups().map { it.id })
+        assertEquals(listOf(1), alice.state.earlierSecrets.map { it.epoch })
+        assertEquals(listOf(1), alice.state.keyringTeam().earlierSecrets.map { it.epoch })
+        assertTrue(carol.state.earlierSecrets.isEmpty())
+        assertTrue(carol.state.keyringTeam().earlierSecrets.isEmpty())
+        assertTrue(alice.canOpen(backup))
+        assertEquals(2, CloudApi(server).getCloud(alice.state.device!!.deviceKey, alice.state.secret!!.mailboxId)!!.epoch)
+
+        // Only a partner restores.
+        try {
+            carol.restoreBackup(backup, carolPlan)
+            throw AssertionError("the coordinator restored a backup")
+        } catch (e: InviteNotAllowedException) {
+            assertEquals(InviteNotAllowedException.Reason.NotAllowed, e.reason)
+        }
+
+        // Carol adds an event, then Alice restores the backup for the whole team (R11.7f).
+        carolPlan.edit("events", "e3", "Photos")
+        carol.sync(carolPlan)
+        alice.restoreBackup(backup, alicePlan)
+        val restored = mapOf("e1" to "Ceremony")
+        assertEquals(restored, alicePlan.titles())
+        assertEquals("2027-04-17", alicePlan.weddingDate?.date)
+        for ((client, plan) in listOf(bob to bobPlan, carol to carolPlan)) {
+            client.sync(plan)
+            assertEquals(plan.name, restored, plan.titles())
+            assertEquals(plan.name, "2027-04-17", plan.weddingDate?.date)
+            assertEquals(backup.day, client.takeRestoredDay())
+        }
+        assertNull(alice.takeRestoredDay())
+
+        // Changes after the restore win as usual.
+        carolPlan.edit("events", "e4", "Toast")
+        carol.sync(carolPlan)
+        alice.sync(alicePlan)
+        assertEquals(restored + ("e4" to "Toast"), alicePlan.titles())
+    }
+
+    @Test
+    fun wifiSyncWithoutTheServer() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+
+        val t = startTeam()
+        val alice = t.alice
+        val alicePlan = t.alicePlan
+        alicePlan.edit("events", "e1", "Ceremony")
+        val bobPlan = MemoryPlan(newId(), "Bob")
+        val bob = join(alice, alicePlan, bobPlan, Role.Partner, newAccount(bobPlan))
+        val carolPlan = MemoryPlan(newId(), "Carol")
+        val carol = join(alice, alicePlan, carolPlan, Role.Coordinator, newAccount(carolPlan))
+        val danPlan = MemoryPlan(newId(), "Dan")
+        val dan = join(alice, alicePlan, danPlan, Role.Viewer, null)
+        val everyone = listOf(alice to alicePlan, bob to bobPlan, carol to carolPlan, dan to danPlan)
+        everyone.forEach { (client, plan) -> client.sync(plan) }
+
+        // At the venue, with no signal: Alice and Bob edit, and sync over Wi-Fi (R13.3b).
+        alicePlan.edit("events", "e2", "Dinner")
+        bobPlan.edit("events", "e3", "First dance")
+        bobPlan.name = "Bobby"
+        val (toBob, toAlice) = wifiSync(alice, alicePlan, bob, bobPlan)
+        assertTrue("$toBob", toBob is WifiExchange.Outcome.Synced)
+        assertTrue("$toAlice", toAlice is WifiExchange.Outcome.Synced)
+        val both = mapOf("e1" to "Ceremony", "e2" to "Dinner", "e3" to "First dance")
+        assertEquals(both, alicePlan.titles())
+        assertEquals(both, bobPlan.titles())
+        // The viewer gets Alice's change from Bob's phone, still signed by Alice (R13.4b).
+        wifiSync(dan, danPlan, bob, bobPlan)
+        assertEquals(both, danPlan.titles())
+        // A second sync brings nothing new.
+        val again = wifiSync(alice, alicePlan, bob, bobPlan).first as WifiExchange.Outcome.Synced
+        assertTrue(again.received.isEmpty())
+
+        // Back online, Bob's phone sends on what it got over Wi-Fi (A sync, step 5),
+        // so Carol gets Alice's change though Alice hasn't synced.
+        bob.sync(bobPlan)
+        carol.sync(carolPlan)
+        assertEquals(both, carolPlan.titles())
+        alice.sync(alicePlan)
+        assertEquals(both, alicePlan.titles())
+        assertTrue(alice.log.waiting(alice.state.epoch, mineOnly = false).isEmpty())
+        // Bob's name changed only on his phone, and his hello said so (R13.5a); the team cloud has everything.
+        assertEquals("Bobby", alicePlan.partnerName)
+        val copy = CloudApi(server).getCloud(carol.state.device!!.deviceKey, carol.state.secret!!.mailboxId)!!
+        assertEquals(both.keys, TeamCloud.open(copy.body, carol.state.secret!!).snapshot.items.map { it.key }.toSet())
+
+        // Alice removes Dan while Bob is away from the server. Over Wi-Fi, her
+        // phone finds Bob's by the old epoch's tag and passes on his rekey (R13.5c).
+        alice.removeMember(danPlan.id, alicePlan)
+        assertEquals(2, alice.state.epoch)
+        val passed = wifiSync(alice, alicePlan, bob, bobPlan)
+        assertTrue("${passed.first}", passed.first is WifiExchange.Outcome.PassedRekey)
+        assertTrue("${passed.second}", passed.second is WifiExchange.Outcome.GotRekey)
+        assertEquals(2, bob.state.epoch)
+        assertEquals(listOf("Alice", "Bobby", "Carol"), bob.state.roster.map { it.name })
+        // Then they sync on the new epoch's tag.
+        alicePlan.edit("events", "e4", "Toast")
+        wifiSync(alice, alicePlan, bob, bobPlan)
+        assertEquals("Toast", bobPlan.titles()["e4"])
+
+        // Dan, removed, still has the old key: his hello fails Alice's check, and he gets nothing.
+        val refused = wifiSync(alice, alicePlan, dan, danPlan)
+        assertEquals(WifiExchange.Outcome.Refused, refused.first)
+        assertNull(danPlan.titles()["e4"])
+
+        // Bob finishes moving at his next online sync, and loads the new team cloud.
+        bob.sync(bobPlan)
+        assertTrue(!bob.state.rekeyFollowUp)
+        assertTrue(!bob.state.cloudToLoad)
+        assertEquals(alicePlan.titles(), bobPlan.titles())
+    }
+
+    /**
+     * One Wi-Fi sync, as after [a]'s phone found [b]'s service: [a] connects
+     * over a loopback socket with the key for the tag [b] announces.
+     *
+     * @return what each side made of it, after applying it.
+     */
+    private suspend fun wifiSync(
+        a: GroupClient, aPlan: MemoryPlan, b: GroupClient, bPlan: MemoryPlan
+    ): Pair<WifiExchange.Outcome, WifiExchange.Outcome> = coroutineScope {
+        for ((client, plan) in listOf(a to aPlan, b to bPlan)) {
+            client.prepareWifi(plan)
+            client.prepareWifiSnapshot(plan)
+        }
+        val bKeys = b.wifiKeys()!!
+        val key = a.wifiKeys()!!.lookFor[bKeys.announce] ?: throw AssertionError("not looking for that tag")
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+            val serverSide = async(Dispatchers.IO) {
+                listener.accept().use { runCatching { WifiExchange(b).asServer(it, bKeys.key, bKeys.announce) } }
+            }
+            val clientSide = async(Dispatchers.IO) {
+                Socket(InetAddress.getLoopbackAddress(), listener.localPort).use {
+                    runCatching { WifiExchange(a).asClient(it, key, bKeys.announce) }
+                }
+            }
+            val outcomes = clientSide.await().getOrElse { WifiExchange.Outcome.Refused } to
+                    serverSide.await().getOrElse { WifiExchange.Outcome.Refused }
+            a.finishWifi(outcomes.first, aPlan)
+            b.finishWifi(outcomes.second, bPlan)
+            outcomes
+        }
+    }
+
+    /**
+     * Makes the server treat the team cloud's last change as yesterday's,
+     * so its next update first backs it up (R11.7e). Needs the test
+     * server's database, ROCKGEL_TEST_DATABASE, e.g.
+     * postgres://rockgel:rockgel@127.0.0.1:55432/rockgel, and psql.
+     */
+    private fun ageCloud(mailbox: ByteArray) {
+        val hex = mailbox.joinToString("") { "%02x".format(it) }
+        val sql = "UPDATE team_clouds SET updated_at = updated_at - interval '1 day' WHERE mailbox_id = '\\x$hex'"
+        val process = ProcessBuilder("psql", database, "-v", "ON_ERROR_STOP=1", "-qc", sql).redirectErrorStream(true).start()
+        val output = process.inputStream.readBytes().decodeToString()
+        assertEquals(output, 0, process.waitFor())
     }
 
     @Test

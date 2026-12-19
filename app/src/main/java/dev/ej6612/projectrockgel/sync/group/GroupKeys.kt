@@ -22,6 +22,12 @@ class GroupSecret(val bytes: ByteArray) {
     val mailboxId: ByteArray = derive(bytes, "rockgel/group/mailbox")
     val encryptKey: ByteArray = derive(bytes, "rockgel/group/encrypt")
 
+    /** Encrypts the team cloud ("The team cloud", R11.7). */
+    val cloudKey: ByteArray get() = derive(bytes, "rockgel/group/cloud")
+
+    /** `groupWifi`: the key of the group's Wi-Fi tag and connections (R13). */
+    val wifiKey: ByteArray get() = derive(bytes, "rockgel/wifi/group")
+
     companion object {
         fun generate() = GroupSecret(GroupCrypto.randomBytes(SECRET_BYTES))
     }

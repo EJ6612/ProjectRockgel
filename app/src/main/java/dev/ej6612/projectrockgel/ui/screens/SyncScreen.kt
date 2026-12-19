@@ -41,7 +41,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -76,6 +75,7 @@ import dev.ej6612.projectrockgel.data.preferences.AutoBackupFrequency
 import dev.ej6612.projectrockgel.sync.group.GroupState
 import dev.ej6612.projectrockgel.sync.group.serverHost
 import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
+import dev.ej6612.projectrockgel.sync.sharing.TeamWifiStatus
 import dev.ej6612.projectrockgel.viewmodel.BackupSummary
 import dev.ej6612.projectrockgel.viewmodel.SharingViewModel
 import dev.ej6612.projectrockgel.viewmodel.SyncViewModel
@@ -92,8 +92,9 @@ import java.time.format.FormatStyle
  * The sync button and what it's doing are at the top, whichever way this
  * phone syncs:
  * - In an online wedding team (SRS R11.4), Sync now syncs through the
- *   team's server. A switch adds Wi-Fi sync with the partner's phone as well
- *   (SRS R13), e.g. at a venue with no signal.
+ *   team's server. Sync over Wi-Fi syncs with the team's phones on the same
+ *   Wi-Fi, with no pairing (SRS R13), and Sync now does that by itself
+ *   when the server can't be reached, e.g. at a venue with no signal.
  * - Otherwise, the phone syncs only over local Wi-Fi with the partner's
  *   phone: it pairs with it, then syncs when both partners tap Sync now on
  *   the same Wi-Fi.
@@ -121,7 +122,7 @@ fun SyncScreen(
     val pairing by viewModel.pairing.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val pairingState by viewModel.pairingState.collectAsStateWithLifecycle()
-    val wifiWithTeam by viewModel.wifiSyncWithTeam.collectAsStateWithLifecycle()
+    val teamWifi by sharingViewModel.wifiStatus.collectAsStateWithLifecycle()
     val backups by viewModel.backupSummary.collectAsStateWithLifecycle()
     val group by sharingViewModel.group.collectAsStateWithLifecycle()
     val teamStatus by sharingViewModel.status.collectAsStateWithLifecycle()
@@ -182,13 +183,12 @@ fun SyncScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            val wifiSync: @Composable (Boolean) -> Unit = { withTeam ->
+            val wifiSync: @Composable () -> Unit = {
                 WifiSync(
                     viewModel = viewModel,
                     pairing = pairing,
                     status = status,
                     pairingState = pairingState,
-                    withTeam = withTeam,
                     withPermission = withPermission,
                     onUnpair = { confirmUnpair = true }
                 )
@@ -202,37 +202,27 @@ fun SyncScreen(
                     onDismissProblem = sharingViewModel::dismissProblem
                 )
 
-                // SRS R13: Wi-Fi sync as well, e.g. where the server can't be reached.
-                val wifiOn = wifiWithTeam || pairing != null
-                ListItem(
-                    headlineContent = { Text("Also sync over local Wi-Fi") },
-                    supportingContent = {
-                        Text(
-                            "Sync straight with your partner's phone on the same Wi-Fi, with no internet, " +
-                                    "e.g. at a venue with no signal."
-                        )
-                    },
-                    trailingContent = {
-                        Switch(
-                            checked = wifiOn,
-                            onCheckedChange = { on ->
-                                when {
-                                    on -> viewModel.setWifiSyncWithTeam(true)
-                                    // Paired: ask first, as Stop syncing does.
-                                    pairing != null -> confirmUnpair = true
-                                    // Not paired: stop any pairing under way, as it's hidden now.
-                                    else -> {
-                                        viewModel.cancelPairing()
-                                        viewModel.setWifiSyncWithTeam(false)
-                                    }
-                                }
-                            }
-                        )
-                    }
+                // SRS R13: Wi-Fi sync with the team's phones, e.g. where the server can't be reached.
+                HorizontalDivider()
+                TeamWifi(
+                    status = teamWifi,
+                    waiting = team.roster.isEmpty(),
+                    onSync = { withPermission(sharingViewModel::syncOverWifi) },
+                    onStop = sharingViewModel::stopWifiSync,
+                    onDismiss = sharingViewModel::dismissWifiResult
                 )
-                if (wifiOn) wifiSync(true)
+                // Paired before the team: the team syncs over Wi-Fi without it now.
+                pairing?.let { paired ->
+                    ListItem(
+                        headlineContent = { Text("Still paired with ${paired.partner.label}") },
+                        supportingContent = {
+                            Text("Your team syncs over Wi-Fi without pairing, so this pairing isn't needed.")
+                        },
+                        trailingContent = { TextButton(onClick = { confirmUnpair = true }) { Text("Unpair") } }
+                    )
+                }
             } else {
-                wifiSync(false)
+                wifiSync()
                 if (pairing == null && group == null) {
                     Text(
                         "To sync from anywhere, and with your coordinator or family too, start or join a " +
@@ -270,7 +260,6 @@ fun SyncScreen(
                     confirmUnpair = false
                     viewModel.cancelPairing() // e.g. a Pair again under way
                     viewModel.unpair()
-                    viewModel.setWifiSyncWithTeam(false)
                 }) { Text("Stop syncing") }
             },
             dismissButton = {
@@ -283,9 +272,6 @@ fun SyncScreen(
 /**
  * Wi-Fi sync with the partner's phone (SRS R13): pairing, then Sync now,
  * with what it's doing.
- *
- * @param withTeam true below an online team's sync, whose Sync now is the
- *   main one: this one then says "Sync over Wi-Fi".
  */
 @Composable
 private fun WifiSync(
@@ -293,7 +279,6 @@ private fun WifiSync(
     pairing: SyncPairing?,
     status: SyncStatus,
     pairingState: PairingState,
-    withTeam: Boolean,
     withPermission: (() -> Unit) -> Unit,
     onUnpair: () -> Unit
 ) {
@@ -312,7 +297,7 @@ private fun WifiSync(
                 Paired(
                     pairing = pairing,
                     status = status,
-                    syncLabel = if (withTeam) "Sync over Wi-Fi" else "Sync now",
+                    syncLabel = "Sync now",
                     onSyncNow = {
                         viewModel.pairingResultShown() // clears an old pairing problem
                         withPermission(viewModel::syncNow)
@@ -353,11 +338,108 @@ private fun WifiSync(
 
     Text(
         "Over Wi-Fi, your plans go straight from one phone to the other, encrypted, with no " +
-                "server. To sync, you both tap ${if (withTeam) "Sync over Wi-Fi" else "Sync now"} while " +
+                "server. To sync, you both tap Sync now while " +
                 "on the same Wi-Fi. If you both change the same thing, the most recent change is kept.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+}
+
+/**
+ * Wi-Fi sync with the wedding team's phones (SRS R13): no pairing, because
+ * every phone in the team has the team's keys. The others tap Sync over
+ * Wi-Fi, or Sync now with no signal, at about the same time.
+ *
+ * @param waiting this phone is still waiting for the plan from the team.
+ */
+@Composable
+private fun TeamWifi(
+    status: TeamWifiStatus,
+    waiting: Boolean,
+    onSync: () -> Unit,
+    onStop: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Text("Over local Wi-Fi", style = MaterialTheme.typography.titleMedium)
+    when (status) {
+        is TeamWifiStatus.Searching -> {
+            if (status.offline) {
+                Text(
+                    "Couldn't reach the server, so this phone is syncing with your team's phones on this Wi-Fi.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            SyncActivity(
+                message = if (status.synced.isEmpty()) {
+                    "Looking for your team's phones on this Wi-Fi…"
+                } else {
+                    "Synced with ${namesList(status.synced)}. Looking for the others…"
+                },
+                working = true,
+                failed = false,
+                progress = null
+            )
+            TextButton(onClick = onStop) { Text("Stop") }
+        }
+
+        is TeamWifiStatus.Done -> {
+            val found = status.synced.isNotEmpty()
+            val message = when {
+                found -> "Synced with ${namesList(status.synced)} over Wi-Fi. " + when (status.applied) {
+                    0 -> "You're up to date."
+                    1 -> "1 change received."
+                    else -> "${status.applied} changes received."
+                }
+                status.updateNeeded -> "A phone in your team has a newer version of Rockgel. Update Rockgel on both phones."
+                status.movedEpoch -> "This phone got your team's new key. Tap Sync over Wi-Fi again to sync."
+                status.offline -> "Couldn't reach the server, and no phones from your team were found on this Wi-Fi."
+                else -> "No phones from your team were found. Check that they're on the same Wi-Fi and " +
+                        "tap Sync over Wi-Fi on them too."
+            }
+            SyncActivity(
+                message = message,
+                working = false,
+                failed = !found && !status.movedEpoch,
+                progress = if (found) 1f else null
+            )
+            if (found && status.updateNeeded) {
+                Text(
+                    "A phone in your team has a newer version of Rockgel. Update Rockgel on both phones.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            TextButton(onClick = onDismiss) { Text("OK") }
+        }
+
+        is TeamWifiStatus.Failed -> {
+            SyncActivity(message = status.message, working = false, failed = true, progress = null)
+            TextButton(onClick = onDismiss) { Text("OK") }
+        }
+
+        TeamWifiStatus.Idle -> Unit
+    }
+    OutlinedButton(
+        onClick = onSync,
+        enabled = status !is TeamWifiStatus.Searching && !waiting,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Sync over Wi-Fi")
+    }
+    Text(
+        "Your team's phones on the same Wi-Fi sync straight with each other, encrypted, with no server " +
+                "and no pairing, e.g. at a venue with no signal. Tap Sync over Wi-Fi on each phone at about " +
+                "the same time. When the server can't be reached, Sync now does this by itself.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+// "Sam", "Sam and Alex", "Sam, Alex and Jo".
+private fun namesList(names: List<String>): String = when (names.size) {
+    0 -> ""
+    1 -> names[0]
+    else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
 }
 
 /**
@@ -424,7 +506,7 @@ private fun OnlineSync(
  */
 @Composable
 private fun BackupCard(summary: BackupSummary, onClick: () -> Unit) {
-    val nothingOn = !summary.fileOn && !summary.cloudOn
+    val nothingOn = !summary.fileOn && summary.teamCloudServer == null
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -457,22 +539,15 @@ private fun BackupCard(summary: BackupSummary, onClick: () -> Unit) {
                 running = summary.fileRunning,
                 failed = summary.fileOn && summary.fileFailed && !summary.fileRunning
             )
-            // Cloud backup needs an account (SRS R11.7a): only shown when signed in.
-            summary.cloudServer?.let { server ->
-                val host = serverHost(server)
+            // The team cloud (SRS R11.7): only for a phone in an online team.
+            summary.teamCloudServer?.let { server ->
                 BackupLine(
                     icon = Icons.Outlined.Cloud,
-                    title = if (summary.cloudOn) {
-                        "Cloud backup: " + when (summary.cloudFrequency) {
-                            AutoBackupFrequency.Off -> "when you tap Back up"
-                            else -> frequencyWord(summary.cloudFrequency)
-                        } + ", to $host"
-                    } else {
-                        "Cloud backup: off"
-                    },
-                    detail = if (summary.cloudOn) backupState(summary.cloudRunning, summary.cloudFailed, summary.lastCloudAt) else null,
-                    running = summary.cloudRunning,
-                    failed = summary.cloudOn && summary.cloudFailed && !summary.cloudRunning
+                    title = "Team cloud: the plan is kept on ${serverHost(server)}, " +
+                            "with daily backups",
+                    detail = null,
+                    running = false,
+                    failed = false
                 )
             }
         }

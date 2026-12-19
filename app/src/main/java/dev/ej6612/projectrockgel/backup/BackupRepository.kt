@@ -25,9 +25,9 @@ import java.time.temporal.ChronoUnit
  * backup file, and puts a backup's contents back.
  *
  * Files only go where the user sends them (a file they pick, or a folder
- * they chose for automatic backups), through Android's file picker. Cloud
- * backups, which the user turns on, go to their account's server through
- * [CloudBackupRepository], encrypted with the account's backup key (SRS R11.7).
+ * they chose for automatic backups), through Android's file picker. The
+ * wedding team's plan on its server is the team cloud (SRS R11.7), kept by
+ * the team's sync, not here.
  */
 class BackupRepository(context: Context) {
 
@@ -55,24 +55,6 @@ class BackupRepository(context: Context) {
                 recoveryCode = if (encrypt) codeStore.getOrCreate() else null
             )
         }
-    }
-
-    /**
-     * A backup of everything for the cloud, encrypted with the account's
-     * [backupKey] whether or not file backups are encrypted (SRS R11.7h).
-     */
-    suspend fun cloudBackup(backupKey: ByteArray): ByteArray = withContext(Dispatchers.IO) {
-        val data = collectData()
-        java.io.ByteArrayOutputStream().also {
-            BackupArchive.write(
-                output = it,
-                data = data,
-                appVersion = appVersion(),
-                createdAt = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
-                recoveryCode = null,
-                accountKey = backupKey
-            )
-        }.toByteArray()
     }
 
     /** Writes a backup to the file at [uri] (from the system's "save as" picker). */
@@ -111,8 +93,8 @@ class BackupRepository(context: Context) {
     suspend fun decode(backup: OpenedBackup, typedCode: String?): BackupData =
         withContext(Dispatchers.Default) {
             if (!backup.isEncrypted) return@withContext backup.decode(null)
-            // A cloud backup opens with the signed-in account's backup key (SRS R11.7).
-            if (backup.needsAccountKey) return@withContext backup.decode(null, CloudBackupRepository.accountBackupKey(appContext))
+            // A cloud backup from an older version opened with the account's backup key, which is no more.
+            if (backup.needsAccountKey) throw RestoreException(RestoreProblem.WrongAccount)
             val code = typedCode ?: withContext(Dispatchers.IO) { codeStore.read() }
             val data = backup.decode(code)
             // The typed code worked: use it from now on, so the user only has

@@ -29,6 +29,7 @@ class CloudApi(val server: String) {
         val apiVersion: Int = 0,
         val serverVersion: String = "",
         val maxMessageBytes: Int = 0,
+        val maxCloudBytes: Long = 0,
         val portal: String? = null,
         val privacyPolicy: String? = null,
         val termsOfUse: String? = null
@@ -448,55 +449,105 @@ class CloudApi(val server: String) {
         call("DELETE", "/v2/invites/${b(token)}/response")
     }
 
-    // ---- Cloud backups (R11.7) ----
+    // ---- Team cloud (R11.7) ----
 
-    /** One cloud backup, as the server lists it: when, how big, and from which device. */
+    /** The team cloud as the server has it: the encrypted copy, its version and the epoch it is encrypted for. */
+    class CloudCopy(val body: ByteArray, val version: Long, val epoch: Int)
+
+    /** One daily backup of a team cloud (R11.7e): the UTC day it shows the end of, e.g. "2026-12-17". */
     @Serializable
-    data class BackupInfo(
+    data class CloudBackup(
         val id: String,
-        val createdAt: String = "",
-        val sizeBytes: Long = 0,
-        val formatVersion: Int = 0,
-        val device: String = ""
+        val day: String = "",
+        val version: Long = 0,
+        val epoch: Int = 0,
+        val sizeBytes: Long = 0
     )
 
     @Serializable
-    private data class BackupList(val backups: List<BackupInfo> = emptyList())
+    private data class CloudBackupList(val backups: List<CloudBackup> = emptyList())
+
+    @Serializable
+    private data class CloudSaved(val version: Long = 0, val sizeBytes: Long = 0)
+
+    @Serializable
+    private data class MoveBody(val from: String)
 
     /**
-     * Uploads a backup file, already encrypted with the account's backup key
-     * (R11.7h). The server keeps the account's newest three.
+     * The group mailbox's team cloud, or null if nobody has uploaded one yet.
+     * Partners, the coordinator and viewers can read it.
      */
-    fun uploadBackup(key: ByteArray, file: ByteArray, formatVersion: Int): BackupInfo =
+    fun getCloud(key: ByteArray, mailbox: ByteArray): CloudCopy? {
+        val response = try {
+            call("GET", "/v2/mailboxes/${b(mailbox)}/cloud", key, transfer = cloudTransfer(download = true))
+        } catch (e: ServerException) {
+            if (e.status == HttpURLConnection.HTTP_NOT_FOUND && e.error == NO_CLOUD_YET) return null
+            throw e
+        }
+        return response.cloudCopy()
+    }
+
+    /**
+     * Replaces the team cloud with [body], encrypted for [epoch], if the
+     * server's copy is still version [base] (0 if there is none yet).
+     *
+     * @return the new version.
+     * @throws ServerException 409 if the copy has changed since [base]: read it, merge and try again.
+     */
+    fun putCloud(key: ByteArray, mailbox: ByteArray, body: ByteArray, base: Long, epoch: Int): Long =
         call(
-            "POST", "/v2/backups", key, Body(file, OCTET),
-            Transfer(headers = mapOf(BACKUP_FORMAT_HEADER to formatVersion.toString()), readTimeoutMs = BACKUP_TIMEOUT_MS)
-        ).json(BackupInfo.serializer())
+            "PUT", "/v2/mailboxes/${b(mailbox)}/cloud", key, Body(body, OCTET),
+            cloudTransfer(mapOf(CLOUD_BASE_HEADER to base.toString(), CLOUD_EPOCH_HEADER to epoch.toString()))
+        ).json(CloudSaved.serializer()).version
 
-    /** The account's cloud backups, newest first. */
-    fun listBackups(key: ByteArray): List<BackupInfo> =
-        call("GET", "/v2/backups", key).json(BackupList.serializer()).backups
+    /** The team cloud's daily backups, newest first (R11.7f). */
+    fun listCloudBackups(key: ByteArray, mailbox: ByteArray): List<CloudBackup> =
+        call("GET", "/v2/mailboxes/${b(mailbox)}/cloud/backups", key).json(CloudBackupList.serializer()).backups
 
-    /** Downloads a backup file and its format version. */
-    fun downloadBackup(key: ByteArray, id: String): Pair<ByteArray, Int?> {
-        val response = call(
-            "GET", "/v2/backups/${encodePath(id)}", key,
-            transfer = Transfer(
-                headers = mapOf("Accept" to OCTET),
-                readTimeoutMs = BACKUP_TIMEOUT_MS,
-                maxResponseBytes = MAX_BACKUP_BYTES
+    /** Downloads one backup, still encrypted for the epoch it was made in. */
+    fun downloadCloudBackup(key: ByteArray, mailbox: ByteArray, id: String): CloudCopy =
+        call("GET", "/v2/mailboxes/${b(mailbox)}/cloud/backups/${encodePath(id)}", key, transfer = cloudTransfer(download = true))
+            .cloudCopy()
+
+    /**
+     * A partner restores backup [from]: [body] is the restored plan,
+     * encrypted for the current [epoch] (R11.7f). Only owners (partners) may.
+     *
+     * @return the new version.
+     */
+    fun restoreCloud(key: ByteArray, mailbox: ByteArray, body: ByteArray, base: Long, epoch: Int, from: String): Long =
+        call(
+            "POST", "/v2/mailboxes/${b(mailbox)}/cloud/restore", key, Body(body, OCTET),
+            cloudTransfer(
+                mapOf(
+                    CLOUD_BASE_HEADER to base.toString(),
+                    CLOUD_EPOCH_HEADER to epoch.toString(),
+                    RESTORE_FROM_HEADER to from
+                )
             )
-        )
-        return response.body to response.headers[BACKUP_FORMAT_HEADER.lowercase()]?.toIntOrNull()
+        ).json(CloudSaved.serializer()).version
+
+    /**
+     * Moves the backups of the old group mailbox [from] to [mailbox], after
+     * the group secret was replaced (R11.7d). The caller's account must own both.
+     */
+    fun moveCloud(key: ByteArray, mailbox: ByteArray, from: ByteArray) {
+        call("POST", "/v2/mailboxes/${b(mailbox)}/cloud/move", key, json(MoveBody(b(from)), MoveBody.serializer()))
     }
 
-    fun deleteBackup(key: ByteArray, id: String) {
-        call("DELETE", "/v2/backups/${encodePath(id)}", key)
-    }
+    private fun cloudTransfer(headers: Map<String, String> = emptyMap(), download: Boolean = false) = Transfer(
+        headers = if (download) headers + ("Accept" to OCTET) else headers,
+        readTimeoutMs = CLOUD_TIMEOUT_MS,
+        maxResponseBytes = if (download) MAX_CLOUD_BYTES else MAX_RESPONSE_BYTES
+    )
 
-    /** Deletes every cloud backup of the account (R11.7d). */
-    fun deleteAllBackups(key: ByteArray) {
-        call("DELETE", "/v2/backups", key)
+    private fun Response.cloudCopy(): CloudCopy {
+        val version = headers[CLOUD_VERSION_HEADER.lowercase()]?.toLongOrNull()
+        val epoch = headers[CLOUD_EPOCH_HEADER.lowercase()]?.toLongOrNull()
+        if (version == null || epoch == null || epoch !in 1..Int.MAX_VALUE.toLong()) {
+            throw UnreadableAnswerException(IllegalStateException("No team cloud version or epoch"))
+        }
+        return CloudCopy(body, version, epoch.toInt())
     }
 
     // A backup id is the server's; keep it to the characters a path allows.
@@ -571,7 +622,7 @@ class CloudApi(val server: String) {
             val status = connection.responseCode
             val stream: InputStream? = if (status in 200..299) connection.inputStream else connection.errorStream
             val bytes = stream?.use { it.readLimited(transfer.maxResponseBytes) } ?: ByteArray(0)
-            if (status !in 200..299) throw ServerException(status)
+            if (status !in 200..299) throw ServerException(status, errorMessage(bytes))
             val headers = connection.headerFields.orEmpty()
                 .filterKeys { it != null }
                 .mapNotNull { (name, values) -> values.firstOrNull()?.let { name.lowercase() to it } }
@@ -581,6 +632,13 @@ class CloudApi(val server: String) {
             connection.disconnect()
         }
     }
+
+    @Serializable
+    private data class ErrorBody(val error: String? = null)
+
+    // The server's short reason, {"error": "..."}, if the answer has one.
+    private fun errorMessage(bytes: ByteArray): String? =
+        runCatching { groupJson.decodeFromString(ErrorBody.serializer(), bytes.decodeToString()).error }.getOrNull()
 
     // Reads at most [limit] bytes: a fetch page is about 1 MiB, a single message at most 4 MiB.
     private fun InputStream.readLimited(limit: Int): ByteArray {
@@ -604,10 +662,15 @@ class CloudApi(val server: String) {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 60_000
         private const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-        /** The server refuses larger backups (R11.8d). */
-        const val MAX_BACKUP_BYTES = 32 * 1024 * 1024
-        private const val BACKUP_TIMEOUT_MS = 15 * 60_000
-        private const val BACKUP_FORMAT_HEADER = "Rockgel-Backup-Format"
+        /** The server refuses a larger team cloud (R11.8d). */
+        const val MAX_CLOUD_BYTES = 32 * 1024 * 1024
+        // A transfer of the team cloud may take up to 15 minutes (docs/cloud-api.md).
+        private const val CLOUD_TIMEOUT_MS = 15 * 60_000
+        private const val CLOUD_VERSION_HEADER = "Rockgel-Cloud-Version"
+        private const val CLOUD_BASE_HEADER = "Rockgel-Cloud-Base"
+        private const val CLOUD_EPOCH_HEADER = "Rockgel-Cloud-Epoch"
+        private const val RESTORE_FROM_HEADER = "Rockgel-Restore-From"
+        private const val NO_CLOUD_YET = "no team cloud yet"
         private const val RATE_LIMIT_RETRIES = 2
         private const val MINUTE_MS = 60_000L
         // The phone's clock and the server's may differ a little.
@@ -619,7 +682,7 @@ class CloudApi(val server: String) {
  * The server answered with an error status (docs/cloud-api.md): e.g. 401
  * for a key it doesn't know, 410 for an invite that is gone.
  */
-class ServerException(val status: Int) : IOException("The server answered $status") {
+class ServerException(val status: Int, val error: String? = null) : IOException("The server answered $status") {
     val isConflict: Boolean get() = status == 409
     val isGone: Boolean get() = status == 410
     val isUnauthorized: Boolean get() = status == 401

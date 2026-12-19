@@ -9,10 +9,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -84,6 +86,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.round
@@ -97,6 +100,7 @@ import dev.ej6612.projectrockgel.ui.calendar.CalendarTimeFormatter
 import dev.ej6612.projectrockgel.ui.calendar.CategoriesDialog
 import dev.ej6612.projectrockgel.ui.calendar.EventDatePickerDialog
 import dev.ej6612.projectrockgel.ui.calendar.MINUTES_PER_DAY
+import dev.ej6612.projectrockgel.ui.calendar.MIN_VISIBLE_MINUTES
 import dev.ej6612.projectrockgel.ui.calendar.PlacedChecklistReminder
 import dev.ej6612.projectrockgel.ui.calendar.PlacedEvent
 import dev.ej6612.projectrockgel.ui.calendar.buildDaySchedule
@@ -117,7 +121,7 @@ import kotlin.math.roundToInt
 
 // Day view sizing. One hour is HOUR_HEIGHT tall; time labels sit in a
 // column of TIME_LABEL_WIDTH on the left (SRS R4.1).
-private val HOUR_HEIGHT = 64.dp
+private val HOUR_HEIGHT = 80.dp
 private val TIME_LABEL_WIDTH = 64.dp
 
 // Dragging snaps to this many minutes, so events land on tidy times.
@@ -129,8 +133,14 @@ private const val NEW_EVENT_SNAP_MINUTES = 15
 private const val NEW_EVENT_MINUTES = 60
 
 // Blocks are never drawn shorter than this, so short events stay readable.
-// Must match the default minVisibleMinutes in buildDaySchedule.
-private const val MIN_BLOCK_MINUTES = 30
+// The same minimum buildDaySchedule uses when deciding what overlaps.
+private const val MIN_BLOCK_MINUTES = MIN_VISIBLE_MINUTES
+
+// Blocks shorter than this show the emoji, title and times on one line.
+private val ONE_LINE_BLOCK_HEIGHT = 40.dp
+
+// How tall a checklist marker's label is (SRS R4.12).
+private val CHECKLIST_MARKER_HEIGHT = 26.dp
 
 // The day pager has one page per day. The calendar opens on the middle page
 // (the day it was first shown) and can be swiped about 27 years either way.
@@ -913,24 +923,41 @@ private fun DayTimeline(
                     }
                 }
 
-                // Checklist reminders with a time, as short blocks at that
-                // time. They share columns with events, so neither covers
-                // the other.
-                placedChecklistReminders.forEach { placed ->
-                    val columnWidth = maxWidth / placed.columnCount
-                    ChecklistReminderBlock(
-                        reminder = placed.reminder,
-                        timeFormatter = timeFormatter,
-                        onClick = { openChecklist(placed.reminder.checklistId) },
+                // SRS R4.12: checklists with a time, as a line across the
+                // day at that time with a label at the right. They take no
+                // column, so events keep their width (SRS Table 4.5). Only
+                // the labels take taps; the events under the line still can.
+                placedChecklistReminders.groupBy { it.startMinute }.forEach { (minute, group) ->
+                    Box(
                         modifier = Modifier
-                            .offset(
-                                x = columnWidth * placed.column,
-                                y = HOUR_HEIGHT * (placed.startMinute / 60f)
-                            )
-                            .width(columnWidth)
-                            .height(HOUR_HEIGHT * (MIN_BLOCK_MINUTES / 60f))
-                            .padding(1.dp)
-                    )
+                            .zIndex(1f)
+                            .offset(y = HOUR_HEIGHT * (minute / 60f) - CHECKLIST_MARKER_HEIGHT / 2)
+                            .fillMaxWidth()
+                            .height(CHECKLIST_MARKER_HEIGHT)
+                    ) {
+                        HorizontalDivider(
+                            thickness = 1.5.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxWidth(0.6f)
+                        ) {
+                            group.forEach { placed ->
+                                ChecklistReminderBlock(
+                                    reminder = placed.reminder,
+                                    timeFormatter = timeFormatter,
+                                    onClick = { openChecklist(placed.reminder.checklistId) },
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .height(CHECKLIST_MARKER_HEIGHT)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // The "Create new event" block, on top of anything it overlaps.
@@ -1075,11 +1102,11 @@ private fun EventBlock(
             .semantics(mergeDescendants = true) {
                 stateDescription = "${category.name} category"
                 if (canEdit) customActions = listOf(
-                    CustomAccessibilityAction("Move 15 minutes earlier") {
+                    CustomAccessibilityAction("Move $DRAG_SNAP_MINUTES minutes earlier") {
                         currentOnMove(-DRAG_SNAP_MINUTES.toLong())
                         true
                     },
-                    CustomAccessibilityAction("Move 15 minutes later") {
+                    CustomAccessibilityAction("Move $DRAG_SNAP_MINUTES minutes later") {
                         currentOnMove(DRAG_SNAP_MINUTES.toLong())
                         true
                     },
@@ -1120,21 +1147,47 @@ private fun EventBlockSurface(
         tonalElevation = 0.dp,
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-            // SRS R4.6a and R4.6b: title and category emoji.
-            Text(
-                text = "${category.emoji} ${event.title}",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            // SRS R4.6c: "[Start Time] – [End Time]".
-            Text(
-                text = timing,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        BoxWithConstraints {
+            if (maxHeight < ONE_LINE_BLOCK_HEIGHT) {
+                // A short event: emoji, title and times on one line.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                ) {
+                    Text(
+                        text = "${category.emoji} ${event.title}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = timing,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    // SRS R4.6a and R4.6b: title and category emoji.
+                    Text(
+                        text = "${category.emoji} ${event.title}",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    // SRS R4.6c: "[Start Time] – [End Time]".
+                    Text(
+                        text = timing,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
@@ -1246,7 +1299,7 @@ private fun ChecklistReminderLabel(title: String, time: String?) {
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f, fill = false)
         )
         if (time != null) {
             Text(

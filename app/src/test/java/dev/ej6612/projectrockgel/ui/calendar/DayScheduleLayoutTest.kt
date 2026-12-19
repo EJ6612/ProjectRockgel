@@ -105,6 +105,18 @@ class DayScheduleLayoutTest {
     }
 
     @Test
+    fun fifteenMinuteEventFollowedStraightAwayKeepsTheFullWidth() {
+        // SRS Table 4.5: First dance (19:00–19:15), then Reception party.
+        val schedule = buildDaySchedule(
+            listOf(event("dance", "19:00", "19:15"), event("party", "19:15", "23:00")),
+            day
+        )
+
+        assertEquals(1, schedule.placed("dance").columnCount)
+        assertEquals(1, schedule.placed("party").columnCount)
+    }
+
+    @Test
     fun shortEventsAreTreatedAsTallerWhenCheckingOverlap() {
         // a is only 10 minutes, but drawn 30 minutes tall,
         // so it would cover b if they shared a column.
@@ -169,7 +181,7 @@ class DayScheduleLayoutTest {
 
         val placed = schedule.placedChecklistReminders.single()
         assertEquals(8 * 60 + 15, placed.startMinute)
-        assertEquals(1, placed.columnCount)
+        assertTrue(schedule.placedEvents.isEmpty())
         assertTrue(schedule.untimedChecklistReminders.isEmpty())
     }
 
@@ -184,18 +196,17 @@ class DayScheduleLayoutTest {
     }
 
     @Test
-    fun checklistReminderSharesColumnsWithOverlappingEvent() {
+    fun checklistDoesNotNarrowAnEventAtTheSameTime() {
+        // SRS Table 4.5: Dinner keeps the full width with Hand to the DJ
+        // due at 18:00.
         val schedule = buildDaySchedule(
-            listOf(event("ceremony", "08:00", "09:00")),
+            listOf(event("dinner", "17:30", "19:00")),
             day,
-            listOf(reminder("florist", "08:15"))
+            listOf(reminder("dj", "18:00"))
         )
 
-        val placedReminder = schedule.placedChecklistReminders.single()
-        assertEquals(2, schedule.placed("ceremony").columnCount)
-        assertEquals(0, schedule.placed("ceremony").column)
-        assertEquals(2, placedReminder.columnCount)
-        assertEquals(1, placedReminder.column)
+        assertEquals(1, schedule.placed("dinner").columnCount)
+        assertEquals(listOf(18 * 60), schedule.placedChecklistReminders.map { it.startMinute })
     }
 
     @Test
@@ -206,5 +217,72 @@ class DayScheduleLayoutTest {
 
         assertTrue(schedule.placedChecklistReminders.isEmpty())
         assertTrue(schedule.untimedChecklistReminders.isEmpty())
+    }
+
+    /** An event from full "yyyy-MM-ddTHH:mm" times. */
+    private fun demoEvent(id: String, start: String, end: String) = Event(
+        id = id,
+        title = id,
+        start = LocalDateTime.parse(start),
+        end = LocalDateTime.parse(end)
+    )
+
+    @Test
+    fun demoWeddingMatchesTheExpectedDayViews() {
+        // SRS Table 4.1 and 4.4, checked against Table 4.5.
+        val events = listOf(
+            demoEvent("E1", "2027-04-16T17:00", "2027-04-16T18:00"),
+            demoEvent("E2", "2027-04-16T18:30", "2027-04-16T20:30"),
+            demoEvent("E3", "2027-04-16T14:00", "2027-04-18T11:00"),
+            demoEvent("E4", "2027-04-17T09:00", "2027-04-17T11:00"),
+            demoEvent("E5", "2027-04-17T10:00", "2027-04-17T11:00"),
+            demoEvent("E6", "2027-04-17T15:00", "2027-04-17T15:30"),
+            demoEvent("E7", "2027-04-17T15:45", "2027-04-17T16:30"),
+            demoEvent("E8", "2027-04-17T15:30", "2027-04-17T16:30"),
+            demoEvent("E9", "2027-04-17T17:30", "2027-04-17T19:00"),
+            demoEvent("E10", "2027-04-17T19:00", "2027-04-17T19:15"),
+            demoEvent("E11", "2027-04-17T19:15", "2027-04-18T00:30"),
+            demoEvent("E12", "2027-04-18T00:30", "2027-04-18T01:30")
+        )
+        val checklists = listOf(
+            reminder("C1", "20:00").copy(date = LocalDate.of(2027, 4, 16)),
+            reminder("C2", "18:00"),
+            reminder("C3", null).copy(date = LocalDate.of(2027, 4, 10))
+        )
+        fun on(date: LocalDate) = buildDaySchedule(events, date, checklists)
+
+        // Sat 10 Apr: C3 on the day, with no time.
+        val tenth = on(LocalDate.of(2027, 4, 10))
+        assertEquals(listOf("C3"), tenth.untimedChecklistReminders.map { it.title })
+        assertTrue(tenth.placedEvents.isEmpty())
+
+        // Fri 16 Apr: E3 from 14:00 to the end of the day; E1 and E2 each
+        // share the width with it in two columns. C1 at 20:00.
+        val friday = on(LocalDate.of(2027, 4, 16))
+        assertEquals(14 * 60, friday.placed("E3").startMinute)
+        assertEquals(MINUTES_PER_DAY, friday.placed("E3").endMinute)
+        listOf("E1", "E2", "E3").forEach { assertEquals(it, 2, friday.placed(it).columnCount) }
+        assertEquals(listOf(20 * 60), friday.placedChecklistReminders.map { it.startMinute })
+
+        // Sat 17 Apr: a sticky E3; E4 and E5 side by side; E6 full width;
+        // E7 and E8 side by side; E9, E10 and E11 full width. C2 at 18:00.
+        val saturday = on(day)
+        assertEquals(listOf("E3"), saturday.fullDayEvents.map { it.id })
+        mapOf(
+            "E4" to 2, "E5" to 2, "E6" to 1, "E7" to 2, "E8" to 2,
+            "E9" to 1, "E10" to 1, "E11" to 1
+        ).forEach { (id, columns) -> assertEquals(id, columns, saturday.placed(id).columnCount) }
+        assertEquals(19 * 60 + 15, saturday.placed("E11").startMinute)
+        assertEquals(MINUTES_PER_DAY, saturday.placed("E11").endMinute)
+        assertEquals(listOf(18 * 60), saturday.placedChecklistReminders.map { it.startMinute })
+
+        // Sun 18 Apr: E3 from 00:00 to 11:00; E11 and E12 each share the
+        // width with E3 in two columns.
+        val sunday = on(day.plusDays(1))
+        assertTrue(sunday.fullDayEvents.isEmpty())
+        assertEquals(0, sunday.placed("E3").startMinute)
+        assertEquals(11 * 60, sunday.placed("E3").endMinute)
+        listOf("E3", "E11", "E12").forEach { assertEquals(it, 2, sunday.placed(it).columnCount) }
+        assertEquals(30, sunday.placed("E11").endMinute)
     }
 }

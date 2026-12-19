@@ -13,7 +13,6 @@ import kotlinx.serialization.Serializable
  * can add to it; a device that writes the keyring back keeps what it read.
  *
  * @property inboxSecret `I`, which sets the account's personal inbox.
- * @property backupKey encrypts the account's cloud backups (R11.7h).
  * @property teams one entry per team the account is in; at most one for now (S10).
  */
 @Serializable
@@ -21,7 +20,6 @@ data class Keyring(
     val version: Int = 1,
     val identity: Identity,
     val inboxSecret: String,
-    val backupKey: String,
     val teams: List<KeyringTeam> = emptyList()
 ) {
     val inbox: InboxSecret get() = InboxSecret(GroupCrypto.unb64(inboxSecret, SECRET_BYTES))
@@ -44,7 +42,10 @@ data class Keyring(
         copy(teams = teams.filterNot { it.server == server && it.memberId == memberId })
 
     companion object {
-        /** A new account's keyring: new identity keys, inbox secret and backup key. */
+        /**
+         * A new account's keyring: new identity keys and inbox secret. There is
+         * no backup key: the team's plan is in its team cloud (R11.7).
+         */
         fun generate(): Keyring {
             val signing = GroupCrypto.newKeyPair()
             val agreement = GroupCrypto.newKeyPair()
@@ -55,8 +56,7 @@ data class Keyring(
                     signingPub = GroupCrypto.b64(signing.public.encoded),
                     agreementPub = GroupCrypto.b64(agreement.public.encoded)
                 ),
-                inboxSecret = GroupCrypto.b64(GroupCrypto.randomBytes(SECRET_BYTES)),
-                backupKey = GroupCrypto.b64(GroupCrypto.randomBytes(SECRET_BYTES))
+                inboxSecret = GroupCrypto.b64(GroupCrypto.randomBytes(SECRET_BYTES))
             )
         }
     }
@@ -78,6 +78,9 @@ data class Identity(
  * One team in the keyring.
  *
  * @property secret `G` for [epoch]; null for a vendor.
+ * @property earlierSecrets on a partner's account, earlier group secrets
+ *   with their epoch's roster, kept while a team cloud backup from that
+ *   epoch exists, so it can still be restored (R11.7g).
  * @property vendorSecrets each vendor account's `V`, by its member id.
  */
 @Serializable
@@ -88,5 +91,10 @@ data class KeyringTeam(
     val memberId: String,
     val secret: String? = null,
     val epoch: Int = 1,
+    val earlierSecrets: List<EarlierSecret> = emptyList(),
     val vendorSecrets: Map<String, String> = emptyMap()
 )
+
+/** An earlier epoch's group secret and roster, for restoring a backup from it (R11.7g). */
+@Serializable
+data class EarlierSecret(val epoch: Int, val secret: String, val roster: List<Member>)

@@ -87,7 +87,7 @@ import java.time.format.FormatStyle
 @Composable
 fun AccountScreen(viewModel: AccountViewModel, onOpenBackup: () -> Unit, onBack: () -> Unit) {
     val account by viewModel.account.collectAsStateWithLifecycle()
-    val cloudBackupOn by viewModel.cloudBackupOn.collectAsStateWithLifecycle()
+    val inTeam by viewModel.inTeam.collectAsStateWithLifecycle()
     LaunchedEffect(account?.accountId) {
         // The server's details (its links, and the web portal's address) are
         // needed signed in too, not only for the consent screen.
@@ -114,8 +114,8 @@ fun AccountScreen(viewModel: AccountViewModel, onOpenBackup: () -> Unit, onBack:
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // An account holds the team's keys, not the plan: say so while nothing backs it up (R11.7).
-            if (account != null && !cloudBackupOn) PlanNotInAccountCard(onOpenBackup)
+            // An account holds the team's keys, not the plan: say so while no team cloud keeps it (R11.7).
+            if (account != null && !inTeam) PlanNotInAccountCard(onOpenBackup)
             AccountContent(viewModel, compact = false)
         }
     }
@@ -123,7 +123,8 @@ fun AccountScreen(viewModel: AccountViewModel, onOpenBackup: () -> Unit, onBack:
 
 /**
  * Says that the account doesn't hold the plan, so signing in on a new phone
- * doesn't bring it back unless cloud backup is on.
+ * doesn't bring it back unless the account is in a wedding team, whose
+ * team cloud keeps it.
  */
 @Composable
 private fun PlanNotInAccountCard(onOpenBackup: () -> Unit) {
@@ -131,11 +132,11 @@ private fun PlanNotInAccountCard(onOpenBackup: () -> Unit) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Your plan isn't in your account", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Your account keeps your place in your wedding team, not your plan. On a new phone, signing " +
-                        "in gets the plan only from another phone in your team. Turn on cloud backup to keep " +
-                        "a copy you can restore on any phone."
+                "Your account keeps your place in a wedding team, not your plan. Start or join a wedding " +
+                        "team: its server keeps the team's plan, encrypted, for any phone you sign in on. " +
+                        "Until then, keep a backup file somewhere safe."
             )
-            Button(onClick = onOpenBackup) { Text("Set up cloud backup") }
+            Button(onClick = onOpenBackup) { Text("Backup & restore") }
         }
     }
 }
@@ -354,7 +355,7 @@ private fun ServerDialog(current: String, onUse: (String) -> Unit, onUseDefault:
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "Your account, your team's sync and your cloud backups are all on one server. If you or someone " +
+                    "Your account, your team's sync and your team's cloud are all on one server. If you or someone " +
                             "you trust runs a Rockgel server, you can use it instead of ${serverHost(default)}: Rockgel then " +
                             "doesn't contact ${serverHost(default)} at all.",
                     style = MaterialTheme.typography.bodyMedium
@@ -594,7 +595,7 @@ private fun AccountDetails(account: AccountState, status: AccountStatus, viewMod
     SectionHeading("Web portal")
     Text(
         "See your account, devices, sign-ins and teams in a web browser, such as on a computer, and " +
-                "delete cloud backups or the account there. Sign in with your username and password.",
+                "delete the account there. Sign in with your username and password.",
         style = MaterialTheme.typography.bodyMedium
     )
     val portal = status.serverInfo?.portal?.takeIf { it.startsWith(account.server) } ?: "${account.server}/account"
