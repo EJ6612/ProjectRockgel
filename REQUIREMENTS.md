@@ -11,7 +11,7 @@ requirement (R1–R16) and stretch requirement (S1–S11), broken down to its nu
 | ➖ | Belongs to another repository (the server or the iOS app), left out of the counts |
 
 **Source:** SRS "Project Rockgel requirements", revised 21 (19 December 2026). Status as of
-version 0.4.34.
+version 0.4.40.
 
 **Kept up to date with every pull request.** A pull request that builds, changes or removes anything a
 requirement covers changes its rows below in the same pull request. Then run
@@ -25,7 +25,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 <!-- summary:start -->
 | | ✅ Done | 🚧 In progress | ⬜ Not started |
 |---|---|---|---|
-| Launch day requirements | 122 | 23 | 31 |
+| Launch day requirements | 140 | 16 | 20 |
 | Stretch requirements | 6 | 0 | 32 |
 
 **Launch day requirements**
@@ -42,9 +42,9 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | [R8](#r8--links-between-events-vendors-and-checklists) | Links between events, vendors and checklists | ✅ Done | 4 of 4 |
 | [R9](#r9--notifications-and-reminders) | Notifications and reminders | ✅ Done | 7 of 7 |
 | [R10](#r10--backup-and-restore) | Backup and restore | 🚧 In progress | 7 of 8 |
-| [R11](#r11--sharing-online-sync-and-the-team-cloud) | Sharing, online sync and the team cloud | 🚧 In progress | 29 of 50 |
-| [R12](#r12--accounts-and-web-portal) | Accounts and web portal | 🚧 In progress | 19 of 25 |
-| [R13](#r13--wi-fi-sync) | Wi-Fi sync | 🚧 In progress | 8 of 26 |
+| [R11](#r11--sharing-online-sync-and-the-team-cloud) | Sharing, online sync and the team cloud | 🚧 In progress | 37 of 50 |
+| [R12](#r12--accounts-and-web-portal) | Accounts and web portal | 🚧 In progress | 21 of 25 |
+| [R13](#r13--wi-fi-sync) | Wi-Fi sync | 🚧 In progress | 16 of 26 |
 | [R14](#r14--privacy-and-offline-use) | Privacy and offline use | ✅ Done | 8 of 8 |
 | [R15](#r15--performance-and-accessibility) | Performance and accessibility | 🚧 In progress | 0 of 4 |
 | [R16](#r16--releases-and-licence) | Releases and licence | 🚧 In progress | 4 of 6 |
@@ -200,7 +200,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R11.4a | Online sync off until a server-first group is made, after consent | ✅ Done | |
 | R11.4b | Encrypted mailboxes; checks on open, Sync now, and each minute on Sharing | ✅ Done | Background syncs on the wedding day only |
 | R11.4c | No Google or Apple push services | ✅ Done | |
-| R11.4d | Changes queue while offline and can sync over Wi-Fi meanwhile | 🚧 In progress | Queueing works; Wi-Fi sync is partners only (see R13) |
+| R11.4d | Changes queue while offline and can sync over Wi-Fi meanwhile | ✅ Done | Changes wait in the envelope log and also travel over Wi-Fi to any member's phone |
 | R11.4e | Carries all planning data, only changes, latest change wins | ✅ Done | |
 | R11.4f | Sync stops 15 days after the wedding, with reminders and one 30-day extension | ⬜ Not started | |
 | R11.5a | Each member shares their name; "Paired with [name]" | ✅ Done | |
@@ -213,15 +213,15 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R11.6e | Every change signed; changes from viewers and outsiders ignored | ✅ Done | |
 | R11.6f | Removal or sign-out replaces the group secret and mailbox | ✅ Done | Vendor key replacement waits on R11.6c |
 | R11.6g | The server can never add a member or a device | ✅ Done | |
-| R11.7a | One team cloud per server-first group, made with the group | ⬜ Not started | The app still has the earlier per-account cloud backup; the server now serves team clouds |
-| R11.7b | Partners' and coordinator's devices keep it up to date | ⬜ Not started | |
-| R11.7c | New members, new devices and long-away phones load the plan from it | ⬜ Not started | A new phone gets the plan from a team member's phone for now |
-| R11.7d | Encrypted with a key from the group secret; re-encrypted on a new secret | ⬜ Not started | |
+| R11.7a | One team cloud per server-first group, made with the group | ✅ Done | Uploaded at the team's first sync |
+| R11.7b | Partners' and coordinator's devices keep it up to date | ✅ Done | Updated after every sync that sent changes, merging on a conflict |
+| R11.7c | New members, new devices and long-away phones load the plan from it | ✅ Done | Also after a new group secret, a restore, or messages that expired unread |
+| R11.7d | Encrypted with a key from the group secret; re-encrypted on a new secret | ✅ Done | Uploaded for the new epoch on the new mailbox, with the backups moved there |
 | R11.7e | Server keeps one backup per changed day, 3 kept | ➖ Server | See the server repository |
-| R11.7f | Backup & restore lists team cloud backups; a partner can restore one | ⬜ Not started | |
-| R11.7g | Partners' keyrings keep earlier secrets while their backups exist | ⬜ Not started | |
-| R11.7h | Team cloud from either app opens in the other | ⬜ Not started | |
-| R11.7i | Team cloud deleted with the group's data; devices keep their plan | ⬜ Not started | |
+| R11.7f | Backup & restore lists team cloud backups; a partner can restore one | ✅ Done | Partners only, after confirming; everyone else loads the restored plan |
+| R11.7g | Partners' keyrings keep earlier secrets while their backups exist | ✅ Done | Dropped once the server's 3 backups no longer need them, checked daily |
+| R11.7h | Team cloud from either app opens in the other | 🚧 In progress | Format in the sync protocol; the iOS app has no team cloud yet |
+| R11.7i | Team cloud deleted with the group's data; devices keep their plan | ✅ Done | The server deletes it with the group mailbox; each phone keeps its plan |
 | R11.8 | The Rockgel server and its API | ➖ Server | [Rockgel-Server](https://github.com/EJ6612/Rockgel-Server) |
 | R11.9 | Keeping data short on the server | ➖ Server | |
 | R11.10a | Hosted on Linode, Toronto, with PostgreSQL | ➖ Server | |
@@ -234,7 +234,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R11.11d | A group uses one server; invites carry it | ✅ Done | |
 | R11.11e | Signing in on a new device asks which server | ✅ Done | |
 | R11.11f | With your own server, never contacts the Rockgel server | ✅ Done | |
-| R11.12 | Sync protocol and server API documented, and followed | 🚧 In progress | [docs/sync-protocol.md](docs/sync-protocol.md); team cloud and vendors still to follow |
+| R11.12 | Sync protocol and server API documented, and followed | 🚧 In progress | [Sync protocol](https://github.com/EJ6612/Rockgel-Server/blob/main/docs/sync-protocol.md) followed for the team cloud and Wi-Fi sync; vendors still to follow |
 
 ### R12 | Accounts and web portal
 
@@ -242,7 +242,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 |---|---|---|---|
 | R12.1a | Partners, coordinator and vendors have accounts; viewers don't | 🚧 In progress | Vendors can't join yet |
 | R12.1b | An account belongs to one server; solo and Wi-Fi-only use needs none | ✅ Done | |
-| R12.1c | The team cloud belongs to the group; viewers read it with their key | ⬜ Not started | Waits on R11.7 |
+| R12.1c | The team cloud belongs to the group; viewers read it with their key | ✅ Done | |
 | R12.1d | One account per vendor business, kept apart from its team link | ⬜ Not started | |
 | R12.2a | Username 3–30 characters; password of 10 or more not on a common list | 🚧 In progress | Length is checked; no common-password list yet |
 | R12.2b | No email, phone number or real name | ✅ Done | |
@@ -252,7 +252,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R12.3b | Keyring stored encrypted on the server | ✅ Done | |
 | R12.3c | 24-character recovery code shown once, with a warning | ✅ Done | |
 | R12.4a | Up to 20 devices at once | ✅ Done | |
-| R12.4b | Signing in on a new device brings back team, role and plan | 🚧 In progress | Team and role come back; the plan comes from a teammate's phone until the team cloud is built |
+| R12.4b | Signing in on a new device brings back team, role and plan | ✅ Done | The plan and roster come from the team cloud |
 | R12.4c | Each device signs with its own keys | ✅ Done | |
 | R12.4d | Devices and 30 days of sign-ins listed | ✅ Done | |
 | R12.4e | Sign out a device from itself, another device or the portal | ✅ Done | |
@@ -278,24 +278,24 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R13.2b | Matching 6-digit code on both phones, 2-minute limit | ⬜ Not started | Partner pairing already compares a code |
 | R13.2c | Joining finishes only once both phones save it | ⬜ Not started | |
 | R13.2d | New member gets role, members and secret (or vendor key) | ⬜ Not started | |
-| R13.3a | Any member can tap Sync over Wi-Fi | 🚧 In progress | Partners only, through the earlier pairing |
-| R13.3b | Sync now offers Wi-Fi when the server can't be reached | 🚧 In progress | |
-| R13.3c | Looks for 60 seconds, syncs once with each phone, never on its own | 🚧 In progress | |
+| R13.3a | Any member can tap Sync over Wi-Fi | ✅ Done | Partners, coordinator and viewers, with no pairing; vendors come with R11.3 |
+| R13.3b | Sync now offers Wi-Fi when the server can't be reached | ✅ Done | Sync now syncs over Wi-Fi by itself when the server can't be reached |
+| R13.3c | Looks for 60 seconds, syncs once with each phone, never on its own | ✅ Done | Ends early once every other device in the roster has synced |
 | R13.3d | Shows each step with progress, and can be cancelled | ✅ Done | |
 | R13.3e | Carries on in the background with a notification | ✅ Done | |
 | R13.4a | Same data as online sync | ✅ Done | |
-| R13.4b | Passes changes on exactly as signed | ⬜ Not started | |
-| R13.4c | A change reaches everyone however it travels, applied once | 🚧 In progress | |
+| R13.4b | Passes changes on exactly as signed | ✅ Done | Envelopes go on byte for byte, still signed by their author |
+| R13.4c | A change reaches everyone however it travels, applied once | ✅ Done | Each envelope id is applied once; partners' and the coordinator's phones send Wi-Fi changes on to the server |
 | R13.4d | Vendors sync only with a partner or coordinator, getting only their share | ⬜ Not started | |
 | R13.4e | Server-first Wi-Fi sync stops with online sync | ⬜ Not started | Waits on R11.4f |
-| R13.5a | Names and roles shared on every Wi-Fi sync | 🚧 In progress | Partner names only |
+| R13.5a | Names and roles shared on every Wi-Fi sync | ✅ Done | Each hello carries the member's name and role, checked against the roster |
 | R13.5b | Wi-Fi-only removals hand out the new secret over Wi-Fi | ⬜ Not started | |
-| R13.5c | A missed group secret can arrive over Wi-Fi | ⬜ Not started | |
+| R13.5c | A missed group secret can arrive over Wi-Fi | ✅ Done | The phone on the newer epoch passes on the sealed rekey from the bundle |
 | R13.6a | Encrypted with new keys for every connection | ✅ Done | |
-| R13.6b | Proof of membership before any data | 🚧 In progress | Proves the pairing, not group membership |
+| R13.6b | Proof of membership before any data | ✅ Done | Each phone signs the connection's transcript with its device key, checked against the roster |
 | R13.6c | Finds phones by a tag that changes every hour | ✅ Done | |
 | R13.6d | At most one connection at a time from each device | ✅ Done | |
-| R13.7 | Wi-Fi sync documented in the sync protocol, and followed | 🚧 In progress | |
+| R13.7 | Wi-Fi sync documented in the sync protocol, and followed | 🚧 In progress | Followed for server-first teams; Wi-Fi-only groups and vendors still to come |
 
 ### R14 | Privacy and offline use
 
