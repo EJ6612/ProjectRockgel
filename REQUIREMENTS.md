@@ -10,8 +10,8 @@ requirement (R1–R16) and stretch requirement (S1–S11), broken down to its nu
 | ⬜ Not started | Not built yet |
 | ➖ | Belongs to another repository (the server or the iOS app), left out of the counts |
 
-**Source:** SRS "Project Rockgel requirements", revised 20 (19 December 2026). Status as of
-version 0.4.33.
+**Source:** SRS "Project Rockgel requirements", revised 21 (19 December 2026). Status as of
+version 0.4.34.
 
 **Kept up to date with every pull request.** A pull request that builds, changes or removes anything a
 requirement covers changes its rows below in the same pull request. Then run
@@ -25,7 +25,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 <!-- summary:start -->
 | | ✅ Done | 🚧 In progress | ⬜ Not started |
 |---|---|---|---|
-| Launch day requirements | 121 | 24 | 31 |
+| Launch day requirements | 122 | 23 | 31 |
 | Stretch requirements | 6 | 0 | 32 |
 
 **Launch day requirements**
@@ -35,7 +35,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | [R1](#r1--app-shell-and-navigation) | App shell and navigation | 🚧 In progress | 2 of 3 |
 | [R2](#r2--onboarding-and-profile) | Onboarding and profile | ✅ Done | 7 of 7 |
 | [R3](#r3--events) | Events | ✅ Done | 3 of 3 |
-| [R4](#r4--day-view-schedule) | Day-view schedule | 🚧 In progress | 10 of 12 |
+| [R4](#r4--day-view-schedule) | Day-view schedule | 🚧 In progress | 11 of 12 |
 | [R5](#r5--categories) | Categories | ✅ Done | 5 of 5 |
 | [R6](#r6--vendors) | Vendors | ✅ Done | 4 of 4 |
 | [R7](#r7--checklists) | Checklists | ✅ Done | 4 of 4 |
@@ -106,7 +106,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R4.4 | Filter by category and hide checklist reminders | ✅ Done | |
 | R4.5 | Floating button adds an event on the selected day | ✅ Done | |
 | R4.6 | Event blocks sized by time, in the category colour, with title, emoji and times | ✅ Done | |
-| R4.7 | Tap opens; long-press and drag moves in 5-minute steps, keeping its length | 🚧 In progress | Dragging snaps to 15 minutes (`DRAG_SNAP_MINUTES`); the SRS asks for 5 |
+| R4.7 | Tap opens; long-press and drag moves in 15-minute steps, keeping its length | ✅ Done | |
 | R4.8 | An event across midnight shows on both days | ✅ Done | |
 | R4.9 | Sticky block for each full day of an event of 3 or more days | ✅ Done | |
 | R4.10 | Overlapping events share the width in columns | ✅ Done | |
