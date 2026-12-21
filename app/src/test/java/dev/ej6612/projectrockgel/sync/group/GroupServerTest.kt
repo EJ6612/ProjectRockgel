@@ -112,21 +112,22 @@ class GroupServerTest {
     private fun keep(account: AccountState, client: GroupClient): AccountState =
         Accounts.updateKeyring(account) { it.withTeam(client.state.keyringTeam()) }
 
-    /** Invites someone as [role] and returns the joined device's client. */
+    /** Invites someone as [role], who asks as [name], and returns the joined device's client. */
     private suspend fun join(
-        inviter: GroupClient, inviterPlan: MemoryPlan, plan: MemoryPlan, role: Role, account: AccountState?
+        inviter: GroupClient, inviterPlan: MemoryPlan, plan: MemoryPlan, role: Role, account: AccountState?,
+        name: String = plan.name
     ): GroupClient {
         val link = inviter.createInvite(role)
         // (The test server is plain http, which InviteLink.parse refuses, so only the text is checked.)
         assertTrue(link.toLink().contains("/join#v2.${InviteLink.roleName(role)}."))
-        val pending = GroupJoin.start(link, plan.name, plan.id, account)
+        val pending = GroupJoin.start(link, name, plan.id, account)
         assertTrue(GroupJoin.poll(pending) is GroupJoin.Progress.Waiting)
 
         val inviteId = GroupCrypto.b64(link.secret.id)
         val asked = inviter.checkInvite(inviteId)
         assertTrue("$asked", asked is GroupClient.InviteProgress.Requested)
         asked as GroupClient.InviteProgress.Requested
-        assertEquals(plan.name, asked.name)
+        assertEquals(name, asked.name)
         // Both phones show the same code (R11.2d).
         assertEquals(pending.code, asked.code)
 
@@ -228,6 +229,29 @@ class GroupServerTest {
             assertEquals(InviteNotAllowedException.Reason.NotAllowed, e.reason)
         }
         assertNotNull(alice.state.lastSyncAt)
+    }
+
+    /**
+     * A coordinator whose phone has one of the couple's names as its own joins
+     * as "Sam": the first syncs keep that name, and a later change of their own
+     * name still reaches the team (R11.5a).
+     */
+    @Test
+    fun theNameTypedWhenJoiningStays() = runBlocking {
+        assumeTrue("ROCKGEL_TEST_SERVER not set", server.isNotEmpty())
+        val team = startTeam()
+        val samPlan = MemoryPlan(newId(), "Alice")
+        val sam = join(team.alice, team.alicePlan, samPlan, Role.Coordinator, newAccount(samPlan), name = "Sam")
+        sam.sync(samPlan)
+        team.alice.sync(team.alicePlan)
+        assertEquals("Sam", sam.state.me?.name)
+        assertEquals("Sam", team.alice.state.member(sam.state.myId)?.name)
+
+        samPlan.name = "Samira"
+        sam.sync(samPlan)
+        team.alice.sync(team.alicePlan)
+        assertEquals("Samira", sam.state.me?.name)
+        assertEquals("Samira", team.alice.state.member(sam.state.myId)?.name)
     }
 
     @Test

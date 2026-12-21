@@ -99,7 +99,12 @@ data class GroupState(
     val previousSecret: String? = null,
     val previousUntil: Long = 0,
     val rekeyBundle: RekeyBundlePayload? = null,
-    val rekeyFollowUp: Boolean = false
+    val rekeyFollowUp: Boolean = false,
+    /**
+     * This phone's own name as the team last heard it from here: null until
+     * the first sync, so the name typed when joining stays (R11.5a).
+     */
+    val profileName: String? = null
 ) {
     @Transient private var signingKeyCache: PrivateKey? = null
     @Transient private var deviceKeyCache: PrivateKey? = null
