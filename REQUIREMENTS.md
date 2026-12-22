@@ -25,7 +25,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 <!-- summary:start -->
 | | ✅ Done | 🚧 In progress | ⬜ Not started |
 |---|---|---|---|
-| Launch day requirements | 141 | 15 | 20 |
+| Launch day requirements | 143 | 13 | 20 |
 | Stretch requirements | 6 | 0 | 32 |
 
 **Launch day requirements**
@@ -41,9 +41,9 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | [R7](#r7--checklists) | Checklists | ✅ Done | 4 of 4 |
 | [R8](#r8--links-between-events-vendors-and-checklists) | Links between events, vendors and checklists | ✅ Done | 4 of 4 |
 | [R9](#r9--notifications-and-reminders) | Notifications and reminders | ✅ Done | 7 of 7 |
-| [R10](#r10--backup-and-restore) | Backup and restore | 🚧 In progress | 7 of 8 |
+| [R10](#r10--backup-and-restore) | Backup and restore | ✅ Done | 8 of 8 |
 | [R11](#r11--sharing-online-sync-and-the-team-cloud) | Sharing, online sync and the team cloud | 🚧 In progress | 38 of 50 |
-| [R12](#r12--accounts-and-web-portal) | Accounts and web portal | 🚧 In progress | 21 of 25 |
+| [R12](#r12--accounts-and-web-portal) | Accounts and web portal | 🚧 In progress | 22 of 25 |
 | [R13](#r13--wi-fi-sync) | Wi-Fi sync | 🚧 In progress | 16 of 26 |
 | [R14](#r14--privacy-and-offline-use) | Privacy and offline use | ✅ Done | 8 of 8 |
 | [R15](#r15--performance-and-accessibility) | Performance and accessibility | 🚧 In progress | 0 of 4 |
@@ -173,7 +173,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R10.5 | Encrypted by default with the 24-character recovery code; opting out needs confirming | ✅ Done | |
 | R10.6 | Automatic backups to a chosen folder, daily or weekly, 5 kept | ✅ Done | |
 | R10.7 | Tells the user they can share a backup file | ✅ Done | |
-| R10.8 | A backup from either app restores in the other | 🚧 In progress | The iOS app has no backup and restore yet |
+| R10.8 | A backup from either app restores in the other | ✅ Done | A backup from the Android app 0.5.0 restored in the iOS app, and one from the iOS app restored here, each with the other's data (checked when the iOS app's backups were built) |
 
 ### R11 | Sharing, online sync and the team cloud
 
@@ -202,7 +202,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R11.4c | No Google or Apple push services | ✅ Done | |
 | R11.4d | Changes queue while offline and can sync over Wi-Fi meanwhile | ✅ Done | Changes wait in the envelope log and also travel over Wi-Fi to any member's phone |
 | R11.4e | Carries all planning data, only changes, latest change wins | ✅ Done | |
-| R11.4f | Sync stops 15 days after the wedding, with reminders and one 30-day extension | ⬜ Not started | |
+| R11.4f | Sync stops 15 days after the wedding, with reminders and one 30-day extension | ⬜ Not started | The message for a partner's 30-day extension is defined, but sync doesn't stop or remind yet |
 | R11.5a | Each member shares their name; "Paired with [name]" | ✅ Done | Joining asks for your name, filled in with this phone's own, and the team keeps the name typed; a later change of your own name reaches the team (checked against a local Rockgel server in an Android 11 emulator, with the iOS app) |
 | R11.5b | Older installs: the first partner name becomes your own | ✅ Done | |
 | R11.5c | Coordinator, viewers and vendors listed by name and role | ✅ Done | Vendors will show once they can join |
@@ -244,7 +244,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R12.1b | An account belongs to one server; solo and Wi-Fi-only use needs none | ✅ Done | |
 | R12.1c | The team cloud belongs to the group; viewers read it with their key | ✅ Done | |
 | R12.1d | One account per vendor business, kept apart from its team link | ⬜ Not started | |
-| R12.2a | Username 3–30 characters; password of 10 or more not on a common list | 🚧 In progress | Length is checked; no common-password list yet |
+| R12.2a | Username 3–30 characters; password of 10 or more not on a common list | ✅ Done | Checks the length, a list of common passwords, and that it doesn't contain the username |
 | R12.2b | No email, phone number or real name | ✅ Done | |
 | R12.2c | Proof of work before an account is made | ✅ Done | |
 | R12.2d | Consent screen with the privacy policy and terms first | ✅ Done | |
@@ -323,7 +323,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 
 | ID | Requirement | Status | Notes |
 |---|---|---|---|
-| R16.1 | Each release on GitHub Releases as a signed APK | ✅ Done | [v0.4.31](https://github.com/EJ6612/ProjectRockgel/releases) |
+| R16.1 | Each release on GitHub Releases as a signed APK | ✅ Done | [v0.5.2](https://github.com/EJ6612/ProjectRockgel/releases) is the latest |
 | R16.2 | iOS releases tagged and on TestFlight | ➖ iOS | See the iOS repository |
 | R16.3a | App under GPL-3.0-or-later | ✅ Done | |
 | R16.3b | Server under AGPL-3.0-or-later | ➖ Server | |
