@@ -25,7 +25,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 <!-- summary:start -->
 | | ✅ Done | 🚧 In progress | ⬜ Not started |
 |---|---|---|---|
-| Launch day requirements | 143 | 13 | 20 |
+| Launch day requirements | 142 | 14 | 20 |
 | Stretch requirements | 6 | 0 | 32 |
 
 **Launch day requirements**
@@ -44,7 +44,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | [R10](#r10--backup-and-restore) | Backup and restore | ✅ Done | 8 of 8 |
 | [R11](#r11--sharing-online-sync-and-the-team-cloud) | Sharing, online sync and the team cloud | 🚧 In progress | 38 of 50 |
 | [R12](#r12--accounts-and-web-portal) | Accounts and web portal | 🚧 In progress | 22 of 25 |
-| [R13](#r13--wi-fi-sync) | Wi-Fi sync | 🚧 In progress | 16 of 26 |
+| [R13](#r13--wi-fi-sync) | Wi-Fi sync | 🚧 In progress | 15 of 26 |
 | [R14](#r14--privacy-and-offline-use) | Privacy and offline use | ✅ Done | 8 of 8 |
 | [R15](#r15--performance-and-accessibility) | Performance and accessibility | 🚧 In progress | 0 of 4 |
 | [R16](#r16--releases-and-licence) | Releases and licence | 🚧 In progress | 4 of 6 |
@@ -279,7 +279,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R13.2c | Joining finishes only once both phones save it | ⬜ Not started | |
 | R13.2d | New member gets role, members and secret (or vendor key) | ⬜ Not started | |
 | R13.3a | Any member can tap Sync over Wi-Fi | ✅ Done | Partners, coordinator and viewers, with no pairing; vendors come with R11.3 |
-| R13.3b | Sync now offers Wi-Fi when the server can't be reached | ✅ Done | Sync now syncs over Wi-Fi by itself when the server can't be reached |
+| R13.3b | Sync now offers Wi-Fi when the server can't be reached | 🚧 In progress | Sync now syncs over Wi-Fi by itself when the server can't be reached, instead of saying so and offering Sync over Wi-Fi |
 | R13.3c | Looks for 60 seconds, syncs once with each phone, never on its own | ✅ Done | Ends early once every other device in the roster has synced |
 | R13.3d | Shows each step with progress, and can be cancelled | ✅ Done | |
 | R13.3e | Carries on in the background with a notification | ✅ Done | |
@@ -295,7 +295,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R13.6b | Proof of membership before any data | ✅ Done | Each phone signs the connection's transcript with its device key, checked against the roster |
 | R13.6c | Finds phones by a tag that changes every hour | ✅ Done | |
 | R13.6d | At most one connection at a time from each device | ✅ Done | |
-| R13.7 | Wi-Fi sync documented in the sync protocol, and followed | 🚧 In progress | Followed for server-first teams; Wi-Fi-only groups and vendors still to come |
+| R13.7 | Wi-Fi sync documented in the sync protocol, and followed | 🚧 In progress | Followed for server-first teams; Wi-Fi-only groups and vendors still to come, and not yet tried with the iOS app |
 
 ### R14 | Privacy and offline use
 
