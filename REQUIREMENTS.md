@@ -11,7 +11,7 @@ requirement (R1–R16) and stretch requirement (S1–S11), broken down to its nu
 | ➖ | Belongs to another repository (the server or the iOS app), left out of the counts |
 
 **Source:** SRS "Project Rockgel requirements", revised 21 (19 December 2026). Status as of
-version 0.5.0.
+version 0.5.2.
 
 **Kept up to date with every pull request.** A pull request that builds, changes or removes anything a
 requirement covers changes its rows below in the same pull request. Then run
@@ -25,7 +25,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 <!-- summary:start -->
 | | ✅ Done | 🚧 In progress | ⬜ Not started |
 |---|---|---|---|
-| Launch day requirements | 140 | 16 | 20 |
+| Launch day requirements | 141 | 15 | 20 |
 | Stretch requirements | 6 | 0 | 32 |
 
 **Launch day requirements**
@@ -42,7 +42,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | [R8](#r8--links-between-events-vendors-and-checklists) | Links between events, vendors and checklists | ✅ Done | 4 of 4 |
 | [R9](#r9--notifications-and-reminders) | Notifications and reminders | ✅ Done | 7 of 7 |
 | [R10](#r10--backup-and-restore) | Backup and restore | 🚧 In progress | 7 of 8 |
-| [R11](#r11--sharing-online-sync-and-the-team-cloud) | Sharing, online sync and the team cloud | 🚧 In progress | 37 of 50 |
+| [R11](#r11--sharing-online-sync-and-the-team-cloud) | Sharing, online sync and the team cloud | 🚧 In progress | 38 of 50 |
 | [R12](#r12--accounts-and-web-portal) | Accounts and web portal | 🚧 In progress | 21 of 25 |
 | [R13](#r13--wi-fi-sync) | Wi-Fi sync | 🚧 In progress | 16 of 26 |
 | [R14](#r14--privacy-and-offline-use) | Privacy and offline use | ✅ Done | 8 of 8 |
@@ -203,7 +203,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R11.4d | Changes queue while offline and can sync over Wi-Fi meanwhile | ✅ Done | Changes wait in the envelope log and also travel over Wi-Fi to any member's phone |
 | R11.4e | Carries all planning data, only changes, latest change wins | ✅ Done | |
 | R11.4f | Sync stops 15 days after the wedding, with reminders and one 30-day extension | ⬜ Not started | |
-| R11.5a | Each member shares their name; "Paired with [name]" | ✅ Done | |
+| R11.5a | Each member shares their name; "Paired with [name]" | ✅ Done | Joining asks for your name, filled in with this phone's own, and the team keeps the name typed; a later change of your own name reaches the team (checked against a local Rockgel server in an Android 11 emulator, with the iOS app) |
 | R11.5b | Older installs: the first partner name becomes your own | ✅ Done | |
 | R11.5c | Coordinator, viewers and vendors listed by name and role | ✅ Done | Vendors will show once they can join |
 | R11.6a | End-to-end encrypted and authenticated; proof of membership first | ✅ Done | |
@@ -220,7 +220,7 @@ doesn't match the rows, or if `REQUIREMENTS.md` wasn't changed and the pull requ
 | R11.7e | Server keeps one backup per changed day, 3 kept | ➖ Server | See the server repository |
 | R11.7f | Backup & restore lists team cloud backups; a partner can restore one | ✅ Done | Partners only, after confirming; everyone else loads the restored plan |
 | R11.7g | Partners' keyrings keep earlier secrets while their backups exist | ✅ Done | Dropped once the server's 3 backups no longer need them, checked daily |
-| R11.7h | Team cloud from either app opens in the other | 🚧 In progress | Format in the sync protocol; the iOS app has no team cloud yet |
+| R11.7h | Team cloud from either app opens in the other | ✅ Done | An iPhone joining a team started here loads its plan, and this phone joining an iOS team loads that plan (checked against a local Rockgel server in an Android 11 emulator, with the iOS app in the iOS 26.3 simulator) |
 | R11.7i | Team cloud deleted with the group's data; devices keep their plan | ✅ Done | The server deletes it with the group mailbox; each phone keeps its plan |
 | R11.8 | The Rockgel server and its API | ➖ Server | [Rockgel-Server](https://github.com/EJ6612/Rockgel-Server) |
 | R11.9 | Keeping data short on the server | ➖ Server | |

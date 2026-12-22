@@ -110,6 +110,10 @@ class EnvelopeLog(private val dir: File? = null) {
     fun waiting(epoch: Int, mineOnly: Boolean): List<Entry> =
         entries.filter { it.epoch == epoch && !it.onMailbox && (!mineOnly || it.mine) }
 
+    /** True if the body of envelope [id] is still stored. */
+    @Synchronized
+    fun hasBody(id: String): Boolean = if (dir == null) memoryBodies.containsKey(id) else bodyFile(id).exists()
+
     @Synchronized
     fun body(id: String): ByteArray? = if (dir == null) memoryBodies[id] else bodyFile(id).takeIf { it.exists() }?.readBytes()
 

@@ -5,6 +5,8 @@ package dev.ej6612.projectrockgel.viewmodel
 import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import dev.ej6612.projectrockgel.data.preferences.UserPreferencesRepository
 import dev.ej6612.projectrockgel.sync.group.AccountState
 import dev.ej6612.projectrockgel.sync.group.GroupState
 import dev.ej6612.projectrockgel.sync.group.InviteLink
@@ -14,7 +16,10 @@ import dev.ej6612.projectrockgel.sync.sharing.AccountManager
 import dev.ej6612.projectrockgel.sync.sharing.GroupSyncManager
 import dev.ej6612.projectrockgel.sync.sharing.SharingStatus
 import dev.ej6612.projectrockgel.sync.sharing.TeamWifiStatus
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 
 /** Drives the Sharing screen. The work itself is done by [GroupSyncManager]. */
 class SharingViewModel(application: Application) : ViewModel() {
@@ -31,6 +36,11 @@ class SharingViewModel(application: Application) : ViewModel() {
 
     /** An invite link opened from outside the app, waiting to be used. */
     val incomingLink: StateFlow<String?> = manager.incomingLink
+
+    /** This phone's own name, which the join box starts with. */
+    val yourName: StateFlow<String> = UserPreferencesRepository.getInstance(application).profile
+        .map { it.yourName }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     fun createGroup() = manager.createGroup()
 

@@ -377,14 +377,20 @@ class GroupClient(
         return local.changes.size
     }
 
-    // The user changed their own name: tell the group (R11.5a).
+    // The user changed their own name: tell the group (R11.5a). Only a
+    // change counts: the name typed when joining may differ from this
+    // phone's own.
     private suspend fun shareOwnName(plan: PlanData) {
         val me = state.me ?: return
         val name = plan.myName().trim().take(MAX_NAME_CHARS)
-        if (name.isEmpty() || name == me.name) return
+        if (name.isEmpty() || name == state.profileName) return
+        if (state.profileName == null || name == me.name) {
+            update(state.copy(profileName = name))
+            return
+        }
         val updated = me.copy(name = name)
         sendToGroup(RosterPayload.of(RosterPayload.UPDATE, updated))
-        update(state.copy(roster = state.roster.map { if (it.id == me.id) updated else it }))
+        update(state.copy(roster = state.roster.map { if (it.id == me.id) updated else it }, profileName = name))
     }
 
     private suspend fun fetchGroup(plan: PlanData): Int {

@@ -289,7 +289,8 @@ class WifiExchange(private val client: GroupClient) {
     // have → have → the server's envelopes → the client's envelopes → done → done.
     private suspend fun exchange(channel: WifiChannel, theirs: WifiHello, isClient: Boolean): List<ByteArray> {
         val log = client.log
-        val mine = log.entries(theirs.epoch)
+        // Only envelopes this phone can still send: the other phone waits for each one it lacks.
+        val mine = log.entries(theirs.epoch).filter { log.hasBody(it.id) }
         val myShort = mine.map { EnvelopeLog.shortId(it.id) }
         val theirShort: Set<String>
         if (isClient) {
@@ -348,9 +349,10 @@ class WifiExchange(private val client: GroupClient) {
                 } catch (e: GroupProtocolException) {
                     throw WifiProtocolException("Bad envelope", e)
                 }
+                // Arrived, even if too large to keep: waiting for it again would never end.
+                missing -= EnvelopeLog.shortId(EnvelopeLog.idOf(body))
                 if (body.size > MAX_ENVELOPE_BYTES) continue
                 received += body
-                missing -= EnvelopeLog.shortId(EnvelopeLog.idOf(body))
             }
             if (received.size > MAX_ENVELOPES) throw WifiProtocolException("Too many envelopes")
         } while (missing.isNotEmpty())

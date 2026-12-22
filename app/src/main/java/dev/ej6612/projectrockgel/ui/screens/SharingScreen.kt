@@ -87,6 +87,7 @@ fun SharingScreen(viewModel: SharingViewModel, onOpenAccount: () -> Unit, onBack
     val pendingJoin by viewModel.pendingJoin.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val incomingLink by viewModel.incomingLink.collectAsStateWithLifecycle()
+    val yourName by viewModel.yourName.collectAsStateWithLifecycle()
 
     // While open, the screen checks for join requests and answers.
     LifecycleStartEffect(viewModel) {
@@ -140,13 +141,14 @@ fun SharingScreen(viewModel: SharingViewModel, onOpenAccount: () -> Unit, onBack
                 else -> NotInGroup(
                     busy = status.busy,
                     incomingLink = incomingLink,
+                    yourName = yourName,
                     accountName = account?.username,
                     accountServer = account?.server,
                     needsAccount = viewModel::needsAccountFor,
                     signInFor = viewModel::signInFor,
                     onOpenAccount = onOpenAccount,
                     onCreate = viewModel::createGroup,
-                    onJoin = { link -> viewModel.join(link) }
+                    onJoin = { link, name -> viewModel.join(link, name) }
                 )
             }
         }
@@ -181,16 +183,23 @@ private fun ProblemCard(problem: String, onDismiss: () -> Unit) {
 private fun NotInGroup(
     busy: Boolean,
     incomingLink: String?,
+    yourName: String,
     accountName: String?,
     accountServer: String?,
     needsAccount: (String) -> Boolean,
     signInFor: (String) -> Unit,
     onOpenAccount: () -> Unit,
     onCreate: () -> Unit,
-    onJoin: (String) -> Unit
+    onJoin: (link: String, name: String) -> Unit
 ) {
     var showConsent by rememberSaveable { mutableStateOf(false) }
     var link by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+
+    // The name box starts with this phone's own name, once it has loaded.
+    LaunchedEffect(yourName) {
+        if (name.isEmpty()) name = yourName
+    }
 
     // A link opened from a message or the invite page fills the box.
     LaunchedEffect(incomingLink) {
@@ -212,6 +221,14 @@ private fun NotInGroup(
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
+    OutlinedTextField(
+        value = name,
+        onValueChange = { name = it },
+        label = { Text("Your name") },
+        supportingText = { Text("Shown to the person who invited you and to your team.") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
     JoinConsent(link)
     // A partner or coordinator joins with their account (R12.1a).
     if (accountName == null && joinServerHost(link) != null && needsAccount(link)) {
@@ -228,7 +245,7 @@ private fun NotInGroup(
         ) { Text("Sign in or create an account") }
     } else {
         Button(
-            onClick = { onJoin(link) },
+            onClick = { onJoin(link, name) },
             enabled = !busy && joinServerHost(link) != null,
             modifier = Modifier.fillMaxWidth()
         ) { Text("Agree and ask to join") }
